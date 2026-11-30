@@ -259,7 +259,14 @@ internal sealed class AutoAnthonySettingsSubmenu : NSubmenu
                 ChaosSettingsScreenPatch.SetLabel(button.GetNodeOrNull<Node>("Label"), text);
             });
             if (!GodotObject.IsInstanceValid(line)) return;
-            if (report.FailedFiles == 0)
+            if (report.ProfileChanged)
+            {
+                line.Visible = HistorySnapshotOptimizer.ShouldShowForCurrentProfile();
+                button.Enable();
+                ChaosSettingsScreenPatch.SetLabel(button.GetNodeOrNull<Node>("Label"),
+                    ChaosSettingsScreenPatch.Text("AUTO_ANTHONY_OPTIMIZE_HISTORY_BUTTON"));
+            }
+            else if (report.FailedFiles == 0)
             {
                 line.Visible = false;
                 if (line.GetParent() is Container container) container.QueueSort();

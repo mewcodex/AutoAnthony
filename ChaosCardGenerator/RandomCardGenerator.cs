@@ -953,6 +953,13 @@ public static class CardTemplateValidator
 /// </summary>
 public static class CardDescriptionRenderer
 {
+    internal static string? MultiDrawSkillCondition(IReadOnlyList<GeneratorOperation> operations, int index, bool chinese) =>
+        index > 0 && operations[index].Template == "C:ifLastDrawnSkill"
+        && operations[index - 1].Template == "N:Draw"
+        && OperationLocalizedText.DrawCanBeMultiple(OperationRuntimeSpecCompiler.GetOrCompile(operations[index - 1]))
+            ? chinese ? OperationLocalizedText.MultiDrawSkillConditionZh : OperationLocalizedText.MultiDrawSkillConditionEn
+            : null;
+
     internal static bool HasTriggerOwner(IReadOnlyList<GeneratorOperation> operations, int index) =>
         operations[index].Parameters.TryGetValue("triggerIndex", out var owner) && owner >= 0 && owner < index
         && operations[owner].Scope is OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger;
@@ -970,6 +977,7 @@ public static class CardDescriptionRenderer
         {
             var operation = operations[index];
             var head = (renderOperation?.Invoke(index)
+                ?? MultiDrawSkillCondition(operations, index, chinese)
                 ?? (chinese ? CardTextStyle.Chinese(operation) : EnglishCardDescriptionRenderer.OperationText(operation)))
                 .TrimEnd('。', '，', '；', '.', ',');
             var children = Enumerable.Range(index + 1, operations.Count - index - 1)
@@ -1209,7 +1217,8 @@ public static class CardDescriptionRenderer
                         MustRenderLast(operation) || effects.Any(MustRenderLast)));
                     continue;
                 }
-                var triggerText = CardTextStyle.Chinese(operation).TrimEnd('。', '，', '；');
+                var triggerText = (MultiDrawSkillCondition(operations, index, chinese: true)
+                    ?? CardTextStyle.Chinese(operation)).TrimEnd('。', '，', '；');
                 var separator = operation.Template == "C:playableIfDrawPileEmpty" ? "。"
                     : operation.Template == "C:untilTurnEndCardDrawn" ? "，"
                     : OperationRuntimeSpecCompiler.GetOrCompile(operation).Trigger?.Kind == "attack_received" ? "，都会"

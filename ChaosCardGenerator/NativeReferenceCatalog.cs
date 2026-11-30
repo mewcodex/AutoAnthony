@@ -100,7 +100,7 @@ internal static class NativeReferenceCatalog
     private static void ValidateRuntimeApi(JsonElement[] sourceCards)
     {
         var exposed = NativeCardDecompositionApi.Cards;
-        Require(NativeCardDecompositionApi.Components.Count == 515,
+        Require(NativeCardDecompositionApi.Components.Count == 514,
             "runtime API component-definition count differs from the source catalog");
         Require(NativeCardDecompositionApi.Keywords.Count == 7,
             "runtime API keyword-definition count differs from the source catalog");

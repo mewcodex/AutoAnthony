@@ -16830,21 +16830,31 @@
     "Atoms": [
       {
         "SemanticId": "colorless/myshinies/0",
-        "Template": "CL:ForEachGoldThreshold",
-        "Scope": "Modifier",
-        "ChineseText": "\u6BCF\u670920\u91D1\u5E01\uFF0C",
-        "EnglishText": "For every 20 Gold you have,",
-        "RequiresSingleTarget": false,
+        "Template": "T:D",
+        "Scope": "SingleEnemyOnly",
+        "ChineseText": "\u9020\u62102\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 2 damage.",
+        "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
       },
       {
         "SemanticId": "colorless/myshinies/1",
-        "Template": "T:D",
-        "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u62101\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 1 damage.",
-        "RequiresSingleTarget": true,
+        "Template": "CL:ForEachGoldThreshold",
+        "Scope": "Modifier",
+        "ChineseText": "\u4F60\u6BCF\u62E5\u670925\u91D1\u5E01\uFF0C",
+        "EnglishText": "For every 25 Gold you have,",
+        "RequiresSingleTarget": false,
+        "CardReference": "None",
+        "TriggerOwner": -1
+      },
+      {
+        "SemanticId": "colorless/myshinies/2",
+        "Template": "M:repeat",
+        "Scope": "Modifier",
+        "ChineseText": "\u8FD9\u5F20\u724C\u989D\u5916\u9020\u62101\u6B21\u4F24\u5BB3\u3002",
+        "EnglishText": "This card deals damage 1 additional time.",
+        "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
       }
@@ -18353,10 +18363,10 @@
     "Atoms": [
       {
         "SemanticId": "fool/kiverse/0",
-        "Template": "F:MelodyReplay",
+        "Template": "F:ReplayWahCho",
         "Scope": "NonTargeted",
-        "ChineseText": "\u672C\u56DE\u5408\u4F60\u6253\u51FA\u7684\u4E0B1\u5F20\u201C\u54C7\u201D\u3001\u201C\u557E\u201D\u6216\u201C\u53FD\u201D\u724C\u4F1A\u88AB\u989D\u5916\u6253\u51FA\u4E00\u6B21\u3002",
-        "EnglishText": "The next 1 Wah, Cho, or Ki cards you play this turn are played an additional time.",
+        "ChineseText": "\u672C\u56DE\u5408\u4F60\u6253\u51FA\u7684\u4E0B1\u5F20\u201C\u54C7\u201D\u6216\u201C\u557E\u201D\u724C\u4F1A\u88AB\u989D\u5916\u6253\u51FA\u4E00\u6B21\u3002",
+        "EnglishText": "The next 1 Wah or Cho cards you play this turn are played an additional time.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -18877,8 +18887,8 @@
         "SemanticId": "fool/quietus/0",
         "Template": "F:Quietus",
         "Scope": "NonTargeted",
-        "ChineseText": "\u672C\u56DE\u5408\uFF0C\u4F60\u7684\u4E0B\u4E00\u6B21\u5C04\u51FB\u9020\u62102\u500D\u4F24\u5BB3\uFF0C\u4F46\u7BAD\u77E2\u4F1A\u88AB\u6467\u6BC1\u3002",
-        "EnglishText": "Your next Shot this turn deals 2 times its damage, but the Arrow is destroyed.",
+        "ChineseText": "\u672C\u56DE\u5408\uFF0C\u4F60\u7684\u4E0B\u4E00\u6B21\u5C04\u51FB\u9020\u62102\u500D\u4F24\u5BB3\u3002",
+        "EnglishText": "Your next Shot this turn deals 2 times its damage.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -18985,13 +18995,23 @@
     "Atoms": [
       {
         "SemanticId": "fool/recall/0",
-        "Template": "F:DislodgeAll",
-        "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u4F7F\u76EE\u6807\u654C\u4EBA\u8EAB\u4E0A\u6240\u6709\u5C5E\u4E8E\u4F60\u7684\u7BAD\u77E2\u677E\u8131\u3002",
-        "EnglishText": "Dislodge ALL of your Arrows from the target enemy.",
-        "RequiresSingleTarget": true,
+        "Template": "F:IfOwnImpaled",
+        "Scope": "ConditionalTrigger",
+        "ChineseText": "\u5982\u679C\u76EE\u6807\u654C\u4EBA\u88AB\u4F60\u7684\u7BAD\u77E2\u624E\u7A7F\uFF0C",
+        "EnglishText": "If the target enemy is Impaled by your Arrow,",
+        "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
+      },
+      {
+        "SemanticId": "fool/recall/1",
+        "Template": "F:Dislodge",
+        "Scope": "SingleEnemyOnly",
+        "ChineseText": "\u4F7F\u4F60\u624E\u7A7F\u76EE\u6807\u654C\u4EBA\u7684\u6240\u6709\u7BAD\u77E2\u677E\u8131\u3002",
+        "EnglishText": "Dislodge all your Arrows from the target enemy.",
+        "RequiresSingleTarget": true,
+        "CardReference": "None",
+        "TriggerOwner": 0
       }
     ]
   },
@@ -19787,21 +19807,21 @@
     "Atoms": [
       {
         "SemanticId": "fool/wahchoki/0",
-        "Template": "N:B",
-        "Scope": "NonTargeted",
-        "ChineseText": "\u83B7\u5F978\u70B9\u683C\u6321\u3002",
-        "EnglishText": "Gain 8 Block.",
-        "RequiresSingleTarget": false,
-        "CardReference": "None",
-        "TriggerOwner": -1
-      },
-      {
-        "SemanticId": "fool/wahchoki/1",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
         "ChineseText": "\u9020\u62108\u70B9\u4F24\u5BB3\u3002",
         "EnglishText": "Deal 8 damage.",
         "RequiresSingleTarget": true,
+        "CardReference": "None",
+        "TriggerOwner": -1
+      },
+      {
+        "SemanticId": "fool/wahchoki/1",
+        "Template": "N:B",
+        "Scope": "NonTargeted",
+        "ChineseText": "\u83B7\u5F978\u70B9\u683C\u6321\u3002",
+        "EnglishText": "Gain 8 Block.",
+        "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
       },
@@ -19882,33 +19902,13 @@
       },
       {
         "SemanticId": "fool/wahki/1",
-        "Template": "C:NextTurnStart",
-        "Scope": "ConditionalTrigger",
-        "ChineseText": "\u5728\u4F60\u7684\u4E0B\u4E2A\u56DE\u5408\u5F00\u59CB\u65F6\uFF0C",
-        "EnglishText": "At the start of your next turn,",
+        "Template": "R:MoveDiscardCardToDrawTop",
+        "Scope": "NonTargeted",
+        "ChineseText": "\u5C06\u5F03\u724C\u5806\u4E2D\u7684\u4E00\u5F20\u724C\u653E\u5230\u62BD\u724C\u5806\u9876\u3002",
+        "EnglishText": "Put a card from your discard pile on top of your draw pile.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
-      },
-      {
-        "SemanticId": "fool/wahki/2",
-        "Template": "N:E",
-        "Scope": "NonTargeted",
-        "ChineseText": "\u83B7\u5F971\u70B9\u80FD\u91CF\u3002",
-        "EnglishText": "Gain 1 Energy.",
-        "RequiresSingleTarget": false,
-        "CardReference": "None",
-        "TriggerOwner": 1
-      },
-      {
-        "SemanticId": "fool/wahki/3",
-        "Template": "N:Draw",
-        "Scope": "NonTargeted",
-        "ChineseText": "\u62BD1\u5F20\u724C\u3002",
-        "EnglishText": "Draw 1 card.",
-        "RequiresSingleTarget": false,
-        "CardReference": "None",
-        "TriggerOwner": 1
       }
     ]
   },
@@ -19966,10 +19966,10 @@
       },
       {
         "SemanticId": "fool/wahsymphony/1",
-        "Template": "F:DamagePerMelodyCard",
+        "Template": "F:DamagePerChoKiCard",
         "Scope": "Modifier",
-        "ChineseText": "\u4F60\u6BCF\u6709\u4E00\u5F20\u540D\u5B57\u4E2D\u542B\u6709\u201C\u54C7\u201D\u3001\u201C\u557E\u201D\u6216\u201C\u53FD\u201D\u7684\u724C\uFF0C\u8FD9\u5F20\u724C\u5C31\u989D\u5916\u9020\u62104\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deals 4 additional damage for ALL your cards containing Wah, Cho, or Ki.",
+        "ChineseText": "\u4F60\u7684\u6240\u6709\u724C\u4E2D\u6BCF\u6709\u4E00\u5F20\u201C\u557E\u201D\u6216\u201C\u53FD\u201D\u724C\uFF0C\u8FD9\u5F20\u724C\u5C31\u989D\u5916\u9020\u62104\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "This card deals 4 additional damage for each of your Cho or Ki cards.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1

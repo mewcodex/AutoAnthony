@@ -87,7 +87,28 @@ internal static partial class ChaosOperationExecutor
             case "F:OnlyCardsThisTurn":
                 await PowerCmd.Apply<EncorePower>(context, owner.Creature, amount, owner.Creature, card); return true;
             case "F:MelodyReplay":
-                await PowerCmd.Apply<KiVersePower>(context, owner.Creature, amount, owner.Creature, card); return true;
+            case "F:ReplayWahCho":
+            {
+                if (amount <= 0) return true;
+                var mask = FoolMelodySubset.Mask(operation);
+                if (mask == 3)
+                {
+                    await PowerCmd.Apply<KiVersePower>(context, owner.Creature, amount, owner.Creature, card);
+                    return true;
+                }
+                var existing = owner.Creature.GetPowerInstances<ChaosMelodyReplayPower>()
+                    .FirstOrDefault(power => power.Mask == mask);
+                if (existing is not null)
+                    await PowerCmd.ModifyAmount(context, existing, amount, owner.Creature, card);
+                else
+                {
+                    var power = (ChaosMelodyReplayPower)ModelDb.Power<ChaosMelodyReplayPower>().ToMutable();
+                    power.Mask = mask;
+                    Patches.ChaosPowerVisuals.Bind(power, card.Definition);
+                    await PowerCmd.Apply(context, power, owner.Creature, amount, owner.Creature, card);
+                }
+                return true;
+            }
             case "F:Quietus":
                 await PowerCmd.Apply<QuietusPower>(context, owner.Creature, amount, owner.Creature, card); return true;
             case "F:Honing":
@@ -123,14 +144,14 @@ internal static partial class ChaosOperationExecutor
                     selected.Add(sources[pick]); sources.RemoveAt(pick);
                 }
                 if (selected.Count == 0) return true;
-                var transforms = selected.Select(source =>
+                if (operation.Template == "F:TransformSadnessToCopy")
                 {
-                    var joy = operation.Template == "F:TransformSadnessToCopy"
-                        ? combat.CloneCard(LiveCombatSourceCard(card) ?? card)
-                        : ChaosDerivativeResolver.Create(combat, owner, operation, DerivativeIsUpgraded(card, index));
-                    return new CardTransformation(source, joy);
-                }).ToArray();
-                await CardCmd.Transform(transforms, null, TransformPreviewStyle(context));
+                    var source = LiveCombatSourceCard(card) ?? card;
+                    await TransformCombatCards(owner, selected, scope => scope.CloneCard(source),
+                        TransformPreviewStyle(context));
+                }
+                else
+                    await TransformToDerivatives(card, index, operation, selected, TransformPreviewStyle(context));
                 return true;
             }
             case "F:TransformHandToTheShot":
@@ -139,24 +160,16 @@ internal static partial class ChaosOperationExecutor
                 var selected = await SelectFromHandIfAny(context, owner,
                     new CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, amount),
                     candidate => candidate.IsTransformable, card);
-                var transforms = selected.Select(source =>
-                {
-                    var shot = combat.CreateCard<TheShot>(owner);
-                    if (DerivativeIsUpgraded(card, index) && shot.IsUpgradable) CardCmd.Upgrade(shot);
-                    return new CardTransformation(source, shot);
-                }).ToArray();
-                if (transforms.Length > 0) await CardCmd.Transform(transforms, null, TransformPreviewStyle(context));
+                var upgraded = DerivativeIsUpgraded(card, index);
+                await TransformCombatCards(owner, selected,
+                    scope => ChaosDerivativeResolver.CreateCombatCard(scope, owner, ModelDb.Card<TheShot>(), upgraded),
+                    TransformPreviewStyle(context));
                 return true;
             }
             case "F:UpgradeRandomHand":
                 foreach (var selected in PileType.Hand.GetPile(owner).Cards.Where(candidate => candidate.IsUpgradable)
                              .TakeRandom(Math.Max(0, amount), owner.RunState.Rng.CombatCardSelection).ToArray())
                     UpgradeExistingCombatCard(selected, operation.Template);
-                return true;
-            case "F:DislodgeAll":
-                if (state.Target is { IsDead: false } impaled)
-                    while (ArrowCmd.CreatureIsImpaledByPlayersArrow(impaled, owner))
-                        await ArrowCmd.DislodgeArrow(impaled, owner, context, card);
                 return true;
             case "F:ExhaustSadness":
             case "F:ExhaustShoot":
@@ -210,11 +223,16 @@ internal static partial class ChaosOperationExecutor
                         owner.Creature, card, play);
                 return true;
             case "F:Dislodge":
+            case "F:DislodgeAll": // Saved v0.3.170 Recall component.
                 if (state.Target is { IsDead: false } target)
+                {
                     // Each native command removes one Arrow. Snapshot the count to avoid a trigger which adds an
                     // Arrow creating an unbounded dislodge loop in Ultimate Chaos.
-                    for (var i = target.GetPowerInstances<ImpaledPower>().Count(power => power.Applier == owner.Creature); i > 0; i--)
+                    var count = target.GetPowerInstances<ImpaledPower>()
+                        .Where(power => power.Applier == owner.Creature).Sum(power => power.Arrows.Count);
+                    for (var i = 0; i < count && target.IsAlive && ArrowCmd.CreatureIsImpaledByPlayersArrow(target, owner); i++)
                         await ArrowCmd.DislodgeArrow(target, owner, context, card);
+                }
                 return true;
             case "F:LookChooseDiscard":
             {
@@ -255,13 +273,9 @@ internal static partial class ChaosOperationExecutor
             case "F:PlayCheapest":
             {
                 var hand = PileType.Hand.GetPile(owner);
-                var nativeTags = operation.Template == "F:PlayMelodyCards"
-                    ? FoolMelodySubset.Tags(spec.Values.Single(value => value.Id == "melody_mask").BaseValue)
-                        .Select(tag => tag switch { ChaosCardGenerator.CardTag.Wah => MegaCrit.Sts2.Core.Entities.Cards.CardTag.Wah,
-                            ChaosCardGenerator.CardTag.Cho => MegaCrit.Sts2.Core.Entities.Cards.CardTag.Cho,
-                            _ => MegaCrit.Sts2.Core.Entities.Cards.CardTag.Ki }).ToArray() : [];
+                var mask = FoolMelodySubset.Mask(operation);
                 var selected = operation.Template == "F:PlayMelodyCards"
-                    ? hand.Cards.Where(candidate => candidate.Tags.Any(nativeTags.Contains)).ToList()
+                    ? hand.Cards.Where(candidate => ChaosFoolMelodies.Matches(candidate, mask)).ToList()
                     : hand.Cards.OrderBy(candidate => candidate.EnergyCost.GetWithModifiers(CostModifiers.All)).Take(Math.Max(0, amount)).ToList();
                 foreach (var source in selected.Where(candidate => !ReferenceEquals(candidate, card)))
                     if (!CombatManager.Instance.IsOverOrEnding && source.Pile == hand)
@@ -272,21 +286,13 @@ internal static partial class ChaosOperationExecutor
             case "F:RandomTarot":
             {
                 if (amount <= 0) return true;
-                IEnumerable<CardModel> candidates = operation.Template == "F:RandomTarot"
-                    ? TarotCards.All.Where(candidate => candidate.IsAllowedInRun(owner.RunState))
-                    : CurrentCharacterCards(card).Where(candidate =>
-                        candidate.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Shoot));
-                if (!candidates.Any() && operation.Template == "F:RandomShootFree")
-                    candidates = ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Fool>().CardPool.GetUnlockedCards(owner.UnlockState,
-                        owner.RunState.CardMultiplayerConstraint).Where(candidate =>
-                        candidate.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Shoot));
-                candidates = RandomCombatGenerationCandidates(candidates).ToArray();
-                if (!candidates.Any()) return true;
                 if (operation.Template == "F:RandomTarot")
                 {
                     // Mythic Form deliberately creates from the Tarot list directly. Ordinary combat factories
                     // filter out special cards, and are not the native route for this effect.
-                    var tarot = candidates.ToArray();
+                    var tarot = RandomCombatGenerationCandidates(
+                        TarotCards.All.Where(candidate => candidate.IsAllowedInRun(owner.RunState))).ToArray();
+                    if (tarot.Length == 0) return true;
                     for (var i = 0; i < amount; i++)
                     {
                         var created = combat.CreateCard(tarot[owner.RunState.Rng.CombatCardSelection.NextInt(tarot.Length)], owner);
@@ -295,13 +301,22 @@ internal static partial class ChaosOperationExecutor
                     }
                     return true;
                 }
-                candidates = CardFactory.FilterForCombat(candidates).ToArray();
-                if (!candidates.Any()) return true;
+                // Blot Out the Sky draws from the Fool even when a different character plays it.
+                CardModel[] ShootCandidates(CardPoolModel pool) => CardFactory.FilterForCombat(
+                    RandomCombatGenerationCandidates(pool.GetUnlockedCards(owner.UnlockState,
+                        owner.RunState.CardMultiplayerConstraint)))
+                    .Where(candidate => candidate.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Shoot)
+                        && candidate.IsAllowedInRun(owner.RunState)).ToArray();
+                var foolPool = ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Fool>().CardPool;
+                var candidates = ShootCandidates(foolPool);
+                if (candidates.Length == 0 && foolPool is not FoolCardPool)
+                    candidates = ShootCandidates(ModelDb.CardPool<FoolCardPool>());
+                if (candidates.Length == 0) return true;
                 var generated = CardFactory.GetForCombat(owner, candidates, amount, owner.RunState.Rng.CombatCardGeneration);
                 foreach (var created in generated)
                 {
                     if (GeneratedCardsAreUpgraded(card, index) && created.IsUpgradable) CardCmd.Upgrade(created);
-                    if (operation.Template == "F:RandomShootFree") created.SetToFreeThisTurn();
+                    created.SetToFreeThisTurn();
                     await CardPileCmd.AddGeneratedCardToCombat(created, PileType.Hand, owner);
                 }
                 return true;

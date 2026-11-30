@@ -10,7 +10,6 @@ public static class ComponentPolicy
 {
     private static readonly object RegistrationLock = new();
     private static readonly Dictionary<(string Template, string Variant), ComponentMultiplicity> Overrides = new();
-    private static bool _registrationsFrozen;
 
     // Pool uniqueness is semantic rather than template-wide. Several operations share one interpreter template
     // (notably N:Exhaust and T:Apply), so matching only the template would incorrectly remove ordinary Exhaust or
@@ -59,9 +58,10 @@ public static class ComponentPolicy
             throw new ArgumentException("Component template IDs must be non-empty ASCII.", nameof(template));
         if (variant.Any(value => value > 0x7f))
             throw new ArgumentException("Component variant IDs must be ASCII.", nameof(variant));
+        lock (ComponentApi.RegistrationGate)
         lock (RegistrationLock)
         {
-            if (_registrationsFrozen)
+            if (ComponentApi.RegistrationsFrozen)
                 throw new InvalidOperationException(
                     "Component multiplicity registration must finish before the first generation profile resolves.");
             Overrides[(template, variant)] = multiplicity;
@@ -72,9 +72,10 @@ public static class ComponentPolicy
     {
         ArgumentNullException.ThrowIfNull(registrations);
         var values = registrations.ToArray();
+        lock (ComponentApi.RegistrationGate)
         lock (RegistrationLock)
         {
-            if (_registrationsFrozen)
+            if (ComponentApi.RegistrationsFrozen)
                 throw new InvalidOperationException(
                     "Component multiplicity registration must finish before the first generation profile resolves.");
             var conflict = values.FirstOrDefault(value => Overrides.ContainsKey((value.Template, value.Variant)));
@@ -82,11 +83,6 @@ public static class ComponentPolicy
                 throw new InvalidOperationException(
                     $"A multiplicity is already registered for '{conflict.Template}'/'{conflict.Variant}'.");
         }
-    }
-
-    internal static void FreezeRegistrations()
-    {
-        lock (RegistrationLock) _registrationsFrozen = true;
     }
 
     public static ComponentMultiplicity Multiplicity(ComponentAtom atom) =>

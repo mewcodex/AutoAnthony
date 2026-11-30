@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 
 namespace AutoAnthony;
@@ -35,16 +36,30 @@ internal static class ChaosChoiceContext
 
     internal static PlayerChoiceContext Resolve(PlayerChoiceContext context, ulong ownerId)
     {
-        if (context is not ThrowingPlayerChoiceContext) return context;
+        if (UnavailableContext(context) is not { } unavailable) return context;
         for (var scope = Current.Value; scope is not null; scope = scope.Parent)
         {
             // A closed scope is a lifetime barrier: a detached continuation must not fall back to its grandparent.
             if (!scope.Active) break;
-            if (scope.Context is ThrowingPlayerChoiceContext) continue;
-            return scope.Context.OwnerId is null || scope.Context.OwnerId == ownerId ? scope.Context : context;
+            if (UnavailableContext(scope.Context) is not null) continue;
+            return scope.Context.OwnerId is null || scope.Context.OwnerId == ownerId ? scope.Context : unavailable;
         }
-        return context;
+        return unavailable;
     }
+
+    private static ThrowingPlayerChoiceContext? UnavailableContext(PlayerChoiceContext context)
+    {
+        // Native OnPlayWrapper always branches, even around a context that cannot begin a choice. Such a
+        // branch has no owner or action type and can only delegate back to ThrowingPlayerChoiceContext.
+        // Keep every genuinely interactive branch intact so vanilla can route remote choices to their owner.
+        while (context is BranchingPlayerChoiceContext branch
+               && branch.GetType() == typeof(BranchingPlayerChoiceContext))
+            context = OriginalContext(branch);
+        return context as ThrowingPlayerChoiceContext;
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_originalContext")]
+    private static extern ref PlayerChoiceContext OriginalContext(BranchingPlayerChoiceContext context);
 
     internal static async Task Complete(Task task, Scope scope)
     {

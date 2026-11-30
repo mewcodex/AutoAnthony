@@ -97,28 +97,25 @@ public static class ChaosCardRegistry
     public static IReadOnlyList<Type> RegentTypes { get; } = CharacterTypes(typeof(ChaosRegentCardModel));
     public static IReadOnlyList<Type> ColorlessTypes { get; } = CharacterTypes(typeof(ChaosColorlessCardModel));
     public static IReadOnlyList<Type> FoolTypes { get; } = CharacterTypes(typeof(ChaosFoolCardModel));
+    private static readonly Lazy<Dictionary<ModelId, (GeneratedCharacter Character, int Slot)>> SlotsById = new(() =>
+        ChaosRunDefinitions.SupportedPools
+            .SelectMany(character => TypesFor(character).Select((type, slot) => (type, character, slot)))
+            .ToDictionary(entry => ModelDb.GetId(entry.type), entry => (entry.character, entry.slot)));
 
     public static CardModel Canonical(int slot) => ModelDb.GetById<CardModel>(ModelDb.GetId(Types[slot]));
     public static CardModel Canonical(GeneratedCharacter character, int slot) => ModelDb.GetById<CardModel>(ModelDb.GetId(TypesFor(character)[slot]));
-    public static bool TryGetGeneratedCardSlot(ModelId id, out GeneratedCharacter character, out int slot)
+    public static bool TryGetGeneratedCardSlot(ModelId? id, out GeneratedCharacter character, out int slot)
     {
-        foreach (var candidate in ChaosRunDefinitions.SupportedPools)
+        if (id is not null && SlotsById.Value.TryGetValue(id, out var entry))
         {
-            var types = TypesFor(candidate);
-            for (var index = 0; index < types.Count; index++)
-            {
-                if (ModelDb.GetId(types[index]) != id) continue;
-                character = candidate;
-                slot = index;
-                return true;
-            }
+            (character, slot) = entry;
+            return true;
         }
-
         character = default;
         slot = -1;
         return false;
     }
-    public static bool IsGeneratedCardId(ModelId id) =>
+    public static bool IsGeneratedCardId(ModelId? id) =>
         TryGetGeneratedCardSlot(id, out _, out _);
     public static IReadOnlyList<Type> TypesFor(GeneratedCharacter character) => character switch
     {

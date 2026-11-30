@@ -37,7 +37,7 @@ internal static class ModCharacterAudioCompatibilityPatch
             flush.Invoke(null, null);
             if (_successLogged) return;
             _successLogged = true;
-            Log.Info("[AutoAnthony] Retried pending optional RitsuLib FMOD registrations before character selection.");
+            ChaosDiagnostics.Trace("[AutoAnthony] Retried pending optional RitsuLib FMOD registrations before character selection.");
         }
         catch (Exception exception)
         {

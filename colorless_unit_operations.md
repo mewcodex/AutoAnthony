@@ -56,4 +56,4 @@
 | 究极防御 `UltimateDefend` | 1/-/Skill/Other/Uncommon | ⟦N:B¦NonTargeted¦false¦None¦-1¦获得11点格挡。¦Gain 11 Block.⟧ | Defend | Ultimate Defend |
 | 究极打击 `UltimateStrike` | 1/-/Attack/SingleEnemy/Uncommon | ⟦T:D¦SingleEnemyOnly¦true¦None¦-1¦造成14点伤害。¦Deal 14 damage.⟧ | Strike | Ultimate Strike |
 | 连射 `Volley` | X/-/Attack/Other/Uncommon | ⟦N:RandomD¦NonTargeted¦false¦None¦-1¦随机对敌人造成10点伤害X次。¦Deal 10 damage to a random enemy X times.⟧ |  | Volley |
-| 我的小钱钱 `MyShinies` | 1/-/Attack/SingleEnemy/Rare | ⟦CL:ForEachGoldThreshold¦Modifier¦false¦None¦-1¦每有20金币，¦For every 20 Gold you have,⟧；⟦T:D¦SingleEnemyOnly¦true¦None¦-1¦造成1点伤害。¦deal 1 damage.⟧ |  | My Shinies |
+| 我的小钱钱 `MyShinies` | 1/-/Attack/SingleEnemy/Rare | ⟦T:D¦SingleEnemyOnly¦true¦None¦-1¦造成2点伤害。¦Deal 2 damage.⟧；⟦CL:ForEachGoldThreshold¦Modifier¦false¦None¦-1¦你每拥有25金币，¦For every 25 Gold you have,⟧；⟦M:repeat¦Modifier¦false¦None¦-1¦这张牌额外造成1次伤害。¦this card deals damage 1 additional time.⟧ |  | My Shinies |

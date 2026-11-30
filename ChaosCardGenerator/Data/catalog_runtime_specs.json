@@ -1089,6 +1089,34 @@
     "Id": "colorless/myshinies/0",
     "Spec": {
       "SchemaVersion": 1,
+      "Opcode": "deal_damage",
+      "Variant": "selected",
+      "Target": "selected_enemy",
+      "SourceZone": "none",
+      "DestinationZone": "none",
+      "CardFilter": "any",
+      "Flags": [
+        "has_numeric_literal",
+        "printed_damage_value"
+      ],
+      "Values": [
+        {
+          "Id": "damage",
+          "BaseValue": 2,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": true,
+          "Explicit": true
+        }
+      ],
+      "Condition": null,
+      "Trigger": null
+    }
+  },
+  {
+    "Id": "colorless/myshinies/1",
+    "Spec": {
+      "SchemaVersion": 1,
       "Opcode": "template_modifier",
       "Variant": "gold_threshold",
       "Target": "self",
@@ -1102,7 +1130,7 @@
       "Values": [
         {
           "Id": "threshold",
-          "BaseValue": 20,
+          "BaseValue": 25,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -1119,27 +1147,37 @@
     }
   },
   {
-    "Id": "colorless/myshinies/1",
+    "Id": "colorless/myshinies/2",
     "Spec": {
       "SchemaVersion": 1,
-      "Opcode": "deal_damage",
-      "Variant": "selected",
+      "Opcode": "modify_hits",
+      "Variant": "flat_extra",
       "Target": "selected_enemy",
       "SourceZone": "none",
       "DestinationZone": "none",
       "CardFilter": "any",
       "Flags": [
+        "count_unit_reference",
+        "damage_budget_effect",
         "has_numeric_literal",
-        "printed_damage_value"
+        "static_extra_damage_hits"
       ],
       "Values": [
         {
-          "Id": "damage",
+          "Id": "extra_hits",
           "BaseValue": 1,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
           "Explicit": true
+        },
+        {
+          "Id": "repeat_count",
+          "BaseValue": 1,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": false,
+          "Explicit": false
         }
       ],
       "Condition": null,
@@ -8181,8 +8219,9 @@
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
-      "CardFilter": "any",
+      "CardFilter": "melody_5",
       "Flags": [
+        "melody_subset_slot",
         "self_cost_reduction"
       ],
       "Values": [
@@ -8193,6 +8232,14 @@
           "Offset": 0,
           "Upgradable": true,
           "Explicit": true
+        },
+        {
+          "Id": "melody_mask",
+          "BaseValue": 5,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": false,
+          "Explicit": false
         }
       ],
       "Condition": null,
@@ -9606,15 +9653,26 @@
     "Spec": {
       "SchemaVersion": 1,
       "Opcode": "condition",
-      "Variant": "melody_wah_or_cho",
+      "Variant": "melody_subset",
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
-      "CardFilter": "any",
-      "Flags": [],
-      "Values": [],
+      "CardFilter": "melody_3",
+      "Flags": [
+        "melody_subset_slot"
+      ],
+      "Values": [
+        {
+          "Id": "melody_mask",
+          "BaseValue": 3,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": false,
+          "Explicit": false
+        }
+      ],
       "Condition": {
-        "Kind": "melody_wah_or_cho",
+        "Kind": "melody_subset",
         "Subject": "self",
         "ValueSlot": null
       },
@@ -9648,9 +9706,11 @@
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
-      "CardFilter": "any",
+      "CardFilter": "melody_3",
       "Flags": [
-        "api_beneficial"
+        "api_beneficial",
+        "melody_subset_slot",
+        "this_turn_reference"
       ],
       "Values": [
         {
@@ -9660,6 +9720,14 @@
           "Offset": 0,
           "Upgradable": true,
           "Explicit": true
+        },
+        {
+          "Id": "melody_mask",
+          "BaseValue": 3,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": false,
+          "Explicit": false
         }
       ],
       "Condition": null,
@@ -10430,7 +10498,8 @@
       "DestinationZone": "none",
       "CardFilter": "any",
       "Flags": [
-        "api_beneficial"
+        "api_beneficial",
+        "this_turn_reference"
       ],
       "Values": [
         {
@@ -10566,15 +10635,37 @@
     "Id": "fool/recall/0",
     "Spec": {
       "SchemaVersion": 1,
+      "Opcode": "condition",
+      "Variant": "target_own_arrow",
+      "Target": "selected_enemy",
+      "SourceZone": "none",
+      "DestinationZone": "none",
+      "CardFilter": "any",
+      "Flags": [
+        "requires_selected_enemy"
+      ],
+      "Values": [],
+      "Condition": {
+        "Kind": "target_own_arrow",
+        "Subject": "target",
+        "ValueSlot": null
+      },
+      "Trigger": null
+    }
+  },
+  {
+    "Id": "fool/recall/1",
+    "Spec": {
+      "SchemaVersion": 1,
       "Opcode": "fool_action",
-      "Variant": "dislodgeall",
+      "Variant": "dislodge",
       "Target": "selected_enemy",
       "SourceZone": "none",
       "DestinationZone": "none",
       "CardFilter": "any",
       "Flags": [
         "api_beneficial",
-        "requires_selected_enemy"
+        "requires_single_target"
       ],
       "Values": [],
       "Condition": null,
@@ -11718,15 +11809,26 @@
     "Spec": {
       "SchemaVersion": 1,
       "Opcode": "condition",
-      "Variant": "melody_cho_or_ki",
+      "Variant": "melody_subset",
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
-      "CardFilter": "any",
-      "Flags": [],
-      "Values": [],
+      "CardFilter": "melody_6",
+      "Flags": [
+        "melody_subset_slot"
+      ],
+      "Values": [
+        {
+          "Id": "melody_mask",
+          "BaseValue": 6,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": false,
+          "Explicit": false
+        }
+      ],
       "Condition": {
-        "Kind": "melody_cho_or_ki",
+        "Kind": "melody_subset",
         "Subject": "self",
         "ValueSlot": null
       },
@@ -11834,6 +11936,34 @@
     "Id": "fool/wahchoki/0",
     "Spec": {
       "SchemaVersion": 1,
+      "Opcode": "deal_damage",
+      "Variant": "selected",
+      "Target": "selected_enemy",
+      "SourceZone": "none",
+      "DestinationZone": "none",
+      "CardFilter": "any",
+      "Flags": [
+        "has_numeric_literal",
+        "printed_damage_value"
+      ],
+      "Values": [
+        {
+          "Id": "damage",
+          "BaseValue": 8,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": true,
+          "Explicit": true
+        }
+      ],
+      "Condition": null,
+      "Trigger": null
+    }
+  },
+  {
+    "Id": "fool/wahchoki/1",
+    "Spec": {
+      "SchemaVersion": 1,
       "Opcode": "gain_block",
       "Variant": "immediate",
       "Target": "self",
@@ -11850,34 +11980,6 @@
       "Values": [
         {
           "Id": "block",
-          "BaseValue": 8,
-          "Source": "fixed",
-          "Offset": 0,
-          "Upgradable": true,
-          "Explicit": true
-        }
-      ],
-      "Condition": null,
-      "Trigger": null
-    }
-  },
-  {
-    "Id": "fool/wahchoki/1",
-    "Spec": {
-      "SchemaVersion": 1,
-      "Opcode": "deal_damage",
-      "Variant": "selected",
-      "Target": "selected_enemy",
-      "SourceZone": "none",
-      "DestinationZone": "none",
-      "CardFilter": "any",
-      "Flags": [
-        "has_numeric_literal",
-        "printed_damage_value"
-      ],
-      "Values": [
-        {
-          "Id": "damage",
           "BaseValue": 8,
           "Source": "fixed",
           "Offset": 0,
@@ -12009,84 +12111,18 @@
     "Id": "fool/wahki/1",
     "Spec": {
       "SchemaVersion": 1,
-      "Opcode": "trigger",
-      "Variant": "event",
+      "Opcode": "template_self_action",
+      "Variant": "r_movediscardcardtodrawtop",
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
       "CardFilter": "any",
       "Flags": [
         "count_unit_reference",
-        "delayed_effect",
-        "turn_start_reference"
+        "effect_family_draw",
+        "requires_player_choice"
       ],
       "Values": [],
-      "Condition": null,
-      "Trigger": {
-        "Kind": "next_turn_start",
-        "Lifetime": "next_turn",
-        "ThresholdSlot": null,
-        "DurationSlot": null
-      }
-    }
-  },
-  {
-    "Id": "fool/wahki/2",
-    "Spec": {
-      "SchemaVersion": 1,
-      "Opcode": "gain_energy",
-      "Variant": "immediate",
-      "Target": "self",
-      "SourceZone": "none",
-      "DestinationZone": "none",
-      "CardFilter": "any",
-      "Flags": [
-        "has_numeric_literal",
-        "scalable_reward_wording"
-      ],
-      "Values": [
-        {
-          "Id": "energy",
-          "BaseValue": 1,
-          "Source": "fixed",
-          "Offset": 0,
-          "Upgradable": true,
-          "Explicit": true
-        }
-      ],
-      "Condition": null,
-      "Trigger": null
-    }
-  },
-  {
-    "Id": "fool/wahki/3",
-    "Spec": {
-      "SchemaVersion": 1,
-      "Opcode": "draw_cards",
-      "Variant": "immediate",
-      "Target": "self",
-      "SourceZone": "none",
-      "DestinationZone": "none",
-      "CardFilter": "any",
-      "Flags": [
-        "count_unit_reference",
-        "draw_reference",
-        "effect_family_draw",
-        "has_numeric_literal",
-        "leading_draw_reference",
-        "legacy_direct_draw_center",
-        "scalable_reward_wording"
-      ],
-      "Values": [
-        {
-          "Id": "draw",
-          "BaseValue": 1,
-          "Source": "fixed",
-          "Offset": 0,
-          "Upgradable": true,
-          "Explicit": true
-        }
-      ],
       "Condition": null,
       "Trigger": null
     }
@@ -12172,12 +12208,13 @@
     "Spec": {
       "SchemaVersion": 1,
       "Opcode": "fool_action",
-      "Variant": "damagepermelodycard",
+      "Variant": "damageperchokicard",
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
-      "CardFilter": "any",
+      "CardFilter": "melody_6",
       "Flags": [
+        "melody_subset_slot",
         "requires_damage_anchor"
       ],
       "Values": [
@@ -12188,6 +12225,14 @@
           "Offset": 0,
           "Upgradable": true,
           "Explicit": true
+        },
+        {
+          "Id": "melody_mask",
+          "BaseValue": 6,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": false,
+          "Explicit": false
         }
       ],
       "Condition": null,

@@ -18,9 +18,6 @@ namespace AutoAnthony.Patches;
 
 internal static class SurpriseModeUi
 {
-    internal const string InternalIdHoverTipPrefix =
-        "LocString with Title=main_menu_ui.AUTO_ANTHONY_CARD_INTERNAL_ID_HOVER_TITLE";
-
     private static readonly System.Reflection.FieldInfo SimpleRewardResultsField =
         AccessTools.Field(typeof(NSimpleCardSelectScreen), "_cardResults");
     private static readonly System.Reflection.FieldInfo MerchantCardNodeField =
@@ -37,8 +34,13 @@ internal static class SurpriseModeUi
         "%EnergyIcon", "%EnergyLabel", "%UnplayableEnergyIcon",
         "%StarIcon", "%StarLabel", "%UnplayableStarIcon"
     ];
-    private sealed class CostConcealmentMarker;
-    private static readonly ConditionalWeakTable<NCard, CostConcealmentMarker> CostConcealedCards = new();
+    private sealed class CardCostVisuals(NCard card)
+    {
+        // A pooled NCard keeps the same scene children when it changes models.
+        internal readonly CanvasItem?[] Parts = ConcealedParts.Select(path => card.GetNodeOrNull<CanvasItem>(path)).ToArray();
+        internal bool Hidden;
+    }
+    private static readonly ConditionalWeakTable<NCard, CardCostVisuals> CardCosts = new();
 
     internal static bool ShouldConceal(CardModel? card) => card is not null
         && ChaosModSettings.AnySurpriseMode
@@ -51,14 +53,6 @@ internal static class SurpriseModeUi
     internal static bool HasBeenObtained(CardModel card) => SurpriseCardKnowledge.IsKnown(card)
         || !(ChaosRunDefinitions.IsRunActive || ExternalComponentCharacterApi.IsExternalRunActive(card))
         && SaveManager.Instance?.Progress.DiscoveredCards.Contains(card.Id) == true;
-
-    internal static bool ShouldConcealDescription(CardModel? card, Node owner) =>
-        ChaosModSettings.SurpriseModePro && IsGenerated(card)
-        || ShouldConceal(card) && IsAcquisitionContext(owner);
-
-    internal static bool ShouldConcealCost(CardModel? card, Node owner) =>
-        ChaosModSettings.SurpriseModePro && IsGenerated(card) && !HasBeenObtained(card!)
-        || ShouldConceal(card) && IsAcquisitionContext(owner);
 
     internal static bool ShouldConcealHoverTips(CardModel? card, Node owner) =>
         ChaosModSettings.SurpriseModePro && IsGenerated(card)
@@ -97,22 +91,20 @@ internal static class SurpriseModeUi
         MerchantCardNodeField.GetValue(merchant) is NCard card ? card.Model : null;
 
     /// <summary>
-    /// Replaces an acquisition card's normal hover-tip set while it is still unknown. Card references (including
-    /// derivative previews) are ordinary CardHoverTips, so filtering to our opt-in internal-ID tip hides them too.
+    /// Replaces an acquisition card's normal hover-tip set while it is still unknown. Build the optional ID tip
+    /// directly so hidden tips and derivative previews are never materialized.
     /// Returns true when vanilla hover-tip creation must be skipped, including when ID display is disabled and the
     /// deliberately empty result should show no hover panel at all.
     /// </summary>
     internal static bool ShowConcealedHoverTips(Control owner, CardModel? card, NCardHolder? holder = null)
     {
         if (!ShouldConcealHoverTips(card, owner)) return false;
-        var idTips = card!.HoverTips
-            .Where(tip => tip.Id.StartsWith(InternalIdHoverTipPrefix, StringComparison.Ordinal))
-            .ToArray();
-        if (idTips.Length > 0)
+        if (CardInternalIdHoverTipPatch.CreateTip(card!) is { } tip)
         {
-            var set = NHoverTipSet.CreateAndShow(owner, idTips);
+            var set = NHoverTipSet.CreateAndShow(owner, tip);
             if (holder is not null) set?.SetAlignmentForCardHolder(holder);
         }
+        else NHoverTipSet.Remove(owner);
         return true;
     }
 
@@ -124,53 +116,45 @@ internal static class SurpriseModeUi
     {
         var card = MerchantCard(merchant);
         if (!ShouldConcealHoverTips(card, merchant)) return false;
-        var idTips = card!.HoverTips
-            .Where(tip => tip.Id.StartsWith(InternalIdHoverTipPrefix, StringComparison.Ordinal))
-            .ToArray();
-        if (idTips.Length > 0)
-            NHoverTipSet.CreateAndShow(merchant, idTips)
+        if (CardInternalIdHoverTipPatch.CreateTip(card!) is { } tip)
+            NHoverTipSet.CreateAndShow(merchant, tip)
                 ?.SetAlignment(merchant.Hitbox, HoverTip.GetHoverTipAlignment(merchant));
+        else NHoverTipSet.Remove(merchant);
         return true;
     }
 
     internal static void RestoreParts(NCard card)
     {
-        if (!CostConcealedCards.TryGetValue(card, out _) || !card.IsNodeReady()) return;
-        foreach (var path in ConcealedParts)
-            if (card.GetNodeOrNull<CanvasItem>(path) is { } part)
-                part.Visible = true;
-        CostConcealedCards.Remove(card);
+        if (!CardCosts.TryGetValue(card, out var visuals) || !visuals.Hidden || !card.IsNodeReady()) return;
+        foreach (var part in visuals.Parts)
+            if (part is not null) part.Visible = true;
+        visuals.Hidden = false;
+    }
+
+    internal static void ConcealCost(NCard card)
+    {
+        var visuals = CardCosts.GetValue(card, static node => new CardCostVisuals(node));
+        if (visuals.Hidden) return;
+        foreach (var part in visuals.Parts)
+            if (part is not null) part.Visible = false;
+        visuals.Hidden = true;
     }
 
     internal static void ConcealParts(NCard card)
     {
-        if (!ChaosModSettings.AnySurpriseMode) return;
-        var model = card.Model;
+        if (!ChaosModSettings.AnySurpriseMode || card.Model is not { } model) return;
+        var concealPro = ChaosModSettings.SurpriseModePro && IsGenerated(model);
+        if (!concealPro && !(ShouldConceal(model) && IsAcquisitionContext(card))) return;
         if (!card.IsNodeReady()) return;
-        var concealDescription = ShouldConcealDescription(model, card);
-        var concealCost = ShouldConcealCost(model, card);
-        if (!concealDescription && !concealCost) return;
-        if (concealDescription
-            && card.GetNodeOrNull<MegaRichTextLabel>("%DescriptionLabel") is { } description)
+        if (card.GetNodeOrNull<MegaRichTextLabel>("%DescriptionLabel") is { } description)
         {
             if (ChaosModSettings.SurpriseModeLite && !ChaosModSettings.SurpriseModePro)
-                description.SetTextAutoSize(BuildLiteDescription(description.Text, model!.Id.Entry));
+                description.SetTextAutoSize(BuildLiteDescription(description.Text, model.Id.Entry));
             else
                 // The card scene's normal description size is 21, so 42 is exactly 200%.
                 description.SetTextAutoSize("[center][font_size=42]？？？[/font_size][/center]");
         }
-        if (concealCost)
-        {
-            var concealedAny = false;
-            foreach (var path in ConcealedParts)
-                if (card.GetNodeOrNull<CanvasItem>(path) is { } part)
-                {
-                    part.Visible = false;
-                    concealedAny = true;
-                }
-            if (concealedAny)
-                CostConcealedCards.GetValue(card, static _ => new CostConcealmentMarker());
-        }
+        if (!concealPro || !HasBeenObtained(model)) ConcealCost(card);
     }
 
     internal static string BuildLiteDescription(string formattedText, string stableCardId)
@@ -211,6 +195,7 @@ internal static class SurpriseModeUi
         return value ^ (value >> 16);
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void AuditTextMasking()
     {
         const string source = "[center][gold]Deal 12 damage.[/gold]\nGain [blue]8[/blue] Block. [img]res://energy.png[/img][/center]";
@@ -223,6 +208,7 @@ internal static class SurpriseModeUi
             || masked != BuildLiteDescription(source, "AutoAnthony.Audit"))
             throw new InvalidOperationException("Surprise Mode Lite text masking audit failed.");
     }
+#endif
 }
 
 /// <summary>
@@ -269,11 +255,18 @@ internal static class SurpriseModeCardVisualPatch
 
     private static void Postfix(NCard __instance)
     {
+        // An unseen generated slot has no shared cost across runs. Hide the vanilla question-mark cost as well.
+        if (__instance.Model is ChaosCardModel && __instance.Visibility == ModelVisibility.NotSeen
+            && SurpriseModeUi.IsCardLibraryContext(__instance) && __instance.IsNodeReady())
+            SurpriseModeUi.ConcealCost(__instance);
+
         // The vanilla library reads profile discovery, while Surprise Mode deliberately uses a stricter run-scoped
         // set because merely constructing an acquisition candidate can pollute the profile set. Once the library
         // actually renders a card as fully Visible, however, the player has genuinely seen its complete rules. Merge
         // that one card into run knowledge so a later reward cannot remain concealed after the library revealed it.
-        if (!ChaosModSettings.SurpriseModePro
+        if (__instance.DisplayingPile == PileType.None
+            && ChaosRunDefinitions.IsRunActive
+            && !ChaosModSettings.SurpriseModePro
             && __instance.Visibility == ModelVisibility.Visible
             && SurpriseModeUi.IsCardLibraryContext(__instance))
             SurpriseCardKnowledge.Record(__instance.Model);
@@ -288,11 +281,7 @@ internal static class SurpriseModeCardVisualPatch
 [HarmonyPatch(typeof(NCard), nameof(NCard.OnReturnedFromPool))]
 internal static class SurpriseModePooledCardRestorePatch
 {
-    private static void Prefix(NCard __instance)
-    {
-        SurpriseModeUi.RestoreParts(__instance);
-        ChaosUnseenLibraryCardCostPatch.RestoreParts(__instance);
-    }
+    private static void Prefix(NCard __instance) => SurpriseModeUi.RestoreParts(__instance);
 }
 
 [HarmonyPatch(typeof(NCardRewardSelectionScreen), "InspectCard")]

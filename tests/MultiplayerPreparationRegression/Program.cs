@@ -15,6 +15,7 @@ var protocol=assembly.GetType("AutoAnthony.Patches.MultiplayerGenerationModePatc
 var clientStateType=protocol.GetNestedType("ClientPreparation",BindingFlags.NonPublic)!;
 var hostStateType=protocol.GetNestedType("HostPreparation",BindingFlags.NonPublic)!;
 var preparationType=assembly.GetType("AutoAnthony.Multiplayer.ChaosPoolPreparationMessage",true)!;
+var cancelType=assembly.GetType("AutoAnthony.Multiplayer.ChaosPoolPreparationCancelMessage",true)!;
 var ackType=assembly.GetType("AutoAnthony.Multiplayer.ChaosPoolPreparationAckMessage",true)!;
 var chunkType=assembly.GetType("AutoAnthony.Multiplayer.ChaosPoolSnapshotChunkMessage",true)!;
 void Check(bool condition,string label) { if(!condition) throw new Exception(label); }
@@ -40,6 +41,11 @@ harmony.Patch(AccessTools.Method(typeof(MegaCrit.Sts2.Core.Logging.ConsoleLogPri
 var registration=assembly.GetType("AutoAnthony.Patches.MultiplayerPreparationLobbyConstructionPatch",true)!;
 var ctor=AccessTools.Constructor(typeof(StartRunLobby),[typeof(GameMode),typeof(bool),typeof(INetGameService),typeof(IStartRunLobbyListener),typeof(int)]);
 harmony.Patch(ctor,postfix:new HarmonyMethod(AccessTools.Method(registration,"Postfix")));
+var localReadyPatch = assembly.GetType("AutoAnthony.Patches.MultiplayerPreparationLocalReadyChangePatch", true)!;
+harmony.Patch(AccessTools.Method(typeof(StartRunLobby), nameof(StartRunLobby.SetReady)),
+    postfix: new HarmonyMethod(AccessTools.Method(localReadyPatch, "Postfix")));
+harmony.Patch(AccessTools.PropertyGetter(assembly.GetType("AutoAnthony.ChaosModSettings"), "EffectiveGeneratedCardsEnabled"),
+    prefix: new HarmonyMethod(typeof(TestHooks), nameof(TestHooks.GeneratedCardsEnabled)));
 harmony.Patch(AccessTools.Method(protocol,"IsClientHost"),prefix:new HarmonyMethod(typeof(TestHooks),nameof(TestHooks.KnownHost)));
 harmony.Patch(AccessTools.Method(assembly.GetType("AutoAnthony.ChaosGenerationProgressOverlay"),"Create"),
     prefix:new HarmonyMethod(typeof(TestHooks),nameof(TestHooks.NoOverlay)));
@@ -48,7 +54,7 @@ harmony.Patch(AccessTools.Method(protocol,"RestoreClientSnapshotAsync"),
 harmony.Patch(AccessTools.Method(typeof(StartRunLobby),"BeginRunForAllPlayers"),
     prefix:new HarmonyMethod(typeof(TestHooks),nameof(TestHooks.Begin)));
 harmony.Patch(AccessTools.Method(typeof(ChaosRunDefinitions),"DeactivateRun"),
-    prefix:new HarmonyMethod(typeof(TestHooks),nameof(TestHooks.NoGameMutation)));
+    prefix:new HarmonyMethod(typeof(TestHooks),nameof(TestHooks.UnexpectedRunMutation)));
 var services=new Dictionary<ulong,NetProxy>();
 StartRunLobby Client(ulong id) {
     var service=DispatchProxy.Create<INetGameService,NetProxy>();
@@ -67,6 +73,8 @@ var hostProxy=(NetProxy)(object)hostService; hostProxy.Id=1;hostProxy.Kind=NetGa
 var host=(StartRunLobby)RuntimeHelpers.GetUninitializedObject(typeof(StartRunLobby));
 AccessTools.Field(typeof(StartRunLobby),"<NetService>k__BackingField").SetValue(host,hostService);
 AccessTools.Field(typeof(StartRunLobby),"<LobbyListener>k__BackingField").SetValue(host,new Listener());
+AccessTools.Field(typeof(StartRunLobby),"_logger").SetValue(host,
+    new MegaCrit.Sts2.Core.Logging.Logger("Preparation test", MegaCrit.Sts2.Core.Logging.LogType.Network));
 AccessTools.Field(typeof(StartRunLobby),"<Players>k__BackingField").SetValue(host,
     new List<StartRunLobbyPlayer>{new(){id=1,isReady=true},new(){id=2,isReady=true},new(){id=3,isReady=true}});
 var connectingField=AccessTools.Field(typeof(StartRunLobby),"_connectingPlayers");
@@ -115,6 +123,36 @@ var oldClient=Client(4);
 var oldRequest=Message(preparationType,("PreparationId","LEGACY_NONCE"),("Seed","SEED"),("CharacterMask",1));
 services[4].Deliver((INetMessage)oldRequest,1);
 Check(services[4].Sent.Count==0,"New client sent a bootstrap-only ack to an older host");
+
+var retryClient = Client(5);
+var retryService = services[5];
+INetMessage Bootstrap(string nonce) => (INetMessage)Message(preparationType, ("PreparationId", nonce), ("Seed", "SEED"));
+INetMessage Cancellation(string nonce) => (INetMessage)Message(cancelType, ("PreparationId", nonce));
+retryService.Deliver(Bootstrap("AA2:FIRST"), 1);
+retryService.Deliver(Cancellation("AA2:FIRST"), 1);
+retryService.Deliver(Bootstrap("AA2:SECOND"), 1);
+retryService.Deliver(Bootstrap("AA2:THIRD"), 1);
+retryService.Sent.Clear();
+retryService.Deliver(Bootstrap("AA2:FIRST"), 1);
+retryService.Deliver(Bootstrap("AA2:SECOND"), 1);
+retryService.Deliver(Cancellation("AA2:SECOND"), 1);
+retryService.Deliver(Cancellation("AA2:DELAYED"), 1);
+retryService.Deliver(Bootstrap("AA2:DELAYED"), 1);
+Check(retryService.Sent.Count == 0, "A retired bootstrap reopened preparation or replaced the active retry");
+retryService.Deliver(Cancellation("AA2:THIRD"), 9);
+retryService.FailNextAcknowledgement = true;
+retryService.Deliver(Bootstrap("AA2:THIRD"), 1);
+retryService.Deliver(Bootstrap("AA2:THIRD"), 1);
+Check(retryService.Sent.Count == 1, "A stale or non-host cancellation retired the active retry");
+Call("TakePreparedPools", retryClient);
+retryService.Sent.Clear();
+retryService.Deliver(Bootstrap("AA2:THIRD"), 1);
+Check(retryService.Sent.Count == 0, "A bootstrap reopened preparation after handoff to the run");
+var queuedBootstrap = retryService.Handlers[preparationType].Single();
+Call("CleanUpLobby", retryClient);
+queuedBootstrap.DynamicInvoke(Bootstrap("AA2:AFTER-TEARDOWN"), 1ul);
+Check(retryService.Sent.Count == 0, "A queued callback reopened the closed lobby");
+
 Check(!(bool)Call("PreparationTimedOut",true,89.9d)&&(bool)Call("PreparationTimedOut",true,90d)
     &&(bool)Call("PreparationTimedOut",false,0d),"Incorrect bounded wait/disconnection policy");
 Table("HostPreparations").GetType().GetMethod("Remove")!.Invoke(Table("HostPreparations"),[host]);
@@ -123,20 +161,44 @@ var cancelled=Activator.CreateInstance(hostStateType,BindingFlags.Instance|Bindi
 Set(cancelled,"HostComplete",true);
 TableAdd("HostPreparations",host,cancelled);
 host.Players[0]=new StartRunLobbyPlayer{id=1,isReady=false};
+hostProxy.Sent.Clear();
+hostProxy.FailNextCancellation = true;
 Call("CancelHostPreparation",host,"AA2:CANCEL","pool synchronization timed out",true);
 object[] lookup=[host,null!];
 Check(!(bool)Table("HostPreparations").GetType().GetMethod("TryGetValue")!.Invoke(Table("HostPreparations"),lookup)!
     &&(bool)Get(cancelled,"Cancelled"),"Timed-out transaction did not release its state");
-Check(hostProxy.Sent.Any(packet=>packet.Message.GetType().Name=="ChaosPoolPreparationCancelMessage"),
-    "Cancellation not transmitted to peers");
+Check(hostProxy.Sent.Count(packet => packet.Message.GetType() == cancelType) == 1,
+    "One failed cancellation send prevented notification of a remaining peer");
+var readyModifiers = new List<ModifierModel>();
+var awaitingPeer = Activator.CreateInstance(hostStateType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+    null, ["AA2:READY", "FIRST-SEED", readyModifiers, marker, new ulong[] { 2, 3 }], null)!;
+Set(awaitingPeer, "UsesRandomSeed", true);
+TableAdd("HostPreparations", host, awaitingPeer);
+hostProxy.Sent.Clear();
+Check(!(bool)Call("Prefix", host, "NEW-RANDOM-SEED", readyModifiers) && !(bool)Get(awaitingPeer, "Cancelled"),
+    "A new vanilla random seed replaced the active lobby preparation");
+host.Players[0] = new StartRunLobbyPlayer { id = 1, isReady = true };
+host.SetReady(false);
+Check((bool)Get(awaitingPeer, "Cancelled") && hostProxy.Sent.Count(packet => packet.Message.GetType() == cancelType) == 2
+    && hostProxy.Sent.Count(packet => packet.Message.GetType().Name == "LobbyPlayerSetReadyMessage") == 1,
+    "The host unready action failed to cancel preparation immediately or ran twice");
+var cleanupPending = Activator.CreateInstance(hostStateType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+    null, ["AA2:CLEANUP", "SEED", new List<ModifierModel>(), marker, new ulong[] { 2, 3 }], null)!;
+TableAdd("HostPreparations", host, cleanupPending);
+Call("CleanUpLobby", host);
+Check(((CancellationTokenSource)Get(cleanupPending, "Lifetime")).IsCancellationRequested
+    && !(bool)Table("HostPreparations").GetType().GetMethod("TryGetValue")!.Invoke(Table("HostPreparations"), [host, null!])!,
+    "Lobby cleanup did not cancel its pending generation");
 foreach(var lobby in clients.Append(oldClient)) Call("CleanUpLobby",lobby);
 Check(!services[2].Handlers.ContainsKey(preparationType),"Lobby handlers leaked after cleanup");
-Console.WriteLine("PASS: early/idempotent registration; lost bootstrap; missing/duplicate chunks; two-client exact snapshot transfer; receipt vs completion; release once; legacy ack compatibility; timeout/disconnect policy; cancellation release; cleanup. No game/saves modified.");
+Console.WriteLine("PASS: lobby registration; two-client snapshot transfer; one-time release; legacy ack; retired bootstrap; failed sends; random-seed reuse; local unready; cleanup. No game/saves modified.");
 
 public class NetProxy : DispatchProxy {
     public ulong Id; public NetGameType Kind;
     public Dictionary<Type,List<Delegate>> Handlers=[];
     public List<(ulong Peer,INetMessage Message)> Sent=[];
+    public bool FailNextCancellation;
+    public bool FailNextAcknowledgement;
     protected override object? Invoke(MethodInfo? method,object?[]? args) {
         args??=[];
         switch(method!.Name) {
@@ -154,6 +216,14 @@ public class NetProxy : DispatchProxy {
             }
             case "SendMessage": {
                 var source=(INetMessage)args[0]!;
+                if (FailNextCancellation && source.GetType().Name == "ChaosPoolPreparationCancelMessage") {
+                    FailNextCancellation = false;
+                    throw new InvalidOperationException("This client disconnected during cancellation broadcast.");
+                }
+                if (FailNextAcknowledgement && source.GetType().Name == "ChaosPoolPreparationAckMessage") {
+                    FailNextAcknowledgement = false;
+                    throw new InvalidOperationException("The acknowledgement was not delivered.");
+                }
                 var writer=new PacketWriter{WarnOnGrow=false};source.Serialize(writer);
                 var reader=new PacketReader();reader.Reset(writer.Buffer.Take(writer.BytePosition).ToArray());
                 var copy=(INetMessage)Activator.CreateInstance(source.GetType())!;copy.Deserialize(reader);
@@ -171,9 +241,12 @@ public static class TestHooks {
     public static Dictionary<ulong,int> RestoreCounts=[];
     public static int BeginCount;
     public static bool KnownHost(ulong senderId,ref bool __result) {__result=senderId==1;return false;}
+    public static bool GeneratedCardsEnabled(ref bool __result) { __result = true; return false; }
     public static bool NotEditor(ref bool __result) {__result=false;return false;}
     public static bool NoOverlay(ref object __result) {__result=null!;return false;}
     public static bool NoGameMutation()=>false;
+    public static bool UnexpectedRunMutation() =>
+        throw new InvalidOperationException("A cancelled lobby attempted to deactivate the current run.");
     public static bool Begin() {BeginCount++;return false;}
     public static bool Restore(StartRunLobby lobby,object state,string payload,ref Task __result) {
         Restored[lobby.NetService.NetId]=payload;

@@ -222,46 +222,6 @@
     "cardFilter": "any"
   },
   {
-    "template": "F:IfWahCho",
-    "chineseTemplate": "如果你拥有哇旋律或啾旋律，",
-    "englishTemplate": "If you have the Wah or Cho Melody,",
-    "scope": "ConditionalTrigger",
-    "opcode": "condition",
-    "variant": "melody_wah_or_cho",
-    "target": "self",
-    "flags": [],
-    "values": [],
-    "condition": {
-      "kind": "melody_wah_or_cho",
-      "subject": "self"
-    },
-    "trigger": null,
-    "textSlots": [],
-    "sourceZone": "none",
-    "destinationZone": "none",
-    "cardFilter": "any"
-  },
-  {
-    "template": "F:IfChoKi",
-    "chineseTemplate": "如果你拥有啾旋律或叽旋律，",
-    "englishTemplate": "If you have the Cho or Ki Melody,",
-    "scope": "ConditionalTrigger",
-    "opcode": "condition",
-    "variant": "melody_cho_or_ki",
-    "target": "self",
-    "flags": [],
-    "values": [],
-    "condition": {
-      "kind": "melody_cho_or_ki",
-      "subject": "self"
-    },
-    "trigger": null,
-    "textSlots": [],
-    "sourceZone": "none",
-    "destinationZone": "none",
-    "cardFilter": "any"
-  },
-  {
     "template": "F:IfKi",
     "chineseTemplate": "如果你拥有叽旋律，",
     "englishTemplate": "If you have the Ki Melody,",
@@ -280,6 +240,80 @@
     "sourceZone": "none",
     "destinationZone": "none",
     "cardFilter": "any"
+  },
+  {
+    "template": "F:IfWahCho",
+    "chineseTemplate": "如果你拥有[[melodies]]，",
+    "englishTemplate": "If you have the [[melodies]] Melody,",
+    "scope": "ConditionalTrigger",
+    "opcode": "condition",
+    "variant": "melody_subset",
+    "target": "self",
+    "flags": [
+      "melody_subset_slot"
+    ],
+    "values": [
+      {
+        "id": "melody_mask",
+        "baseValue": 3,
+        "source": "fixed",
+        "upgradable": false,
+        "explicit": false,
+        "offset": 0
+      }
+    ],
+    "condition": {
+      "kind": "melody_subset",
+      "subject": "self"
+    },
+    "trigger": null,
+    "textSlots": [
+      {
+        "id": "melodies",
+        "chineseValue": "哇旋律或啾旋律",
+        "englishValue": "Wah or Cho"
+      }
+    ],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "melody_3"
+  },
+  {
+    "template": "F:IfChoKi",
+    "chineseTemplate": "如果你拥有[[melodies]]，",
+    "englishTemplate": "If you have the [[melodies]] Melody,",
+    "scope": "ConditionalTrigger",
+    "opcode": "condition",
+    "variant": "melody_subset",
+    "target": "self",
+    "flags": [
+      "melody_subset_slot"
+    ],
+    "values": [
+      {
+        "id": "melody_mask",
+        "baseValue": 6,
+        "source": "fixed",
+        "upgradable": false,
+        "explicit": false,
+        "offset": 0
+      }
+    ],
+    "condition": {
+      "kind": "melody_subset",
+      "subject": "self"
+    },
+    "trigger": null,
+    "textSlots": [
+      {
+        "id": "melodies",
+        "chineseValue": "啾旋律或叽旋律",
+        "englishValue": "Cho or Ki"
+      }
+    ],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "melody_6"
   },
   {
     "template": "F:ForEachMelody",
@@ -836,6 +870,49 @@
     "cardFilter": "any"
   },
   {
+    "template": "F:DamagePerChoKiCard",
+    "chineseTemplate": "你的所有牌中每有一张[[melodies]]牌，这张牌就额外造成[[amount]]点伤害。",
+    "englishTemplate": "This card deals [[amount]] additional damage for each of your [[melodies]] cards.",
+    "scope": "Modifier",
+    "opcode": "fool_action",
+    "variant": "damageperchokicard",
+    "target": "self",
+    "flags": [
+      "requires_damage_anchor",
+      "melody_subset_slot"
+    ],
+    "values": [
+      {
+        "id": "amount",
+        "baseValue": 4,
+        "source": "fixed",
+        "upgradable": true,
+        "explicit": true,
+        "offset": 0
+      },
+      {
+        "id": "melody_mask",
+        "baseValue": 6,
+        "source": "fixed",
+        "upgradable": false,
+        "explicit": false,
+        "offset": 0
+      }
+    ],
+    "condition": null,
+    "trigger": null,
+    "textSlots": [
+      {
+        "id": "melodies",
+        "chineseValue": "“啾”或“叽”",
+        "englishValue": "Cho or Ki"
+      }
+    ],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "melody_6"
+  },
+  {
     "template": "F:CostPerMelody",
     "chineseTemplate": "你每拥有一种旋律，这张牌的耗能减少[[amount]][E]。",
     "englishTemplate": "Costs [[amount]][E] less for each Melody you have.",
@@ -865,14 +942,15 @@
   },
   {
     "template": "F:CostIfWahKi",
-    "chineseTemplate": "如果你拥有哇旋律或叽旋律，这张牌的耗能减少[[amount]][E]。",
-    "englishTemplate": "Costs [[amount]][E] less if you have the Wah or Ki Melody.",
+    "chineseTemplate": "如果你拥有[[melodies]]，这张牌的耗能减少[[amount]][E]。",
+    "englishTemplate": "Costs [[amount]][E] less if you have the [[melodies]] Melody.",
     "scope": "Independent",
     "opcode": "fool_action",
     "variant": "costifwahki",
     "target": "self",
     "flags": [
-      "self_cost_reduction"
+      "self_cost_reduction",
+      "melody_subset_slot"
     ],
     "values": [
       {
@@ -882,14 +960,28 @@
         "upgradable": true,
         "explicit": true,
         "offset": 0
+      },
+      {
+        "id": "melody_mask",
+        "baseValue": 5,
+        "source": "fixed",
+        "upgradable": false,
+        "explicit": false,
+        "offset": 0
       }
     ],
     "condition": null,
     "trigger": null,
-    "textSlots": [],
+    "textSlots": [
+      {
+        "id": "melodies",
+        "chineseValue": "哇旋律或叽旋律",
+        "englishValue": "Wah or Ki"
+      }
+    ],
     "sourceZone": "none",
     "destinationZone": "none",
-    "cardFilter": "any"
+    "cardFilter": "melody_5"
   },
   {
     "template": "F:TransformThisToSadness",
@@ -1158,14 +1250,59 @@
     "cardFilter": "any"
   },
   {
+    "template": "F:ReplayWahCho",
+    "chineseTemplate": "本回合你打出的下[[amount]]张[[melodies]]牌会被额外打出一次。",
+    "englishTemplate": "The next [[amount]] [[melodies]] cards you play this turn are played an additional time.",
+    "scope": "NonTargeted",
+    "opcode": "apply_power",
+    "variant": "ki_verse",
+    "target": "self",
+    "flags": [
+      "this_turn_reference",
+      "melody_subset_slot"
+    ],
+    "values": [
+      {
+        "id": "amount",
+        "baseValue": 1,
+        "source": "fixed",
+        "upgradable": true,
+        "explicit": true,
+        "offset": 0
+      },
+      {
+        "id": "melody_mask",
+        "baseValue": 3,
+        "source": "fixed",
+        "upgradable": false,
+        "explicit": false,
+        "offset": 0
+      }
+    ],
+    "condition": null,
+    "trigger": null,
+    "textSlots": [
+      {
+        "id": "melodies",
+        "chineseValue": "“哇”或“啾”",
+        "englishValue": "Wah or Cho"
+      }
+    ],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "melody_3"
+  },
+  {
     "template": "F:Quietus",
-    "chineseTemplate": "本回合，你的下一次射击造成[[amount]]倍伤害，但箭矢会被摧毁。",
-    "englishTemplate": "Your next Shot this turn deals [[amount]] times its damage, but the Arrow is destroyed.",
+    "chineseTemplate": "本回合，你的下一次射击造成[[amount]]倍伤害。",
+    "englishTemplate": "Your next Shot this turn deals [[amount]] times its damage.",
     "scope": "NonTargeted",
     "opcode": "apply_power",
     "variant": "quietus",
     "target": "self",
-    "flags": [],
+    "flags": [
+      "this_turn_reference"
+    ],
     "values": [
       {
         "id": "amount",

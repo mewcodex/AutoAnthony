@@ -28,11 +28,12 @@ internal static class ChaosDerivativeResolver
         return copy;
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void AuditEnchantmentCompatibility()
     {
         foreach (var curse in DerivativeSlotCatalog.All.Where(DerivativeSlotCatalog.IsCurse))
         {
-            var canonical = MutableCanonicalCard(curse.Id);
+            var canonical = CanonicalCard(curse.Id).ToMutable();
             if (canonical.Type != CardType.Curse)
                 throw new InvalidOperationException($"Easter-egg derivative {curse.Id} is not a curse card.");
             var operation = new GeneratorOperation("D:CreateDazedInDiscard", OperationScope.NonTargeted,
@@ -44,7 +45,7 @@ internal static class ChaosDerivativeResolver
         foreach (var derivative in DerivativeSlotCatalog.All)
         foreach (var enchantment in DerivativeEnchantmentCatalog.Candidates(derivative))
         {
-            var card = MutableCanonicalCard(derivative.Id);
+            var card = CanonicalCard(derivative.Id).ToMutable();
             var canonicalEnchantment = CanonicalEnchantment(enchantment.Id);
             if (!canonicalEnchantment.CanEnchant(card))
                 throw new InvalidOperationException(
@@ -91,7 +92,7 @@ internal static class ChaosDerivativeResolver
                 var operation = new GeneratorOperation("N:CreateShiv", OperationScope.NonTargeted, string.Empty,
                     new Dictionary<string, int>(), DerivativeId: derivative.Id,
                     DerivativeEnchantmentId: enchantment.Id, DerivativeEnchantmentAmount: amount);
-                var card = MutableCanonicalCard(derivative.Id);
+                var card = CanonicalCard(derivative.Id).ToMutable();
                 ApplyEnchantment(card, operation);
                 if (card.Enchantment?.Amount != amount
                     || HoverTips(operation, upgraded: false).FirstOrDefault() is not CardHoverTip preview
@@ -178,44 +179,45 @@ internal static class ChaosDerivativeResolver
                 || !card.Keywords.Contains(CardKeyword.Eternal)))
             throw new InvalidOperationException("Tezcatara's Ember did not set cost 0 and add Eternal.");
     }
+#endif
 
-    private static CardModel MutableCanonicalCard(string id) => id switch
+    private static CardModel CanonicalCard(string id) => id switch
     {
-        "rock" => ModelDb.Card<GiantRock>().ToMutable(),
-        "shiv" => ModelDb.Card<Shiv>().ToMutable(),
-        "fuel" => ModelDb.Card<Fuel>().ToMutable(),
-        "joy" => ModelDb.Card<Joy>().ToMutable(),
-        "sadness" => ModelDb.Card<Sadness>().ToMutable(),
-        "dazed" => ModelDb.Card<Dazed>().ToMutable(),
-        "wound" => ModelDb.Card<Wound>().ToMutable(),
-        "slimed" => ModelDb.Card<Slimed>().ToMutable(),
-        "burn" => ModelDb.Card<Burn>().ToMutable(),
-        "void" => ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Void>().ToMutable(),
-        "soul" => ModelDb.Card<Soul>().ToMutable(),
-        "gaze" => ModelDb.Card<SweepingGaze>().ToMutable(),
-        "debris" => ModelDb.Card<Debris>().ToMutable(),
-        "sword" => ModelDb.Card<SovereignBlade>().ToMutable(),
-        "minion_strike" => ModelDb.Card<MinionStrike>().ToMutable(),
-        "minion_dive" => ModelDb.Card<MinionDiveBomb>().ToMutable(),
-        "minion_sacrifice" => ModelDb.Card<MinionSacrifice>().ToMutable(),
-        "curse_ascenders_bane" => ModelDb.Card<AscendersBane>().ToMutable(),
-        "curse_bad_luck" => ModelDb.Card<BadLuck>().ToMutable(),
-        "curse_clumsy" => ModelDb.Card<Clumsy>().ToMutable(),
-        "curse_bell" => ModelDb.Card<CurseOfTheBell>().ToMutable(),
-        "curse_debt" => ModelDb.Card<Debt>().ToMutable(),
-        "curse_decay" => ModelDb.Card<Decay>().ToMutable(),
-        "curse_doubt" => ModelDb.Card<Doubt>().ToMutable(),
-        "curse_enthralled" => ModelDb.Card<Enthralled>().ToMutable(),
-        "curse_folly" => ModelDb.Card<Folly>().ToMutable(),
-        "curse_greed" => ModelDb.Card<Greed>().ToMutable(),
-        "curse_guilty" => ModelDb.Card<Guilty>().ToMutable(),
-        "curse_injury" => ModelDb.Card<Injury>().ToMutable(),
-        "curse_normality" => ModelDb.Card<Normality>().ToMutable(),
-        "curse_poor_sleep" => ModelDb.Card<PoorSleep>().ToMutable(),
-        "curse_regret" => ModelDb.Card<Regret>().ToMutable(),
-        "curse_shame" => ModelDb.Card<Shame>().ToMutable(),
-        "curse_spore_mind" => ModelDb.Card<SporeMind>().ToMutable(),
-        "curse_writhe" => ModelDb.Card<Writhe>().ToMutable(),
+        "rock" => ModelDb.Card<GiantRock>(),
+        "shiv" => ModelDb.Card<Shiv>(),
+        "fuel" => ModelDb.Card<Fuel>(),
+        "joy" => ModelDb.Card<Joy>(),
+        "sadness" => ModelDb.Card<Sadness>(),
+        "dazed" => ModelDb.Card<Dazed>(),
+        "wound" => ModelDb.Card<Wound>(),
+        "slimed" => ModelDb.Card<Slimed>(),
+        "burn" => ModelDb.Card<Burn>(),
+        "void" => ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Void>(),
+        "soul" => ModelDb.Card<Soul>(),
+        "gaze" => ModelDb.Card<SweepingGaze>(),
+        "debris" => ModelDb.Card<Debris>(),
+        "sword" => ModelDb.Card<SovereignBlade>(),
+        "minion_strike" => ModelDb.Card<MinionStrike>(),
+        "minion_dive" => ModelDb.Card<MinionDiveBomb>(),
+        "minion_sacrifice" => ModelDb.Card<MinionSacrifice>(),
+        "curse_ascenders_bane" => ModelDb.Card<AscendersBane>(),
+        "curse_bad_luck" => ModelDb.Card<BadLuck>(),
+        "curse_clumsy" => ModelDb.Card<Clumsy>(),
+        "curse_bell" => ModelDb.Card<CurseOfTheBell>(),
+        "curse_debt" => ModelDb.Card<Debt>(),
+        "curse_decay" => ModelDb.Card<Decay>(),
+        "curse_doubt" => ModelDb.Card<Doubt>(),
+        "curse_enthralled" => ModelDb.Card<Enthralled>(),
+        "curse_folly" => ModelDb.Card<Folly>(),
+        "curse_greed" => ModelDb.Card<Greed>(),
+        "curse_guilty" => ModelDb.Card<Guilty>(),
+        "curse_injury" => ModelDb.Card<Injury>(),
+        "curse_normality" => ModelDb.Card<Normality>(),
+        "curse_poor_sleep" => ModelDb.Card<PoorSleep>(),
+        "curse_regret" => ModelDb.Card<Regret>(),
+        "curse_shame" => ModelDb.Card<Shame>(),
+        "curse_spore_mind" => ModelDb.Card<SporeMind>(),
+        "curse_writhe" => ModelDb.Card<Writhe>(),
         _ => throw new InvalidOperationException($"Unknown derivative slot id '{id}'.")
     };
 
@@ -249,51 +251,27 @@ internal static class ChaosDerivativeResolver
     {
         var id = Definition(operation)?.Id
             ?? throw new InvalidOperationException($"Operation {operation.Template} has no derivative slot.");
-        CardModel card = id switch
+        var canonical = id == "fuel" && ChaosRunDefinitions.AncientFuelActive
+            ? ModelDb.Card<AncientFuel>()
+            : CanonicalCard(id);
+        return CreateCombatCard(cardScope, owner, canonical, upgraded, operation);
+    }
+
+    internal static CardModel CreateCombatCard(ICombatState cardScope, Player owner, CardModel canonical,
+        bool upgraded, GeneratorOperation? operation = null)
+    {
+        var card = ChaosCardMaterializer.Create(canonical, owner, combat: cardScope);
+        try
         {
-            "rock" => cardScope.CreateCard<GiantRock>(owner),
-            "shiv" => cardScope.CreateCard<Shiv>(owner),
-            "joy" => cardScope.CreateCard<Joy>(owner),
-            "sadness" => cardScope.CreateCard<Sadness>(owner),
-            "fuel" => ChaosRunDefinitions.AncientFuelActive
-                ? cardScope.CreateCard<AncientFuel>(owner)
-                : cardScope.CreateCard<Fuel>(owner),
-            "dazed" => cardScope.CreateCard<Dazed>(owner),
-            "wound" => cardScope.CreateCard<Wound>(owner),
-            "slimed" => cardScope.CreateCard<Slimed>(owner),
-            "burn" => cardScope.CreateCard<Burn>(owner),
-            "void" => cardScope.CreateCard<MegaCrit.Sts2.Core.Models.Cards.Void>(owner),
-            "soul" => cardScope.CreateCard<Soul>(owner),
-            "gaze" => cardScope.CreateCard<SweepingGaze>(owner),
-            "debris" => cardScope.CreateCard<Debris>(owner),
-            "sword" => cardScope.CreateCard<SovereignBlade>(owner),
-            "minion_strike" => cardScope.CreateCard<MinionStrike>(owner),
-            "minion_dive" => cardScope.CreateCard<MinionDiveBomb>(owner),
-            "minion_sacrifice" => cardScope.CreateCard<MinionSacrifice>(owner),
-            "curse_ascenders_bane" => cardScope.CreateCard<AscendersBane>(owner),
-            "curse_bad_luck" => cardScope.CreateCard<BadLuck>(owner),
-            "curse_clumsy" => cardScope.CreateCard<Clumsy>(owner),
-            "curse_bell" => cardScope.CreateCard<CurseOfTheBell>(owner),
-            "curse_debt" => cardScope.CreateCard<Debt>(owner),
-            "curse_decay" => cardScope.CreateCard<Decay>(owner),
-            "curse_doubt" => cardScope.CreateCard<Doubt>(owner),
-            "curse_enthralled" => cardScope.CreateCard<Enthralled>(owner),
-            "curse_folly" => cardScope.CreateCard<Folly>(owner),
-            "curse_greed" => cardScope.CreateCard<Greed>(owner),
-            "curse_guilty" => cardScope.CreateCard<Guilty>(owner),
-            "curse_injury" => cardScope.CreateCard<Injury>(owner),
-            "curse_normality" => cardScope.CreateCard<Normality>(owner),
-            "curse_poor_sleep" => cardScope.CreateCard<PoorSleep>(owner),
-            "curse_regret" => cardScope.CreateCard<Regret>(owner),
-            "curse_shame" => cardScope.CreateCard<Shame>(owner),
-            "curse_spore_mind" => cardScope.CreateCard<SporeMind>(owner),
-            "curse_writhe" => cardScope.CreateCard<Writhe>(owner),
-            _ => throw new InvalidOperationException($"Unknown derivative slot id '{id}'.")
-        };
-        ApplyEnchantment(card, operation);
-        if (upgraded && card.IsUpgradable) CardCmd.Upgrade(card);
-        DetachedPreviews.Add(card, new DetachedPreviewMarker());
-        return card;
+            if (operation is not null) ApplyEnchantment(card, operation);
+            if (upgraded && card.IsUpgradable) CardCmd.Upgrade(card);
+            return card;
+        }
+        catch
+        {
+            ChaosCardMaterializer.ReleaseUnplacedCombatCard(cardScope, owner, card);
+            throw;
+        }
     }
 
     private static void ApplyEnchantment(CardModel card, GeneratorOperation operation)
@@ -372,10 +350,11 @@ internal static class ChaosDerivativeResolver
         };
     }
 
-    public static IEnumerable<IHoverTip> HoverTips(GeneratorOperation operation, bool upgraded)
+    public static IEnumerable<IHoverTip> HoverTips(GeneratorOperation operation, bool upgraded, bool? ancientFuel = null)
     {
         if (Definition(operation) is not null)
-            yield return HoverTipFactory.FromCard(CreatePreview(operation, upgraded));
+            yield return HoverTipFactory.FromCard(CreatePreview(operation, upgraded,
+                ancientFuel ?? ChaosRunDefinitions.AncientFuelActive));
         var enchantment = DerivativeSlotCatalog.ResolveEnchantment(operation.DerivativeId,
             operation.DerivativeEnchantmentId, operation.Template);
         if (enchantment is null) yield break;
@@ -384,13 +363,13 @@ internal static class ChaosDerivativeResolver
             yield return tip;
     }
 
-    private static CardModel CreatePreview(GeneratorOperation operation, bool upgraded)
+    private static CardModel CreatePreview(GeneratorOperation operation, bool upgraded, bool ancientFuel)
     {
         var id = Definition(operation)?.Id
             ?? throw new InvalidOperationException($"Operation {operation.Template} has no derivative preview slot.");
-        var card = id == "fuel" && ChaosRunDefinitions.AncientFuelActive
+        var card = id == "fuel" && ancientFuel
             ? ModelDb.Card<AncientFuel>().ToMutable()
-            : MutableCanonicalCard(id);
+            : CanonicalCard(id).ToMutable();
         ApplyEnchantment(card, operation);
         if (upgraded && card.IsUpgradable) CardCmd.Upgrade(card);
         DetachedPreviews.Add(card, new DetachedPreviewMarker());

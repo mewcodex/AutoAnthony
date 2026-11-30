@@ -397,7 +397,7 @@ public static class CardUpgradeGenerator
                 continue;
             }
 
-            // This condition is defined only for one just-drawn card; upgrading the draw count breaks its semantics.
+            // Keep the Draw 1 shell of this condition when generating ordinary upgrades.
             if (!skipNumericUpgrade && operation.Template == "N:Draw"
                 && index + 1 < card.Operations.Count
                 && card.Operations[index + 1].Template == "C:ifLastDrawnSkill")
@@ -1394,15 +1394,25 @@ public static class CardNameGenerator
         ISet<string>? usedChineseNames = null,
         ISet<string>? usedEnglishNames = null)
     {
+        var name = FindAvailableName(catalog, card, random, usedChineseNames, usedEnglishNames);
+        usedChineseNames?.Add(name.Chinese);
+        usedEnglishNames?.Add(name.English);
+        return name;
+    }
+
+    internal static GeneratedCardName FindAvailableName(IComponentCatalog catalog, GeneratedCard card,
+        Random random, ISet<string>? usedChineseNames, ISet<string>? usedEnglishNames)
+    {
         if (catalog.Character != card.Character)
             throw new InvalidOperationException(
                 $"Card-name catalog {catalog.Character} does not own generated card {card.Character}.");
         var isStrike = card.Tags.Contains(CardTag.Strike);
         var isHang = CardEffectRules.IsHangDamageFamily(card.Operations);
-        var sources = BuildSourcePool(catalog, card, excludeStrikeSources: false, excludeHangSource: true);
+        var weightedSources = ScoreNameSources(catalog, card);
+        var sources = BuildSourcePool(weightedSources);
         var suffixSources = isStrike
             ? sources
-            : BuildSourcePool(catalog, card, excludeStrikeSources: true, excludeHangSource: true);
+            : BuildSourcePool(weightedSources.Where(source => !IsStrikeNameSource(source.Parts)));
         var hangSource = isHang
             ? Parts.GetValueOrDefault("Hang")
                 ?? throw new InvalidOperationException("The reviewed Hang name fragment is missing.")
@@ -1471,22 +1481,18 @@ public static class CardNameGenerator
         fallback ??= candidate;
         if ((usedChineseNames?.Contains(chinese) ?? false) || (usedEnglishNames?.Contains(english) ?? false))
             return null;
-        usedChineseNames?.Add(chinese);
-        usedEnglishNames?.Add(english);
         return candidate;
     }
 
-    private static WeightedNameSourcePool BuildSourcePool(IComponentCatalog catalog, GeneratedCard card,
-        bool excludeStrikeSources, bool excludeHangSource)
+    private static WeightedNameSourcePool BuildSourcePool(IEnumerable<WeightedNameSource> candidates) =>
+        new(candidates.DistinctBy(candidate => candidate.Parts.Id).ToArray());
+
+    private static WeightedNameSource[] ScoreNameSources(IComponentCatalog catalog, GeneratedCard card)
     {
         var descriptionSchemas = card.Operations.Select(RelationSchema).ToHashSet(StringComparer.Ordinal);
         var templates = card.Operations.Select(operation => operation.Template).ToHashSet(StringComparer.Ordinal);
         var primary = PrimaryEffect(card.Operations);
-        var candidates = catalog.Recipes
-            // A localized title may end in the translated word for Strike without carrying the gameplay Strike tag
-            // (Leading Strike is the native example). Such a source is still reserved for Strike-card names.
-            .Where(recipe => (!excludeStrikeSources || !IsStrikeNameSource(recipe))
-                && (!excludeHangSource || recipe.Id != "Hang"))
+        return catalog.Recipes.Where(recipe => recipe.Id != "Hang")
             .Select(recipe =>
             {
                 var recipeSchemas = recipe.Atoms.Select(RelationSchema).ToHashSet(StringComparer.Ordinal);
@@ -1505,16 +1511,12 @@ public static class CardNameGenerator
                     + rank.SameTypeAndCost * 30L + rank.SameType * 10L;
                 return new WeightedNameSource(ResolveParts(recipe), weight);
             })
-            .DistinctBy(candidate => candidate.Parts.Id)
             .ToArray();
-        return new WeightedNameSourcePool(candidates);
     }
 
-    private static bool IsStrikeNameSource(IroncladCardRecipe recipe)
-    {
-        var name = ResolveParts(recipe);
-        return name.ChineseParts[^1] == "打击" || name.EnglishSuffix == " Strike";
-    }
+    // Leading Strike can carry the official Strike suffix without the gameplay tag.
+    private static bool IsStrikeNameSource(NameParts name) =>
+        name.ChineseParts[^1] == "打击" || name.EnglishSuffix == " Strike";
 
     internal static bool NameRespectsStrikeRule(GeneratedCardName name, bool isStrike,
         GeneratedCardType cardType)
@@ -1581,7 +1583,7 @@ public static class CardNameGenerator
         return card.HasStarCostX || card.StarCost == recipe.StarCost;
     }
 
-    private static bool NameFitsCardType(GeneratedCardName name, GeneratedCardType cardType) =>
+    internal static bool NameFitsCardType(GeneratedCardName name, GeneratedCardType cardType) =>
         cardType == GeneratedCardType.Power
         || !name.Chinese.EndsWith("形态", StringComparison.Ordinal);
 

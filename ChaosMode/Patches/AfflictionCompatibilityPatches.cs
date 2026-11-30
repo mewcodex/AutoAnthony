@@ -13,7 +13,9 @@ namespace AutoAnthony.Patches;
 /// </summary>
 internal static class ChaosAfflictionCompatibility
 {
-    internal static bool AuditProbe { get; set; }
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+    private static bool _auditProbe;
+#endif
 
     internal static Exception? RecoverCommittedTransition(CardModel card, AfflictionModel? expectedAffliction,
         bool clearing, Exception? exception)
@@ -21,19 +23,20 @@ internal static class ChaosAfflictionCompatibility
         if (exception is null || card is not ChaosCardModel) return exception;
         var committed = clearing ? card.Affliction is null : ReferenceEquals(card.Affliction, expectedAffliction);
         if (!committed) return exception;
-        if (!AuditProbe)
-        {
-            var action = clearing ? "cleared" : "applied";
-            Log.Warn($"[AutoAnthony] Recovered a generated-card affliction observer failure after the state was "
-                     + $"already {action}: card={card.Id}, affliction={expectedAffliction?.Id.Entry ?? "none"}. "
-                     + $"Combat will continue. Error: {exception}");
-        }
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+        if (_auditProbe) return null;
+#endif
+        var action = clearing ? "cleared" : "applied";
+        Log.Warn($"[AutoAnthony] Recovered a generated-card affliction observer failure after the state was "
+                 + $"already {action}: card={card.Id}, affliction={expectedAffliction?.Id.Entry ?? "none"}. "
+                 + $"Combat will continue. Error: {exception}");
         return null;
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void Audit(CardModel card)
     {
-        AuditProbe = true;
+        _auditProbe = true;
         try
         {
             Action throwingObserver = static () => throw new InvalidOperationException("Affliction observer audit probe");
@@ -52,9 +55,10 @@ internal static class ChaosAfflictionCompatibility
         }
         finally
         {
-            AuditProbe = false;
+            _auditProbe = false;
         }
     }
+#endif
 }
 
 [HarmonyPatch(typeof(CardModel), nameof(CardModel.AfflictInternal))]
@@ -67,8 +71,6 @@ internal static class ChaosAfflictionApplyCompatibilityPatch
 [HarmonyPatch(typeof(CardModel), nameof(CardModel.ClearAfflictionInternal))]
 internal static class ChaosAfflictionClearCompatibilityPatch
 {
-    private static Exception? Finalizer(CardModel __instance, AfflictionModel? __state, Exception? __exception) =>
-        ChaosAfflictionCompatibility.RecoverCommittedTransition(__instance, __state, clearing: true, __exception);
-
-    private static void Prefix(CardModel __instance, out AfflictionModel? __state) => __state = __instance.Affliction;
+    private static Exception? Finalizer(CardModel __instance, Exception? __exception) =>
+        ChaosAfflictionCompatibility.RecoverCommittedTransition(__instance, null, clearing: true, __exception);
 }

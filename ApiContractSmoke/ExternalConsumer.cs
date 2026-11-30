@@ -71,6 +71,7 @@ public static class ExternalConsumer
         ]);
         _ = ComponentPresentationApi.RegisteredRoutes;
         _ = ComponentPresentationApi.RegisteredPackages;
+        _ = ComponentRuntimeApi.RegisteredPackages;
         _ = ComponentKeywordRuntimeApi.RegisteredKeywordIds;
         _ = ComponentKeywordRuntimeApi.RegisteredPackages;
         _ = new RandomCardGenerator(request, 12345, balancedValues: true);
@@ -164,6 +165,9 @@ public static class ExternalConsumer
         await ComponentTriggerApi.FireCardAsync(card, choiceContext, "api_smoke:trigger");
         await ComponentTriggerApi.FirePlayerAsync(player, choiceContext, "api_smoke:trigger");
     }
+
+    public static int ReadNamedCount(ComponentRuntimeContext context) =>
+        context.TryGetValue("count", out var count) ? count : 1;
 }
 
 public sealed class SmokeKeywordAdapter : IComponentKeywordRuntimeAdapter

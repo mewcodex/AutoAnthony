@@ -48,6 +48,7 @@ internal static class SnapshotModifierUiFilter
         state.Restored = true;
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void Audit()
     {
         var snapshotId = ModelDb.Modifier<ChaosPoolSnapshotModifier>().Id;
@@ -66,6 +67,7 @@ internal static class SnapshotModifierUiFilter
                                      || !ReferenceEquals(run.Modifiers[2], balance))
             throw new InvalidOperationException("Internal modifier UI filter did not restore marker order exactly once.");
     }
+#endif
 }
 
 /// <summary>

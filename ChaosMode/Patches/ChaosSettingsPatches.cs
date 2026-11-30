@@ -566,7 +566,13 @@ internal static class ChaosSettingsScreenPatch
             });
             if (!GodotObject.IsInstanceValid(panel) || !GodotObject.IsInstanceValid(line)) return;
             var screen = ChaosSettingsToggle.FindSettingsScreen(panel);
-            if (report.FailedFiles == 0)
+            if (report.ProfileChanged)
+            {
+                line.Visible = HistorySnapshotOptimizer.ShouldShowForCurrentProfile();
+                button.Enable();
+                SetHistoryOptimizationButtonLabel(button, "AUTO_ANTHONY_OPTIMIZE_HISTORY_BUTTON");
+            }
+            else if (report.FailedFiles == 0)
             {
                 line.Visible = false;
                 screen?.ShowToast(new LocString("main_menu_ui", "AUTO_ANTHONY_OPTIMIZE_HISTORY_DONE"));

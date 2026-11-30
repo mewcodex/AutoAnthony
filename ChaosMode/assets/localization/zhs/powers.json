@@ -4,5 +4,7 @@
   "CHAOS_TEMPORARY_FOCUS_POWER.title": "临时集中",
   "CHAOS_TEMPORARY_FOCUS_DOWN_POWER.title": "临时集中降低",
   "CHAOS_NEXT_CARDS_FREE_POWER.title": "免费出牌",
-  "CHAOS_NEXT_CARDS_FREE_POWER.description": "你接下来打出的[blue]{Amount}[/blue]张牌耗能为[blue]0[/blue]{energyPrefix:energyIcons(1)}。"
+  "CHAOS_NEXT_CARDS_FREE_POWER.description": "你接下来打出的[blue]{Amount}[/blue]张牌耗能为[blue]0[/blue]{energyPrefix:energyIcons(1)}。",
+  "CHAOS_MELODY_REPLAY_POWER.title": "旋律重放",
+  "CHAOS_MELODY_REPLAY_POWER.description": "本回合你打出的下[blue]{Amount}[/blue]张{Melodies}牌会被额外打出一次。"
 }

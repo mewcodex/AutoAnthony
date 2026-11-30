@@ -42,33 +42,39 @@ public sealed record ComponentPackageRegistration(
 public static class ComponentPackageApi
 {
     public const int ApiVersion = 3;
-    private static readonly object Sync = new();
     private static readonly HashSet<string> Packages = new(StringComparer.Ordinal);
 
     public static IReadOnlyList<string> RegisteredPackages
     {
-        get { lock (Sync) return Packages.OrderBy(value => value, StringComparer.Ordinal).ToArray(); }
+        get { lock (ComponentApi.RegistrationGate) return Packages.OrderBy(value => value, StringComparer.Ordinal).ToArray(); }
     }
 
     public static void Register(ComponentPackageRegistration package)
     {
         ArgumentNullException.ThrowIfNull(package);
         ValidateId(package.PackageId, nameof(package.PackageId));
-        var pendingLocalizationIds = (package.Localizations ?? [])
-            .Select(localization => localization.SemanticId).ToHashSet(StringComparer.Ordinal);
-        var pendingKeywordIds = (package.Keywords ?? [])
-            .Select(keyword => keyword.KeywordId).ToHashSet(StringComparer.Ordinal);
-        ComponentProfileValidator.Validate(package.Profile, pendingLocalizationIds, pendingKeywordIds);
-        if (package.Profile.Character != package.Request.Character
-            || package.Profile.UnlockComponentRoles != package.Request.UnlockComponentRoles)
-            throw new ArgumentException("The package profile does not match its request.", nameof(package));
+        ValidateId(package.Request.ProfileId, nameof(package.Request));
 
         var texts = package.LocalizedTexts?.ToArray() ?? [];
-        var upgrades = package.KeywordUpgrades?.ToArray() ?? [];
+        var upgrades = (package.KeywordUpgrades ?? []).Select(SnapshotKeywordUpgrade).ToArray();
         var multiplicities = package.Multiplicities?.ToArray() ?? [];
         var valuations = package.Valuations?.ToArray() ?? [];
         var keywords = package.Keywords?.ToArray() ?? [];
         var localizations = package.Localizations?.ToArray() ?? [];
+        foreach (var keyword in keywords)
+        {
+            ArgumentNullException.ThrowIfNull(keyword);
+            ValidateId(keyword.KeywordId, nameof(keyword.KeywordId));
+        }
+        foreach (var localization in localizations)
+        {
+            ArgumentNullException.ThrowIfNull(localization);
+            ValidateId(localization.SemanticId, nameof(localization.SemanticId));
+        }
+        var pendingLocalizationIds = localizations.Select(localization => localization.SemanticId)
+            .ToHashSet(StringComparer.Ordinal);
+        var pendingKeywordIds = keywords.Select(keyword => keyword.KeywordId).ToHashSet(StringComparer.Ordinal);
+        ComponentProfileValidator.Validate(package.Profile, pendingLocalizationIds, pendingKeywordIds);
         foreach (var text in texts)
         {
             ValidateId(text.Template, nameof(text.Template));
@@ -79,38 +85,27 @@ public static class ComponentPackageApi
         var atomsBySemanticId = package.Profile.ComponentCatalog.Atoms
             .Where(atom => atom.SemanticId is not null)
             .ToDictionary(atom => atom.SemanticId!, StringComparer.Ordinal);
-        foreach (var localization in localizations)
+        var preparedLocalizations = localizations.Select(localization =>
         {
-            ArgumentNullException.ThrowIfNull(localization);
-            ValidateId(localization.SemanticId, nameof(localization.SemanticId));
             if (!atomsBySemanticId.TryGetValue(localization.SemanticId, out var atom))
                 throw new ArgumentException(
                     $"Localization references unknown component '{localization.SemanticId}'.", nameof(package));
+            var runtimeSpec = OperationRuntimeSpecCompiler.GetOrCompile(atom);
             var localized = new OperationLocalizedText(localization.ChineseTemplate,
-                localization.EnglishTemplate, localization.TextSlots)
-                .ValidateAndReturn(OperationRuntimeSpecCompiler.GetOrCompile(atom));
-            if (!string.Equals(localized.RenderChinese(OperationRuntimeSpecCompiler.GetOrCompile(atom)),
+                localization.EnglishTemplate, localization.TextSlots is { } slots ? Array.AsReadOnly(slots.ToArray()) : null)
+                .ValidateAndReturn(runtimeSpec);
+            if (!string.Equals(localized.RenderChinese(runtimeSpec),
                     atom.ChineseText, StringComparison.Ordinal))
                 throw new ArgumentException(
                     $"Localization '{localization.SemanticId}' does not render its component's base Chinese text.",
                     nameof(package));
-        }
-        foreach (var upgrade in upgrades)
-        {
-            ValidateId(upgrade.Template, nameof(upgrade.Template));
-            ComponentKeywordApi.ValidateIds(upgrade.AddedCustomKeywords, nameof(upgrade.AddedCustomKeywords));
-            ComponentKeywordApi.ValidateIds(upgrade.RemovedCustomKeywords, nameof(upgrade.RemovedCustomKeywords));
-        }
-        foreach (var keyword in keywords)
-        {
-            ArgumentNullException.ThrowIfNull(keyword);
-            ValidateId(keyword.KeywordId, nameof(keyword.KeywordId));
-        }
-        if (keywords.Select(keyword => keyword.KeywordId).Distinct(StringComparer.Ordinal).Count()
-            != keywords.Length)
+            // Load canonical localization ownership before preflight, including lazy built-in catalogs.
+            _ = ComponentLocalizationApi.TryGet(localization.SemanticId, out _);
+            return (Id: localization.SemanticId, Text: localized, RuntimeSpec: runtimeSpec);
+        }).ToArray();
+        if (pendingKeywordIds.Count != keywords.Length)
             throw new ArgumentException("A component package cannot repeat a keyword ID.", nameof(package));
-        if (localizations.Select(localization => localization.SemanticId).Distinct(StringComparer.Ordinal).Count()
-            != localizations.Length)
+        if (pendingLocalizationIds.Count != localizations.Length)
             throw new ArgumentException("A component package cannot repeat a localization ID.", nameof(package));
         var availableKeywordIds = ComponentKeywordApi.RegisteredKeywordIds
             .Concat(keywords.Select(keyword => keyword.KeywordId)).ToHashSet(StringComparer.Ordinal);
@@ -149,7 +144,7 @@ public static class ComponentPackageApi
         EnsureUnique(valuations.Select(value => (value.Opcode, value.Variant)),
             "valuation route", nameof(package));
 
-        lock (Sync)
+        lock (ComponentApi.RegistrationGate)
         {
             if (ComponentApi.RegistrationsFrozen)
                 throw new InvalidOperationException(
@@ -161,30 +156,21 @@ public static class ComponentPackageApi
             // transaction: a late valuation/localization/profile collision must not leave a keyword or package ID
             // behind and make the next, corrected registration fail differently.
             ComponentKeywordApi.EnsureCanRegister(keywords);
-            ComponentLocalizationApi.EnsureCanRegister(localizations.Select(localization =>
-                (localization.SemanticId,
-                    new OperationLocalizedText(localization.ChineseTemplate, localization.EnglishTemplate,
-                        localization.TextSlots),
-                    OperationRuntimeSpecCompiler.GetOrCompile(atomsBySemanticId[localization.SemanticId]))));
+            ComponentLocalizationApi.EnsureCanRegister(preparedLocalizations);
             ComponentPolicy.EnsureCanRegister(multiplicities);
             ComponentValuationApi.EnsureCanRegister(valuations);
-            ExternalOperationTextRegistry.EnsureCanRegister(texts);
             ComponentApi.EnsureCanRegisterProfile(package.Request, package.Profile);
             if (package.IncludeInUltimateChaos && !package.Request.UnlockComponentRoles)
                 ComponentApi.EnsureCanRegisterUltimateChaosContribution(package.PackageId);
 
+            ExternalOperationTextRegistry.RegisterPackageTexts(texts);
             foreach (var keyword in keywords) ComponentKeywordApi.Register(keyword);
-            foreach (var localization in localizations)
-                ComponentLocalizationApi.Register(localization.SemanticId,
-                    new OperationLocalizedText(localization.ChineseTemplate, localization.EnglishTemplate,
-                        localization.TextSlots),
-                    OperationRuntimeSpecCompiler.GetOrCompile(atomsBySemanticId[localization.SemanticId]));
+            foreach (var localization in preparedLocalizations)
+                ComponentLocalizationApi.Register(localization.Id, localization.Text, localization.RuntimeSpec);
             foreach (var multiplicity in multiplicities)
                 ComponentPolicy.RegisterMultiplicity(multiplicity.Template, multiplicity.Multiplicity,
                     multiplicity.Variant);
             foreach (var valuation in valuations) ComponentValuationApi.Register(valuation);
-            foreach (var text in texts)
-                ExternalOperationTextRegistry.Register(text.Template, text.ChineseText, text.EnglishText);
             foreach (var upgrade in upgrades)
             {
                 ExternalOperationUpgradeRegistry.Register(package.Request.ProfileId, upgrade.Template,
@@ -192,11 +178,28 @@ public static class ComponentPackageApi
                 ExternalCustomKeywordUpgradeRegistry.Register(package.Request.ProfileId, upgrade.Template,
                     upgrade.AddedCustomKeywords ?? [], upgrade.RemovedCustomKeywords ?? []);
             }
-            ComponentApi.RegisterProfile(package.Request, package.Profile);
+            ComponentApi.RegisterValidatedProfile(package.Request, package.Profile);
             if (package.IncludeInUltimateChaos && !package.Request.UnlockComponentRoles)
                 ComponentApi.RegisterUltimateChaosContribution(package.PackageId, package.Profile.ComponentCatalog);
             Packages.Add(package.PackageId);
         }
+    }
+
+    private static ComponentKeywordUpgrade SnapshotKeywordUpgrade(ComponentKeywordUpgrade upgrade)
+    {
+        ArgumentNullException.ThrowIfNull(upgrade);
+        ValidateId(upgrade.Template, nameof(upgrade.Template));
+        var addedCustomKeywords = upgrade.AddedCustomKeywords?.ToArray();
+        var removedCustomKeywords = upgrade.RemovedCustomKeywords?.ToArray();
+        ComponentKeywordApi.ValidateIds(addedCustomKeywords, nameof(upgrade.AddedCustomKeywords));
+        ComponentKeywordApi.ValidateIds(removedCustomKeywords, nameof(upgrade.RemovedCustomKeywords));
+        return upgrade with
+        {
+            Added = upgrade.Added.ToArray(),
+            Removed = upgrade.Removed.ToArray(),
+            AddedCustomKeywords = addedCustomKeywords,
+            RemovedCustomKeywords = removedCustomKeywords
+        };
     }
 
     private static void EnsureUnique(IEnumerable<(string First, string Second)> keys, string label,

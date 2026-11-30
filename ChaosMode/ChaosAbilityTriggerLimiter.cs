@@ -22,13 +22,12 @@ namespace AutoAnthony
         internal static long BeginTimepoint() => Interlocked.Increment(ref _currentTimepoint);
 
         internal static bool TryConsume(int triggerIndex, long currentTimepoint, ref long observedTimepoint,
-            IDictionary<int, int> activations, ISet<int>? reportedLimits = null)
+            Dictionary<int, int> activations)
         {
             if (observedTimepoint != currentTimepoint)
             {
                 observedTimepoint = currentTimepoint;
                 activations.Clear();
-                reportedLimits?.Clear();
             }
 
             var current = activations.TryGetValue(triggerIndex, out var existing) ? existing : 0;

@@ -1,12 +1,13 @@
 # AutoAnthony component API
 
-Status: component API v3 / editor catalog API v6. Component catalogs, occurrence control, numeric parameter control, runtime execution, presentation
-and external-character definition hosting are public, localization-independent interfaces. The public contract is
+Component API v3, runtime API v2, and editor catalog API v6. Component catalogs, occurrence control, numeric
+parameter control, runtime execution, presentation and external-character definition hosting use public,
+localization-independent interfaces. The public contract is
 covered by an external-consumer compile test; built-in generation remains covered by the full generator self-test
 and a historical full-pool drift corpus.
 
-Verified against AutoAnthony **0.3.165** / STS2 **0.113.x**. API versions remain independent from the mod version;
-see the bilingual [API changelog](https://github.com/mewcodex/AutoAnthony/wiki/API-Changelog) for the current matrix.
+Verified against AutoAnthony **0.3.174** and STS2 **0.114.x**. API versions remain independent from the mod version.
+See the bilingual [API changelog](https://github.com/mewcodex/AutoAnthony/wiki/API-Changelog) for the current matrix.
 Recent runtime fixes do not require re-registering component packages. In particular:
 
 - Named `CardTargetSlot` bindings are validated even when legacy reference metadata is absent. Use `thisCard` for
@@ -53,19 +54,20 @@ and their saved execution support are separate concerns.
 
 ## Native-card decomposition catalog
 
-`NativeCardDecompositionApi` is a separate, read-only API for companion editors and data tools. It exposes 659 v113
-non-multiplayer reference records from 651 native classes, 517 component contracts, and seven native keywords. The card set includes the
+`NativeCardDecompositionApi` is a read-only API for companion editors and data tools. The v114 migration catalog
+contains 660 non-multiplayer reference records from 652 native classes, 515 component contracts, and seven native
+keywords. The card set includes the
 six character pools, both Colorless rarities, Event cards, Statuses, Curses, Quests, derivatives, Fasten,
 DeprecatedCard, and nine explicit Mad Science type/rider variants.
 
 The catalog never registers cards and every record remains `ReferenceOnly=true` and
 `GenerationEligible=false`. `FindByNativeId` returns all variants for a ModelId; `Resolve` requires explicit
-template bindings when the ID is ambiguous. `TryCreateBaseDefinition` materializes the 566 reviewed
-character/Colorless recipes with executable structured operations. `TryCreateDefinition` materializes all 566 with
+template bindings when the ID is ambiguous. `TryCreateBaseDefinition` materializes the 567 reviewed
+character/Colorless recipes with executable structured operations. `TryCreateDefinition` materializes all 567 with
 their exact native upgrade actions, including repeat, on-play addition, select-all, and upgrade-before-play changes.
 The 93 lifecycle-sensitive reference extensions remain structured but non-executable until dedicated adapters exist.
 
-v113 projections use native `HitCount`/`CalculatedHits` identities where appropriate; a separate `Repeat` may still
+Native projections use `HitCount`/`CalculatedHits` identities where appropriate. A separate `Repeat` may still
 describe another operation. Inspect `NativeBindings` and `ValueTransform` rather than matching numeric literals.
 A binding can have `UpgradeDelta = 0`, for example Speedster's 3 damage with an Innate-only native upgrade.
 Do not treat a present binding as proof that the field changes on upgrade.
@@ -431,10 +433,10 @@ obtain flows. This avoids hard-coding an external `CharacterModel` ID in AutoAnt
 The game assembly exposes `ComponentRuntimeApi.Register(opcode, variant, handler)` for structured operations whose
 runtime implementation is supplied by another mod. Exact opcode+variant routes win over an opcode-wide route whose
 variant is empty. Duplicate registrations are rejected, IDs must be ASCII, and registration freezes when the first
-generated operation executes.
+operation reaches the extension dispatcher.
 
 `RegisterPackage` validates a package's complete route set and commits it atomically. `HasRoute`,
-`RegisteredRoutes`, `RegistrationsFrozen` and the API version are available for startup compatibility audits.
+`RegisteredRoutes`, `RegisteredPackages`, `RegistrationsFrozen` and the API version are available for startup inspection.
 
 Presentation and custom-keyword runtime adapters also have atomic package registration. Prefer the package methods
 over registering routes individually so a duplicate route cannot leave half of an integration active.
@@ -443,6 +445,10 @@ Handlers receive `ComponentRuntimeContext`, not localized text. It contains the 
 `OperationRuntimeSpec`, resolved amount after X/dependency scaling, resolved target, card play/choice context,
 trigger event information and read-only selected-card slots. Controlled methods record damage/drawn cards, add a
 card slot, or request the same deferred play-phase-safe end-turn path used internally.
+
+`TryGetValue(slotId, out value)` resolves a named numeric slot, including a secondary slot, with the card's upgrade,
+live value or captured X. It returns `false` when the slot is absent. Use `Amount` for the primary payoff after
+dependency scaling. `ReplaceDrawnCards` records this operation's actual draw for later clauses on the same play.
 
 Execution order is deliberately migration-safe:
 
@@ -582,6 +588,10 @@ chosen identity and enforces the live card's profile and immutable shell. `AutoA
 accepts ProfileId for preview, deck and combat creation and obtains the concrete host from the external runtime
 registration. `ExternalComponentCharacterApi.TryGetProfileId` and `TryGetActiveProfile` expose profile ownership
 without relying on a borrowed `GeneratedCharacter` archetype.
+
+`CreatePreview` produces a display-only model with an owner for rendering and never registers it in a card scope.
+Use `CreateForDeck` or `CreateForCombat` when the resulting card will be given to the player. These factories
+register and initialize the host in the native run or combat scope and release a failed, still-detached card.
 
 External editor support is opt-in and independent from external-character generation. Registering
 `ComponentPackageRegistration`, `ExternalComponentCharacterRegistration`, and its runtime host grants **no** editor

@@ -50,6 +50,9 @@ public static class FoolComponentDefinitions
 
     // Nail / Recall are the offline anchors; the same frequency prices the double-damage modifier.
     internal const double ImpaledFrequency = 0.60d;
+    internal static double MelodyConditionFrequency(int mask) => 0.4d * FoolMelodySubset.FrequencyMultiplier(mask);
+    internal static double ExpectedMatchingMelodyCards(GeneratorOperation operation) =>
+        4d * FoolMelodySubset.FrequencyMultiplier(FoolMelodySubset.Mask(operation));
     private sealed record Definition(string Template, string ChineseTemplate, string EnglishTemplate,
         string Scope, string Opcode, string Variant, string Target, string[] Flags, RuntimeValueSlot[] Values,
         RuntimeConditionSpec? Condition, RuntimeTriggerSpec? Trigger,
@@ -118,19 +121,20 @@ public static class FoolComponentDefinitions
             "F:TransformSadnessToCopy" => amount * 1400,
             "F:TransformHandToTheShot" => amount * 1300,
             "F:UpgradeRandomHand" => amount * 650,
-            "F:ExhaustSadness" => 600,
+            "F:ExhaustSadness" => 950,
             "F:LookChooseDiscard" => 350 + amount * 115,
             "F:RandomShootFree" => amount * 1500,
             "F:DiscardShootToHand" => amount * 550,
             "F:DrawShootToHand" => amount * 1000,
             "F:DiscardToDrawTop" => amount * 550,
-            "F:Dislodge" => 1500,
+            "F:Dislodge" => 1300,
             "F:DislodgeAll" => 1900,
             "F:OnlyCardsThisTurn" => 1600,
             "F:ArrowSlots" => amount * 2600,
-            "F:MelodyReplay" => amount * 1400,
+            "F:MelodyReplay" => amount * 2400,
+            "F:ReplayWahCho" => (int)(amount * 1200d * FoolMelodySubset.FrequencyMultiplier(FoolMelodySubset.Mask(spec, 3))),
             "F:Quietus" => amount * 1200,
-            "F:PlayMelodyCards" => MelodyPlayValue(spec.Values.FirstOrDefault(slot => slot.Id == "melody_mask")?.BaseValue ?? 5),
+            "F:PlayMelodyCards" => (int)(2300d * FoolMelodySubset.FrequencyMultiplier(FoolMelodySubset.Mask(spec, 5))),
             "F:RandomTarot" => amount * 2400,
             "F:PlayCheapest" => amount * 1000,
             "F:NextCardFree" => amount * 1500,
@@ -144,18 +148,11 @@ public static class FoolComponentDefinitions
             "F:RefundStretch" or "F:StretchFromDamage" or "F:SplashDamage" => 600,
             "F:AimMultiplier" or "F:DoubleAgainstImpaled" or "F:ExtraHitsPerMelody"
                 or "F:DamagePerSadnessCreated" or "F:DamagePerMelodyCard" => amount * 250,
+            "F:DamagePerChoKiCard" => (int)(amount * 400d * FoolMelodySubset.FrequencyMultiplier(FoolMelodySubset.Mask(spec, 6))),
             "F:CostPerMelody" or "F:CostIfWahKi" => amount * (int)SelfCostReductionValuation.ValuePerEnergy,
             _ => 0
         };
         return value > 0;
     }
 
-    private static int MelodyPlayValue(int mask)
-    {
-        var recipes = CharacterComponentCatalogs.Get(GeneratedCharacter.Fool).Recipes;
-        var selected = FoolMelodySubset.Tags(mask);
-        var baseline = recipes.Count(recipe => recipe.Tags.Any(tag => tag is CardTag.Wah or CardTag.Ki));
-        var coverage = recipes.Count(recipe => recipe.Tags.Any(selected.Contains));
-        return (int)Math.Round(3500d * coverage / Math.Max(1, baseline));
-    }
 }

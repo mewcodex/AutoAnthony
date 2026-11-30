@@ -21,17 +21,6 @@ public sealed partial class ChaosCompositePower
     [SavedProperty] public bool FoolFirstArrowDislodged { get; set; }
     [SavedProperty] public bool FoolAllMelodiesTriggered { get; set; }
 
-    public override Task BeforeSideTurnStart(PlayerChoiceContext context, CombatSide side,
-        IReadOnlyList<Creature> participants, ICombatState combatState)
-    {
-        if (Owner.Side == side && participants.Contains(Owner))
-        {
-            FoolFirstArrowDislodged = false;
-            FoolAllMelodiesTriggered = false;
-        }
-        return Task.CompletedTask;
-    }
-
     private async Task FireFoolMelodyEvents(PlayerChoiceContext context, CardPlay play)
     {
         if (!OwnedOperations().Any(operation => operation.Template is "F:OnMelodyGained" or "F:OnWahGained"

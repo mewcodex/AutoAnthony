@@ -16,7 +16,9 @@ namespace AutoAnthony;
 internal static class ChaosPortraitCompatibility
 {
     private const string VanillaPortraitRoot = "res://images/atlases/card_atlas.sprites/";
-    private static readonly ConcurrentDictionary<string, CardModel> SourceCache =
+    private static readonly ConcurrentDictionary<string, CardModel> SourcesById =
+        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, CardModel> SourcesByPath =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, CardModel> StableSourceRegistry =
         new(StringComparer.OrdinalIgnoreCase);
@@ -28,10 +30,8 @@ internal static class ChaosPortraitCompatibility
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Texture2D> ResolvedTextureCache =
         new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, Texture2D> DirectTextureCache =
-        new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, byte> DirectTextureMissCache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<(Type Source, string? Variant), Texture2D> DirectTextureCache = new();
+    private static readonly ConcurrentDictionary<(Type Source, string? Variant), byte> DirectTextureMissCache = new();
     private static readonly ConcurrentDictionary<string, IReadOnlyList<PortraitVariant>> VariantCache =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly object DirectAdapterLock = new();
@@ -41,11 +41,10 @@ internal static class ChaosPortraitCompatibility
         public string Name { get; } = name;
         public TryGetDirectTexture Resolver { get; } = resolver;
         public bool Disabled { get; set; }
-        public bool FailureLogged { get; set; }
     }
 
     private static DirectTextureAdapter[] _directTextureAdapters = [];
-    private static bool _directAdaptersResolved;
+    private static volatile bool _directAdaptersResolved;
     private readonly record struct PortraitVisualIdentity(bool UsesSourceId, string Source, string Variant, string VariantPath);
     // Match the process-lifetime resolved-path cache. Key by art fields rather than the definition object: editor
     // overrides can project a new record on each query while still referring to exactly the same loaded art.
@@ -98,12 +97,15 @@ internal static class ChaosPortraitCompatibility
 
     internal static bool TryResolveSource(ChaosCardDefinition definition, out CardModel source)
     {
-        var key = SourceKey(definition);
-        if (SourceCache.TryGetValue(key, out source!)) return true;
+        var sourceId = definition.PortraitSourceId;
+        var usesId = !string.IsNullOrWhiteSpace(sourceId);
+        var cache = usesId ? SourcesById : SourcesByPath;
+        var key = usesId ? sourceId! : definition.PortraitPath;
+        if (cache.TryGetValue(key, out source!)) return true;
 
         source = ResolveUncached(definition)!;
         if (source is null) return false;
-        SourceCache.TryAdd(key, source);
+        cache.TryAdd(key, source);
         return true;
     }
 
@@ -111,11 +113,6 @@ internal static class ChaosPortraitCompatibility
     {
         if (!string.IsNullOrWhiteSpace(stablePath)) StableSourceRegistry.TryAdd(stablePath, source);
     }
-
-    private static string SourceKey(ChaosCardDefinition definition) =>
-        !string.IsNullOrWhiteSpace(definition.PortraitSourceId)
-            ? "id:" + definition.PortraitSourceId
-            : "path:" + definition.PortraitPath;
 
     private static string VisualKey(ChaosCardDefinition definition)
     {
@@ -186,24 +183,30 @@ internal static class ChaosPortraitCompatibility
     /// The adapter is discovered exclusively from assemblies loaded in the current process: an installed but
     /// disabled mod cannot contribute a texture merely because its PCK or settings remain on disk.
     /// </summary>
+    internal static bool HasDirectTextureAdapters
+    {
+        get
+        {
+            ResolveDirectAdapters();
+            return _directTextureAdapters.Length != 0;
+        }
+    }
+
     internal static bool TryResolveDirectTexture(ChaosCardDefinition definition, out Texture2D texture)
     {
         texture = null!;
-        ResolveDirectAdapters();
-        if (_directTextureAdapters.Length == 0) return false;
-
         if (definition.PortraitVariantId is OriginalVariantId or RedirectedVariantId) return false;
-
+        if (!HasDirectTextureAdapters) return false;
         if (!TryResolveSource(definition, out var source)) return false;
-        var sourceType = source.GetType().FullName;
-        if (string.IsNullOrWhiteSpace(sourceType)) return false;
-        var cacheKey = sourceType + "|" + (definition.PortraitVariantId ?? "$winning");
+        var cacheKey = (Source: source.GetType(), Variant: definition.PortraitVariantId);
         if (DirectTextureCache.TryGetValue(cacheKey, out texture!))
         {
             if (GodotObject.IsInstanceValid(texture)) return true;
             DirectTextureCache.TryRemove(cacheKey, out _);
         }
         if (DirectTextureMissCache.ContainsKey(cacheKey)) return false;
+        var sourceType = cacheKey.Source.FullName;
+        if (string.IsNullOrWhiteSpace(sourceType)) return false;
         // Harmony postfixes with equal priority resolve according to mod load order. Walk adapters in reverse so
         // the last enabled portrait pack wins the same source-card conflict; disabled mods have no loaded assembly
         // and therefore never enter this list.
@@ -238,9 +241,8 @@ internal static class ChaosPortraitCompatibility
 
     private static void DisableAdapter(DirectTextureAdapter adapter, Exception exception)
     {
+        if (adapter.Disabled) return;
         adapter.Disabled = true;
-        if (adapter.FailureLogged) return;
-        adapter.FailureLogged = true;
         Log.Warn($"[AutoAnthony] Disabled direct card-art adapter {adapter.Name} after an error: "
                  + exception.GetBaseException().Message);
     }
@@ -282,9 +284,8 @@ internal static class ChaosPortraitCompatibility
                 }
             }
             _directTextureAdapters = adapters.ToArray();
-            if (_directTextureAdapters.Length > 0)
-                Log.Info($"[AutoAnthony] Enabled {_directTextureAdapters.Length} cached wildcard card-art "
-                    + "adapter(s) from loaded mods.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Enabled {_directTextureAdapters.Length} cached wildcard card-art "
+                + "adapter(s) from loaded mods.");
         }
     }
 

@@ -13,6 +13,12 @@
     <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">$(STS2_GAME_DIR)</Sts2GameDir>
     <Sts2LibDir Condition="'$(Sts2GameDir)' != ''">$(Sts2GameDir)\data_sts2_windows_x86_64</Sts2LibDir>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(AutoAnthonyDevelopmentDiagnostics)' == 'true' Or '$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(AutoAnthonyDevelopmentDiagnostics)' != 'true' And '$(Configuration)' != 'Debug'">
+    <Compile Remove="ChaosRuntimeDiagnostics.cs;OptionalActSelectionFrameworkCompatibility.cs;Patches/CombatEndTimingPatches.cs;Patches/DarvEventCompatibilityPatches.cs;Patches/StartupDevelopmentAudit.cs" />
+  </ItemGroup>
   <Target Name="VerifyStsGameDir" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="'$(Sts2GameDir)' == '' Or !Exists('$(Sts2LibDir)\sts2.dll')"
            Text="STS2 install not found. Set STS2_GAME_DIR or pass /p:Sts2GameDir=..." />
@@ -32,8 +38,8 @@
     <Compile Include="..\ChaosCardGenerator\SlyKeywordTuning.cs" Link="Generator\SlyKeywordTuning.cs" />
     <Compile Include="..\ChaosCardGenerator\SlyPoolConstraintResolver.cs" Link="Generator\SlyPoolConstraintResolver.cs" />
     <Compile Include="..\ChaosCardGenerator\StartingPoolConstraintResolver.cs" Link="Generator\StartingPoolConstraintResolver.cs" />
+    <Compile Include="..\ChaosCardGenerator\BuiltInPoolLayout.cs" Link="Generator\BuiltInPoolLayout.cs" />
     <Compile Include="..\ChaosCardGenerator\ComponentAssemblyGenerator.cs" Link="Generator\ComponentAssemblyGenerator.cs" />
-    <Compile Include="..\ChaosCardGenerator\AssemblySurvivalAudit.cs" Link="Generator\AssemblySurvivalAudit.cs" />
     <Compile Include="..\ChaosCardGenerator\ComponentApi.cs" Link="Generator\ComponentApi.cs" />
     <Compile Include="..\ChaosCardGenerator\ComponentPackageApi.cs" Link="Generator\ComponentPackageApi.cs" />
     <Compile Include="..\ChaosCardGenerator\ComponentValuationApi.cs" Link="Generator\ComponentValuationApi.cs" />

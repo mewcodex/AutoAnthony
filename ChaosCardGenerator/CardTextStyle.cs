@@ -33,7 +33,10 @@ public static class CardTextStyle
         var runtimeSpec = OperationRuntimeSpecCompiler.GetOrCompile(operation);
         var text = operation.Template switch
         {
+            "I:DrawAndBlockIfSkill" when OperationLocalizedText.DrawCanBeMultiple(runtimeSpec) =>
+                OperationLocalizedText.DrawAndBlockIfAnySkill.RenderChinese(runtimeSpec),
             "F:RefundStretch" => "重新获得被这张牌的格挡效果消耗的拉伸。",
+            "F:Quietus" => effectiveText.Replace("，但箭矢会被摧毁", "", StringComparison.Ordinal),
             "C:playableIfDrawPileEmpty" => Regex.Replace(effectiveText,
                 @"^只有当(?:你的)?抽牌堆中没有牌时。?$", "只有当你的抽牌堆中没有牌时才能打出。"),
             "A:ruleRetainHand" => effectiveText.Replace("在你的回合结束时，不再丢弃你的手牌",

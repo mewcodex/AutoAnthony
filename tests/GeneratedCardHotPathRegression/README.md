@@ -6,12 +6,21 @@ Run against a freshly built AutoAnthony runtime:
 $env:STS2_GAME_DIR = 'F:\SteamLibrary\steamapps\common\Slay the Spire 2'
 dotnet run --project tests/GeneratedCardHotPathRegression -c Release -- audits/hotpath-after.json
 dotnet run --project tests/GeneratedCardHotPathRegression -c Release -- --extensions
+dotnet run --project tests/GeneratedCardHotPathRegression -c Release -- --benchmark-pools
 ```
+
+`--benchmark-pools` runs three identical 288-card samples over the six non-Fool pools in normal and Ultimate
+Chaos balanced modes. It reports thread allocations and elapsed time for generation only, then hashes the
+generated cards separately. Override `AutoAnthonyAssemblyPath` to compare against another Release DLL.
 
 `--baseline` omits allocation assertions but keeps correctness assertions. The historical 0.3.149 measurement used
 the earlier probe revision; this revision intentionally fails its safety checks on 0.3.150 and uses private cache
 helpers introduced in 0.3.151. Use the matching historical probe for older-runtime comparisons. No game/user saves
 are accessed.
+
+Pass `-p:AutoAnthonyAssemblyPath=<absolute path to AutoAnthony.dll>` to compare the same fixture against a
+different build. The Release checks cover absent developer probes, warm portrait-source lookups and repeated
+editor-portrait projections, including invalidation when the selected asset changes.
 
 The probe measures warmed property/description/tooltip/portrait-identity calls using thread-local allocated bytes
 and elapsed time. Only native IHoverTip's static Summon localization-ID initialization is stubbed; none of the
@@ -30,7 +39,8 @@ Checks cover:
 - Enchantment ownership and detached-preview markers, including Instinct Giant Rock damage after preview reset.
 - Run-level Ancient Fuel changes and live local-character energy hints.
 - Live external tooltip/keyword callbacks with `--extensions`, including upgrade removal and registration freeze.
-- A fixed-seed digest of 170 generated cards across all six pools, normal/Ultimate mode and legal regular rarities.
+- A fixed-seed digest of 200 generated cards across the seven built-in pools, normal/Ultimate mode and legal
+  regular rarities.
 
 The 0.3.149, 0.3.150 and audited 0.3.151 runtimes produced the same digest:
 `952C035827E0B6AD035A53BA2B166FBA5FE079EFBA2F2161BE86A8C89B3D4EA1`.

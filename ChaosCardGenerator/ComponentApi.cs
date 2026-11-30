@@ -234,6 +234,7 @@ public static class ComponentKeywordApi
     {
         ArgumentNullException.ThrowIfNull(definition);
         ValidateId(definition.KeywordId, nameof(definition.KeywordId));
+        lock (ComponentApi.RegistrationGate)
         lock (Sync)
         {
             if (ComponentApi.RegistrationsFrozen)
@@ -269,6 +270,7 @@ public static class ComponentKeywordApi
                 throw new ArgumentException($"Keyword registration repeats '{definition.KeywordId}'.",
                     nameof(definitions));
         }
+        lock (ComponentApi.RegistrationGate)
         lock (Sync)
         {
             if (ComponentApi.RegistrationsFrozen)
@@ -280,25 +282,18 @@ public static class ComponentKeywordApi
         }
     }
 
-    internal static bool CanAttach(string keywordId, ComponentKeywordGenerationContext context)
-    {
-        lock (Sync)
-            return Definitions.TryGetValue(keywordId, out var definition)
-                && (definition.Rule?.CanAttach(context) ?? true);
-    }
+    internal static bool CanAttach(string keywordId, ComponentKeywordGenerationContext context) =>
+        FindDefinition(keywordId) is { } definition && (definition.Rule?.CanAttach(context) ?? true);
 
-    internal static bool CanUpgradeAdd(string keywordId, GeneratedCard card)
-    {
-        lock (Sync)
-            return Definitions.TryGetValue(keywordId, out var definition)
-                && (definition.Rule?.CanUpgradeAdd(card) ?? true);
-    }
+    internal static bool CanUpgradeAdd(string keywordId, GeneratedCard card) =>
+        FindDefinition(keywordId) is { } definition && (definition.Rule?.CanUpgradeAdd(card) ?? true);
 
-    internal static bool CanUpgradeRemove(string keywordId, GeneratedCard card)
+    internal static bool CanUpgradeRemove(string keywordId, GeneratedCard card) =>
+        FindDefinition(keywordId) is { } definition && (definition.Rule?.CanUpgradeRemove(card) ?? true);
+
+    private static ComponentKeywordDefinition? FindDefinition(string keywordId)
     {
-        lock (Sync)
-            return Definitions.TryGetValue(keywordId, out var definition)
-                && (definition.Rule?.CanUpgradeRemove(card) ?? true);
+        lock (Sync) return Definitions.GetValueOrDefault(keywordId);
     }
 
     internal static void ValidateIds(IEnumerable<string>? keywordIds, string field)
@@ -371,6 +366,9 @@ public static class ComponentApi
 {
     public const int ApiVersion = 3;
     private static readonly object Sync = new();
+    // Take this gate before individual registry write locks. Resolve uses the same gate to freeze a complete
+    // package, while card rendering and generation lookups keep their existing registry-local locks.
+    internal static object RegistrationGate => Sync;
     private static readonly List<IComponentProfileProvider> Providers = [new BuiltInComponentProfileProvider()];
     private static readonly Dictionary<ComponentProfileRequest, ComponentGenerationProfile> Registered = new();
     private static readonly Dictionary<ComponentProfileRequest, ComponentGenerationProfile> Resolved = new();
@@ -501,25 +499,25 @@ public static class ComponentApi
     /// </summary>
     public static void RegisterProfile(ComponentProfileRequest request, ComponentGenerationProfile profile)
     {
-        ArgumentNullException.ThrowIfNull(profile);
         lock (Sync)
         {
-            if (_frozen)
-                throw new InvalidOperationException(
-                    "Component profile registration must finish before the first card pool is generated.");
-            if (profile.Character != request.Character
-                || profile.UnlockComponentRoles != request.UnlockComponentRoles)
-                throw new ArgumentException($"Profile {profile.Id} does not match {request}.", nameof(profile));
+            EnsureCanRegisterProfile(request, profile);
             ComponentProfileValidator.Validate(profile);
-            if (!Registered.TryAdd(request, profile))
-                throw new InvalidOperationException($"A component profile is already registered for {request}.");
+            RegisterValidatedProfile(request, profile);
         }
+    }
+
+    // The package validates against its pending metadata before committing it under RegistrationGate.
+    internal static void RegisterValidatedProfile(ComponentProfileRequest request, ComponentGenerationProfile profile)
+    {
+        lock (Sync) Registered.Add(request, profile);
     }
 
     internal static void EnsureCanRegisterProfile(ComponentProfileRequest request,
         ComponentGenerationProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        ValidateApiId(request.ProfileId, nameof(request));
         lock (Sync)
         {
             if (_frozen)
@@ -551,56 +549,62 @@ public static class ComponentApi
     {
         lock (Sync)
         {
-            _frozen = true;
-            ComponentValuationApi.FreezeRegistrations();
             if (Resolved.TryGetValue(request, out var cached)) return cached;
-            if (Registered.TryGetValue(request, out var registered))
+            var wasFrozen = _frozen;
+            _frozen = true;
+            try
             {
-                registered = AddUltimateChaosContributions(request, registered);
-                ComponentPolicy.FreezeRegistrations();
-                Resolved.Add(request, registered);
-                return registered;
-            }
-            // External characters normally register only their native profile. Derive the Ultimate profile from
-            // that shell/name identity and the shared weighted component inventory.
-            if (request.UnlockComponentRoles
-                && Registered.TryGetValue(new ComponentProfileRequest(request.ProfileId, request.Character, false),
-                    out var nativeExternal))
-            {
-                var builtInUltimate = CharacterComponentCatalogs.Get(request.Character,
-                    unlockComponentRoles: true);
-                var combined = ComposeCatalog(request.Character,
-                    new[] { builtInUltimate }.Concat(OrderedUltimateChaosContributions()).ToArray());
-                var derived = new ComponentGenerationProfile(
-                    nativeExternal.Id + ":ultimate",
-                    request.Character,
-                    true,
-                    combined,
-                    combined,
-                    nativeExternal.NameCatalog,
-                    () => CreateNativeOccurrencePolicy(combined, unlockComponentRoles: true),
-                    nativeExternal.ValuePolicy,
-                    nativeExternal.KeywordPolicy);
-                ComponentProfileValidator.Validate(derived);
-                ComponentPolicy.FreezeRegistrations();
-                Resolved.Add(request, derived);
-                return derived;
-            }
-            for (var index = Providers.Count - 1; index >= 0; index--)
-            {
-                if (!Providers[index].TryCreate(request, out var profile)) continue;
-                if (profile.Character != request.Character
-                    || profile.UnlockComponentRoles != request.UnlockComponentRoles)
-                    throw new InvalidOperationException(
-                        $"Component provider returned mismatched profile {profile.Id} for {request}.");
-                profile = AddUltimateChaosContributions(request, profile);
-                ComponentProfileValidator.Validate(profile);
-                ComponentPolicy.FreezeRegistrations();
+                var profile = ResolveUncached(request);
                 Resolved.Add(request, profile);
                 return profile;
             }
-            throw new InvalidOperationException($"No component generation profile is registered for {request}.");
+            finally
+            {
+                // A missing or invalid optional profile must not permanently seal legitimate registration.
+                _frozen = wasFrozen || Resolved.Count > 0;
+            }
         }
+    }
+
+    private static ComponentGenerationProfile ResolveUncached(ComponentProfileRequest request)
+    {
+        if (Registered.TryGetValue(request, out var registered))
+            return AddUltimateChaosContributions(request, registered);
+
+        // External characters normally register only their native profile. Derive the Ultimate profile from
+        // that shell/name identity and the shared weighted component inventory.
+        if (request.UnlockComponentRoles
+            && Registered.TryGetValue(new ComponentProfileRequest(request.ProfileId, request.Character, false),
+                out var nativeExternal))
+        {
+            var builtInUltimate = CharacterComponentCatalogs.Get(request.Character, unlockComponentRoles: true);
+            var combined = ComposeCatalog(request.Character,
+                new[] { builtInUltimate }.Concat(OrderedUltimateChaosContributions()).ToArray());
+            var derived = new ComponentGenerationProfile(
+                nativeExternal.Id + ":ultimate",
+                request.Character,
+                true,
+                combined,
+                combined,
+                nativeExternal.NameCatalog,
+                () => CreateNativeOccurrencePolicy(combined, unlockComponentRoles: true),
+                nativeExternal.ValuePolicy,
+                nativeExternal.KeywordPolicy);
+            ComponentProfileValidator.Validate(derived);
+            return derived;
+        }
+        for (var index = Providers.Count - 1; index >= 0; index--)
+        {
+            if (!Providers[index].TryCreate(request, out var profile)) continue;
+            if (profile.Character != request.Character
+                || profile.UnlockComponentRoles != request.UnlockComponentRoles)
+                throw new InvalidOperationException(
+                    $"Component provider returned mismatched profile {profile.Id} for {request}.");
+            profile = AddUltimateChaosContributions(request, profile);
+            ComponentProfileValidator.Validate(profile);
+            return profile;
+        }
+        throw new InvalidOperationException($"No component generation profile is registered for {request}.");
     }
 
     private static ComponentGenerationProfile AddUltimateChaosContributions(ComponentProfileRequest request,

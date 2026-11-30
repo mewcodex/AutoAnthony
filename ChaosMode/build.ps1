@@ -16,17 +16,8 @@ if (-not (Test-Path -LiteralPath $gameDll)) {
   throw "STS2 game DLL not found: $gameDll"
 }
 
-$outputDir = Join-Path $projectDir "build\AutoAnthony"
-$pckRoot = Join-Path $outputDir "_pck_src"
-$resolvedProject = (Resolve-Path -LiteralPath $projectDir).Path
-if (Test-Path -LiteralPath $outputDir) {
-  $resolvedOutput = (Resolve-Path -LiteralPath $outputDir).Path
-  if (-not $resolvedOutput.StartsWith($resolvedProject + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    throw "Refusing to clear output outside the project: $resolvedOutput"
-  }
-  Remove-Item -LiteralPath $outputDir -Recurse -Force
-}
-New-Item -ItemType Directory -Path $pckRoot -Force | Out-Null
+$buildDir = Join-Path $projectDir "build"
+$outputDir = Join-Path $buildDir "AutoAnthony"
 
 $generatorProject = Join-Path $repoDir "ChaosCardGenerator\ChaosCardGenerator.csproj"
 dotnet build $generatorProject -c $Configuration
@@ -51,31 +42,81 @@ dotnet build (Join-Path $projectDir "ChaosMode.csproj") -c $Configuration "/p:St
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
 
 $binDir = Join-Path $projectDir "bin\$Configuration\net9.0"
-Copy-Item -LiteralPath (Join-Path $binDir "AutoAnthony.dll") -Destination $outputDir
-Copy-Item -LiteralPath (Join-Path $projectDir "mod_manifest.json") -Destination (Join-Path $outputDir "AutoAnthony.json")
-Copy-Item -LiteralPath (Join-Path $projectDir "mod_manifest.json") -Destination (Join-Path $pckRoot "mod_manifest.json")
-
-$locDestination = Join-Path $pckRoot "AutoAnthony\localization"
-New-Item -ItemType Directory -Path $locDestination -Force | Out-Null
-Copy-Item -Path (Join-Path $projectDir "assets\localization\*") -Destination $locDestination -Recurse -Force
-Copy-Item -LiteralPath (Join-Path $projectDir "assets\mod_image.png") -Destination (Join-Path $pckRoot "AutoAnthony\mod_image.png") -Force
-
 $packer = Join-Path $repoDir "tools\pack_godot_pck.py"
-if (-not (Test-Path -LiteralPath $packer)) {
+if (-not (Test-Path -LiteralPath $packer -PathType Leaf)) {
   throw "Godot PCK packer not found: $packer"
 }
-$pckPath = Join-Path $outputDir "AutoAnthony.pck"
-python $packer $pckRoot -o $pckPath --engine-version 4.5.1 --pack-version 3
-if ($LASTEXITCODE -ne 0) { throw "PCK packing failed with exit code $LASTEXITCODE" }
-# The unpacked staging tree is a build-only input. Keeping it beside the four distributable files makes a
-# whole-folder deployment recurse into localization JSON as if they were mod manifests, and can destabilize
-# startup when the same resources are also mounted from the PCK.
-$resolvedPckRoot = (Resolve-Path -LiteralPath $pckRoot).Path
-$resolvedOutput = (Resolve-Path -LiteralPath $outputDir).Path
-if (-not $resolvedPckRoot.StartsWith($resolvedOutput + [IO.Path]::DirectorySeparatorChar,
-    [StringComparison]::OrdinalIgnoreCase)) {
-  throw "Refusing to clear PCK staging tree outside build output: $resolvedPckRoot"
+
+# Stage outside the distributable directory so a failed build leaves the previous package intact.
+$resolvedProject = (Resolve-Path -LiteralPath $projectDir).ProviderPath
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+$buildItem = Get-Item -LiteralPath $buildDir
+if (-not $buildItem.PSIsContainer -or ($buildItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    $buildItem.Parent.FullName -ne $resolvedProject) {
+  throw "Build output must be a directory inside the project: $buildDir"
 }
-Remove-Item -LiteralPath $resolvedPckRoot -Recurse -Force
+$stage = Join-Path $buildItem.FullName (".AutoAnthony-stage-" + [Guid]::NewGuid().ToString("N"))
+$package = Join-Path $stage "package"
+$pckRoot = Join-Path $stage "pck_src"
+$previousPackage = Join-Path $stage "previous"
+$published = $false
+
+try {
+  New-Item -ItemType Directory -Path $package, $pckRoot | Out-Null
+  Copy-Item -LiteralPath (Join-Path $binDir "AutoAnthony.dll") -Destination $package
+  Copy-Item -LiteralPath (Join-Path $projectDir "mod_manifest.json") -Destination (Join-Path $package "AutoAnthony.json")
+  Copy-Item -LiteralPath (Join-Path $projectDir "mod_manifest.json") -Destination (Join-Path $pckRoot "mod_manifest.json")
+
+  $locDestination = Join-Path $pckRoot "AutoAnthony\localization"
+  New-Item -ItemType Directory -Path $locDestination -Force | Out-Null
+  Copy-Item -Path (Join-Path $projectDir "assets\localization\*") -Destination $locDestination -Recurse -Force
+  Copy-Item -LiteralPath (Join-Path $projectDir "assets\mod_image.png") -Destination (Join-Path $pckRoot "AutoAnthony\mod_image.png")
+
+  $pckPath = Join-Path $package "AutoAnthony.pck"
+  python $packer $pckRoot -o $pckPath --engine-version 4.5.1 --pack-version 3
+  if ($LASTEXITCODE -ne 0) { throw "PCK packing failed with exit code $LASTEXITCODE" }
+  if (-not (Test-Path -LiteralPath $pckPath -PathType Leaf) -or (Get-Item -LiteralPath $pckPath).Length -eq 0) {
+    throw "PCK packing did not produce a nonempty archive."
+  }
+
+  # A directory move on the same volume keeps the package manifest, DLL and PCK together.
+  $publishLock = [IO.File]::Open((Join-Path $buildItem.FullName ".AutoAnthony-publish.lock"),
+    [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  try {
+    if (Test-Path -LiteralPath $outputDir) {
+      $outputItem = Get-Item -LiteralPath $outputDir
+      if (-not $outputItem.PSIsContainer -or ($outputItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+          $outputItem.Parent.FullName -ne $buildItem.FullName) {
+        throw "Refusing to replace a package outside the verified build directory: $outputDir"
+      }
+      [IO.Directory]::Move($outputItem.FullName, $previousPackage)
+    }
+    try {
+      [IO.Directory]::Move($package, $outputDir)
+      $published = $true
+    }
+    catch {
+      if (Test-Path -LiteralPath $previousPackage) {
+        [IO.Directory]::Move($previousPackage, $outputDir)
+      }
+      throw
+    }
+  }
+  finally {
+    $publishLock.Dispose()
+  }
+}
+finally {
+  if (-not $published -and (Test-Path -LiteralPath $previousPackage)) {
+    Write-Warning "The previous package remains in $previousPackage after a failed restore."
+  }
+  elseif (Test-Path -LiteralPath $stage) {
+    $stageItem = Get-Item -LiteralPath $stage
+    if ($stageItem.Parent.FullName -eq $buildItem.FullName -and
+        -not ($stageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      Remove-Item -LiteralPath $stageItem.FullName -Recurse -Force
+    }
+  }
+}
 
 Write-Host "Built AutoAnthony against the installed STS2 game: $outputDir"

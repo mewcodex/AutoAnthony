@@ -3544,58 +3544,8 @@
       },
       "Components": [
         {
-          "ComponentId": "native.template_modifier.gold_threshold.self.modifier.426dadb38d",
-          "SemanticId": "colorless/myshinies/0",
-          "TriggerOwner": -1,
-          "CardReference": "None",
-          "RequiresSingleTarget": false,
-          "Arguments": {
-            "threshold": {
-              "Source": "RuntimeValue",
-              "ValueSource": "fixed",
-              "BaseValue": 20,
-              "Offset": 0,
-              "Upgradable": true
-            }
-          },
-          "RuntimeSpec": {
-            "SchemaVersion": 1,
-            "Opcode": "template_modifier",
-            "Variant": "gold_threshold",
-            "Target": "self",
-            "SourceZone": "none",
-            "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [
-              "has_numeric_literal",
-              "repeated_or_multiplicative"
-            ],
-            "Values": [
-              {
-                "Id": "threshold",
-                "BaseValue": 20,
-                "Source": "fixed",
-                "Offset": 0,
-                "Upgradable": true,
-                "Explicit": true
-              }
-            ],
-            "Condition": null,
-            "Trigger": {
-              "Kind": "for_each_gold_threshold",
-              "Lifetime": "immediate",
-              "ThresholdSlot": "threshold",
-              "DurationSlot": null
-            }
-          },
-          "Text": {
-            "zhHans": "每有20金币，",
-            "en": "For every 20 Gold you have,"
-          }
-        },
-        {
           "ComponentId": "native.deal_damage.selected.selected_enemy.singleenemyonly.b72344d5dc",
-          "SemanticId": "colorless/myshinies/1",
+          "SemanticId": "colorless/myshinies/0",
           "TriggerOwner": -1,
           "CardReference": "None",
           "RequiresSingleTarget": true,
@@ -3603,9 +3553,20 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 1,
+              "BaseValue": 2,
               "Offset": 0,
-              "Upgradable": true
+              "Upgradable": true,
+              "NativeBindings": [
+                {
+                  "Variable": "Damage",
+                  "BaseValue": 2,
+                  "UpgradeDelta": 1,
+                  "ValueTransform": {
+                    "Scale": 1,
+                    "Offset": 0
+                  }
+                }
+              ]
             }
           },
           "RuntimeSpec": {
@@ -3623,7 +3584,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 1,
+                "BaseValue": 2,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -3634,8 +3595,142 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成1点伤害。",
-            "en": "Deal 1 damage."
+            "zhHans": "造成2点伤害。",
+            "en": "Deal 2 damage."
+          }
+        },
+        {
+          "ComponentId": "native.template_modifier.gold_threshold.self.modifier.426dadb38d",
+          "SemanticId": "colorless/myshinies/1",
+          "TriggerOwner": -1,
+          "CardReference": "None",
+          "RequiresSingleTarget": false,
+          "Arguments": {
+            "threshold": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 25,
+              "Offset": 0,
+              "Upgradable": true,
+              "NativeBindings": [
+                {
+                  "Variable": "Gold",
+                  "BaseValue": 25,
+                  "UpgradeDelta": 0,
+                  "ValueTransform": {
+                    "Scale": 1,
+                    "Offset": 0
+                  }
+                }
+              ]
+            }
+          },
+          "RuntimeSpec": {
+            "SchemaVersion": 1,
+            "Opcode": "template_modifier",
+            "Variant": "gold_threshold",
+            "Target": "self",
+            "SourceZone": "none",
+            "DestinationZone": "none",
+            "CardFilter": "any",
+            "Flags": [
+              "has_numeric_literal",
+              "repeated_or_multiplicative"
+            ],
+            "Values": [
+              {
+                "Id": "threshold",
+                "BaseValue": 25,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": true,
+                "Explicit": true
+              }
+            ],
+            "Condition": null,
+            "Trigger": {
+              "Kind": "for_each_gold_threshold",
+              "Lifetime": "immediate",
+              "ThresholdSlot": "threshold",
+              "DurationSlot": null
+            }
+          },
+          "Text": {
+            "zhHans": "你每拥有25金币，",
+            "en": "For every 25 Gold you have,"
+          }
+        },
+        {
+          "ComponentId": "native.modify_hits.flat_extra.selected_enemy.modifier.4d909eb384",
+          "SemanticId": "colorless/myshinies/2",
+          "TriggerOwner": -1,
+          "CardReference": "None",
+          "RequiresSingleTarget": false,
+          "Arguments": {
+            "extra_hits": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 1,
+              "Offset": 0,
+              "Upgradable": true,
+              "NativeBindings": [
+                {
+                  "Variable": "CalculationExtra",
+                  "BaseValue": 1,
+                  "UpgradeDelta": 0,
+                  "ValueTransform": {
+                    "Scale": 1,
+                    "Offset": 0
+                  }
+                }
+              ]
+            },
+            "repeat_count": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 1,
+              "Offset": 0,
+              "Upgradable": false
+            }
+          },
+          "RuntimeSpec": {
+            "SchemaVersion": 1,
+            "Opcode": "modify_hits",
+            "Variant": "flat_extra",
+            "Target": "selected_enemy",
+            "SourceZone": "none",
+            "DestinationZone": "none",
+            "CardFilter": "any",
+            "Flags": [
+              "count_unit_reference",
+              "damage_budget_effect",
+              "has_numeric_literal",
+              "static_extra_damage_hits"
+            ],
+            "Values": [
+              {
+                "Id": "extra_hits",
+                "BaseValue": 1,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": true,
+                "Explicit": true
+              },
+              {
+                "Id": "repeat_count",
+                "BaseValue": 1,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": false,
+                "Explicit": false
+              }
+            ],
+            "Condition": null,
+            "Trigger": null
+          },
+          "Text": {
+            "zhHans": "这张牌额外造成1次伤害。",
+            "en": "This card deals damage 1 additional time."
           }
         }
       ]
@@ -29023,7 +29118,7 @@
           }
         },
         {
-          "ComponentId": "native.fool_action.costifwahki.self.independent.3b1b1093e0",
+          "ComponentId": "native.fool_action.costifwahki.self.independent.b2fdca523f",
           "SemanticId": "fool/cholimbs/2",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -29035,6 +29130,13 @@
               "BaseValue": 2,
               "Offset": 0,
               "Upgradable": true
+            },
+            "melody_mask": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 5,
+              "Offset": 0,
+              "Upgradable": false
             }
           },
           "RuntimeSpec": {
@@ -29044,8 +29146,9 @@
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
-            "CardFilter": "any",
+            "CardFilter": "melody_5",
             "Flags": [
+              "melody_subset_slot",
               "self_cost_reduction"
             ],
             "Values": [
@@ -29056,6 +29159,14 @@
                 "Offset": 0,
                 "Upgradable": true,
                 "Explicit": true
+              },
+              {
+                "Id": "melody_mask",
+                "BaseValue": 5,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": false,
+                "Explicit": false
               }
             ],
             "Condition": null,
@@ -33021,24 +33132,43 @@
           }
         },
         {
-          "ComponentId": "native.condition.melody_wah_or_cho.self.conditionaltrigger.747951dfeb",
+          "ComponentId": "native.condition.melody_subset.self.conditionaltrigger.b4746eefc8",
           "SemanticId": "fool/kirest/2",
           "TriggerOwner": -1,
           "CardReference": "None",
           "RequiresSingleTarget": false,
-          "Arguments": {},
+          "Arguments": {
+            "melody_mask": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 3,
+              "Offset": 0,
+              "Upgradable": false
+            }
+          },
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "condition",
-            "Variant": "melody_wah_or_cho",
+            "Variant": "melody_subset",
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [],
-            "Values": [],
+            "CardFilter": "melody_3",
+            "Flags": [
+              "melody_subset_slot"
+            ],
+            "Values": [
+              {
+                "Id": "melody_mask",
+                "BaseValue": 3,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": false,
+                "Explicit": false
+              }
+            ],
             "Condition": {
-              "Kind": "melody_wah_or_cho",
+              "Kind": "melody_subset",
               "Subject": "self",
               "ValueSlot": null
             },
@@ -33137,7 +33267,7 @@
       },
       "Components": [
         {
-          "ComponentId": "native.apply_power.ki_verse.self.nontargeted.b89c60bef4",
+          "ComponentId": "native.apply_power.ki_verse.self.nontargeted.e106e05d08",
           "SemanticId": "fool/kiverse/0",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -33160,6 +33290,13 @@
                   }
                 }
               ]
+            },
+            "melody_mask": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 3,
+              "Offset": 0,
+              "Upgradable": false
             }
           },
           "RuntimeSpec": {
@@ -33169,9 +33306,11 @@
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
-            "CardFilter": "any",
+            "CardFilter": "melody_3",
             "Flags": [
-              "api_beneficial"
+              "api_beneficial",
+              "melody_subset_slot",
+              "this_turn_reference"
             ],
             "Values": [
               {
@@ -33181,14 +33320,22 @@
                 "Offset": 0,
                 "Upgradable": true,
                 "Explicit": true
+              },
+              {
+                "Id": "melody_mask",
+                "BaseValue": 3,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": false,
+                "Explicit": false
               }
             ],
             "Condition": null,
             "Trigger": null
           },
           "Text": {
-            "zhHans": "本回合你打出的下1张“哇”、“啾”或“叽”牌会被额外打出一次。",
-            "en": "The next 1 Wah, Cho, or Ki cards you play this turn are played an additional time."
+            "zhHans": "本回合你打出的下1张“哇”或“啾”牌会被额外打出一次。",
+            "en": "The next 1 Wah or Cho cards you play this turn are played an additional time."
           }
         }
       ]
@@ -35328,7 +35475,7 @@
       },
       "Components": [
         {
-          "ComponentId": "native.apply_power.quietus.self.nontargeted.654a32fd69",
+          "ComponentId": "native.apply_power.quietus.self.nontargeted.255ae3a7a8",
           "SemanticId": "fool/quietus/0",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -35362,7 +35509,8 @@
             "DestinationZone": "none",
             "CardFilter": "any",
             "Flags": [
-              "api_beneficial"
+              "api_beneficial",
+              "this_turn_reference"
             ],
             "Values": [
               {
@@ -35378,8 +35526,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "本回合，你的下一次射击造成2倍伤害，但箭矢会被摧毁。",
-            "en": "Your next Shot this turn deals 2 times its damage, but the Arrow is destroyed."
+            "zhHans": "本回合，你的下一次射击造成2倍伤害。",
+            "en": "Your next Shot this turn deals 2 times its damage."
           }
         }
       ]
@@ -35742,31 +35890,62 @@
       },
       "Components": [
         {
-          "ComponentId": "native.fool_action.dislodgeall.selected_enemy.singleenemyonly.1a78256198",
+          "ComponentId": "native.condition.target_own_arrow.selected_enemy.conditionaltrigger.966a549dc9",
           "SemanticId": "fool/recall/0",
           "TriggerOwner": -1,
+          "CardReference": "None",
+          "RequiresSingleTarget": false,
+          "Arguments": {},
+          "RuntimeSpec": {
+            "SchemaVersion": 1,
+            "Opcode": "condition",
+            "Variant": "target_own_arrow",
+            "Target": "selected_enemy",
+            "SourceZone": "none",
+            "DestinationZone": "none",
+            "CardFilter": "any",
+            "Flags": [
+              "requires_selected_enemy"
+            ],
+            "Values": [],
+            "Condition": {
+              "Kind": "target_own_arrow",
+              "Subject": "target",
+              "ValueSlot": null
+            },
+            "Trigger": null
+          },
+          "Text": {
+            "zhHans": "如果目标敌人被你的箭矢扎穿，",
+            "en": "If the target enemy is Impaled by your Arrow,"
+          }
+        },
+        {
+          "ComponentId": "native.fool_action.dislodge.selected_enemy.singleenemyonly.6e98095db9",
+          "SemanticId": "fool/recall/1",
+          "TriggerOwner": 0,
           "CardReference": "None",
           "RequiresSingleTarget": true,
           "Arguments": {},
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "fool_action",
-            "Variant": "dislodgeall",
+            "Variant": "dislodge",
             "Target": "selected_enemy",
             "SourceZone": "none",
             "DestinationZone": "none",
             "CardFilter": "any",
             "Flags": [
               "api_beneficial",
-              "requires_selected_enemy"
+              "requires_single_target"
             ],
             "Values": [],
             "Condition": null,
             "Trigger": null
           },
           "Text": {
-            "zhHans": "使目标敌人身上所有属于你的箭矢松脱。",
-            "en": "Dislodge ALL of your Arrows from the target enemy."
+            "zhHans": "使你扎穿目标敌人的所有箭矢松脱。",
+            "en": "Dislodge all your Arrows from the target enemy."
           }
         }
       ]
@@ -39017,24 +39196,43 @@
           }
         },
         {
-          "ComponentId": "native.condition.melody_cho_or_ki.self.conditionaltrigger.d31f282131",
+          "ComponentId": "native.condition.melody_subset.self.conditionaltrigger.df1b5165c0",
           "SemanticId": "fool/wahblast/1",
           "TriggerOwner": -1,
           "CardReference": "None",
           "RequiresSingleTarget": false,
-          "Arguments": {},
+          "Arguments": {
+            "melody_mask": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 6,
+              "Offset": 0,
+              "Upgradable": false
+            }
+          },
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "condition",
-            "Variant": "melody_cho_or_ki",
+            "Variant": "melody_subset",
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [],
-            "Values": [],
+            "CardFilter": "melody_6",
+            "Flags": [
+              "melody_subset_slot"
+            ],
+            "Values": [
+              {
+                "Id": "melody_mask",
+                "BaseValue": 6,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": false,
+                "Explicit": false
+              }
+            ],
             "Condition": {
-              "Kind": "melody_cho_or_ki",
+              "Kind": "melody_subset",
               "Subject": "self",
               "ValueSlot": null
             },
@@ -39385,8 +39583,64 @@
       },
       "Components": [
         {
-          "ComponentId": "native.gain_block.immediate.self.nontargeted.d986fc6495",
+          "ComponentId": "native.deal_damage.selected.selected_enemy.singleenemyonly.b72344d5dc",
           "SemanticId": "fool/wahchoki/0",
+          "TriggerOwner": -1,
+          "CardReference": "None",
+          "RequiresSingleTarget": true,
+          "Arguments": {
+            "damage": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 8,
+              "Offset": 0,
+              "Upgradable": true,
+              "NativeBindings": [
+                {
+                  "Variable": "Damage",
+                  "BaseValue": 8,
+                  "UpgradeDelta": 2,
+                  "ValueTransform": {
+                    "Scale": 1,
+                    "Offset": 0
+                  }
+                }
+              ]
+            }
+          },
+          "RuntimeSpec": {
+            "SchemaVersion": 1,
+            "Opcode": "deal_damage",
+            "Variant": "selected",
+            "Target": "selected_enemy",
+            "SourceZone": "none",
+            "DestinationZone": "none",
+            "CardFilter": "any",
+            "Flags": [
+              "has_numeric_literal",
+              "printed_damage_value"
+            ],
+            "Values": [
+              {
+                "Id": "damage",
+                "BaseValue": 8,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": true,
+                "Explicit": true
+              }
+            ],
+            "Condition": null,
+            "Trigger": null
+          },
+          "Text": {
+            "zhHans": "造成8点伤害。",
+            "en": "Deal 8 damage."
+          }
+        },
+        {
+          "ComponentId": "native.gain_block.immediate.self.nontargeted.d986fc6495",
+          "SemanticId": "fool/wahchoki/1",
           "TriggerOwner": -1,
           "CardReference": "None",
           "RequiresSingleTarget": false,
@@ -39441,62 +39695,6 @@
           "Text": {
             "zhHans": "获得8点格挡。",
             "en": "Gain 8 Block."
-          }
-        },
-        {
-          "ComponentId": "native.deal_damage.selected.selected_enemy.singleenemyonly.b72344d5dc",
-          "SemanticId": "fool/wahchoki/1",
-          "TriggerOwner": -1,
-          "CardReference": "None",
-          "RequiresSingleTarget": true,
-          "Arguments": {
-            "damage": {
-              "Source": "RuntimeValue",
-              "ValueSource": "fixed",
-              "BaseValue": 8,
-              "Offset": 0,
-              "Upgradable": true,
-              "NativeBindings": [
-                {
-                  "Variable": "Damage",
-                  "BaseValue": 8,
-                  "UpgradeDelta": 2,
-                  "ValueTransform": {
-                    "Scale": 1,
-                    "Offset": 0
-                  }
-                }
-              ]
-            }
-          },
-          "RuntimeSpec": {
-            "SchemaVersion": 1,
-            "Opcode": "deal_damage",
-            "Variant": "selected",
-            "Target": "selected_enemy",
-            "SourceZone": "none",
-            "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [
-              "has_numeric_literal",
-              "printed_damage_value"
-            ],
-            "Values": [
-              {
-                "Id": "damage",
-                "BaseValue": 8,
-                "Source": "fixed",
-                "Offset": 0,
-                "Upgradable": true,
-                "Explicit": true
-              }
-            ],
-            "Condition": null,
-            "Trigger": null
-          },
-          "Text": {
-            "zhHans": "造成8点伤害。",
-            "en": "Deal 8 damage."
           }
         },
         {
@@ -39845,7 +40043,7 @@
           }
         },
         {
-          "ComponentId": "native.trigger.event.self.conditionaltrigger.499d303fa3",
+          "ComponentId": "native.template_self_action.r_movediscardcardtodrawtop.self.nontargeted.3f1ba6c2b3",
           "SemanticId": "fool/wahki/1",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -39853,124 +40051,24 @@
           "Arguments": {},
           "RuntimeSpec": {
             "SchemaVersion": 1,
-            "Opcode": "trigger",
-            "Variant": "event",
+            "Opcode": "template_self_action",
+            "Variant": "r_movediscardcardtodrawtop",
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
             "CardFilter": "any",
             "Flags": [
               "count_unit_reference",
-              "delayed_effect",
-              "turn_start_reference"
+              "effect_family_draw",
+              "requires_player_choice"
             ],
             "Values": [],
             "Condition": null,
-            "Trigger": {
-              "Kind": "next_turn_start",
-              "Lifetime": "next_turn",
-              "ThresholdSlot": null,
-              "DurationSlot": null
-            }
-          },
-          "Text": {
-            "zhHans": "在你的下个回合开始时，",
-            "en": "At the start of your next turn,"
-          }
-        },
-        {
-          "ComponentId": "native.gain_energy.immediate.self.nontargeted.f72ac26565",
-          "SemanticId": "fool/wahki/2",
-          "TriggerOwner": 1,
-          "CardReference": "None",
-          "RequiresSingleTarget": false,
-          "Arguments": {
-            "energy": {
-              "Source": "RuntimeValue",
-              "ValueSource": "fixed",
-              "BaseValue": 1,
-              "Offset": 0,
-              "Upgradable": true
-            }
-          },
-          "RuntimeSpec": {
-            "SchemaVersion": 1,
-            "Opcode": "gain_energy",
-            "Variant": "immediate",
-            "Target": "self",
-            "SourceZone": "none",
-            "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [
-              "has_numeric_literal",
-              "scalable_reward_wording"
-            ],
-            "Values": [
-              {
-                "Id": "energy",
-                "BaseValue": 1,
-                "Source": "fixed",
-                "Offset": 0,
-                "Upgradable": true,
-                "Explicit": true
-              }
-            ],
-            "Condition": null,
             "Trigger": null
           },
           "Text": {
-            "zhHans": "获得1点能量。",
-            "en": "Gain 1 Energy."
-          }
-        },
-        {
-          "ComponentId": "native.draw_cards.immediate.self.nontargeted.2c102225d9",
-          "SemanticId": "fool/wahki/3",
-          "TriggerOwner": 1,
-          "CardReference": "None",
-          "RequiresSingleTarget": false,
-          "Arguments": {
-            "draw": {
-              "Source": "RuntimeValue",
-              "ValueSource": "fixed",
-              "BaseValue": 1,
-              "Offset": 0,
-              "Upgradable": true
-            }
-          },
-          "RuntimeSpec": {
-            "SchemaVersion": 1,
-            "Opcode": "draw_cards",
-            "Variant": "immediate",
-            "Target": "self",
-            "SourceZone": "none",
-            "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [
-              "count_unit_reference",
-              "draw_reference",
-              "effect_family_draw",
-              "has_numeric_literal",
-              "leading_draw_reference",
-              "legacy_direct_draw_center",
-              "scalable_reward_wording"
-            ],
-            "Values": [
-              {
-                "Id": "draw",
-                "BaseValue": 1,
-                "Source": "fixed",
-                "Offset": 0,
-                "Upgradable": true,
-                "Explicit": true
-              }
-            ],
-            "Condition": null,
-            "Trigger": null
-          },
-          "Text": {
-            "zhHans": "抽1张牌。",
-            "en": "Draw 1 card."
+            "zhHans": "将弃牌堆中的一张牌放到抽牌堆顶。",
+            "en": "Put a card from your discard pile on top of your draw pile."
           }
         }
       ]
@@ -40245,7 +40343,7 @@
           }
         },
         {
-          "ComponentId": "native.fool_action.damagepermelodycard.self.modifier.3cda24afc8",
+          "ComponentId": "native.fool_action.damageperchokicard.self.modifier.28f8e54a6d",
           "SemanticId": "fool/wahsymphony/1",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -40268,17 +40366,25 @@
                   }
                 }
               ]
+            },
+            "melody_mask": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 6,
+              "Offset": 0,
+              "Upgradable": false
             }
           },
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "fool_action",
-            "Variant": "damagepermelodycard",
+            "Variant": "damageperchokicard",
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
-            "CardFilter": "any",
+            "CardFilter": "melody_6",
             "Flags": [
+              "melody_subset_slot",
               "requires_damage_anchor"
             ],
             "Values": [
@@ -40289,14 +40395,22 @@
                 "Offset": 0,
                 "Upgradable": true,
                 "Explicit": true
+              },
+              {
+                "Id": "melody_mask",
+                "BaseValue": 6,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": false,
+                "Explicit": false
               }
             ],
             "Condition": null,
             "Trigger": null
           },
           "Text": {
-            "zhHans": "你每有一张名字中含有“哇”、“啾”或“叽”的牌，这张牌就额外造成4点伤害。",
-            "en": "Deals 4 additional damage for ALL your cards containing Wah, Cho, or Ki."
+            "zhHans": "你的所有牌中每有一张“啾”或“叽”牌，这张牌就额外造成4点伤害。",
+            "en": "This card deals 4 additional damage for each of your Cho or Ki cards."
           }
         }
       ]

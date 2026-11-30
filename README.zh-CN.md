@@ -10,7 +10,7 @@
 模组目前处于开放测试阶段，适配《杀戮尖塔 2》`0.114.x`，支持战士、猎手、故障机器人、亡灵契约师、
 储君、愚者以及两种无色卡池。
 
-当前开发版本：**0.3.170**。接口与组件行为变化请参阅双语 [API 更新记录](https://github.com/mewcodex/AutoAnthony/wiki/API-更新记录)。
+当前开发版本：**0.3.174**。接口与组件行为变化请参阅双语 [API 更新记录](https://github.com/mewcodex/AutoAnthony/wiki/API-更新记录)。
 可直接下载[最新 Release](https://github.com/mewcodex/AutoAnthony/releases/latest)，或查看[114版适配记录](docs/game-v0.114-migration.md)。
 
 ## 主要功能
@@ -43,6 +43,10 @@ $env:STS2_GAME_DIR = "C:\path\to\Slay the Spire 2"
 
 成品输出到 `ChaosMode/build/AutoAnthony`。构建过程会验证结构化组件目录、运行规格、执行路由、本地化边界，
 并编译一个模拟外部模组的 API 契约项目。
+
+运行 `.\deploy.ps1` 可以构建并安装到游戏的 `mods/AutoAnthony` 目录。传入 `-UploaderRoot <目录>`
+也会同步到该目录下的 `AutoAnthony/content`，传入 `-PackagePath <目录>` 则使用已构建的成品。
+部署会在切换前准备好两个目的地。上传创意工坊仍是单独的步骤。
 
 单独运行生成器自检：
 

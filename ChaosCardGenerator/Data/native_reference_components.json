@@ -1295,10 +1295,10 @@
       ]
     },
     {
-      "Id": "native.apply_power.ki_verse.self.nontargeted.b89c60bef4",
+      "Id": "native.apply_power.ki_verse.self.nontargeted.e106e05d08",
       "Name": {
-        "zhHans": "Apply Power / Ki Verse / Self / Nontargeted / B89c60bef4",
-        "en": "Apply Power / Ki Verse / Self / Nontargeted / B89c60bef4"
+        "zhHans": "Apply Power / Ki Verse / Self / Nontargeted / E106e05d08",
+        "en": "Apply Power / Ki Verse / Self / Nontargeted / E106e05d08"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
@@ -1309,9 +1309,11 @@
         "Target": "self",
         "SourceZone": "none",
         "DestinationZone": "none",
-        "CardFilter": "any",
+        "CardFilter": "melody_3",
         "Flags": [
-          "api_beneficial"
+          "api_beneficial",
+          "melody_subset_slot",
+          "this_turn_reference"
         ],
         "Values": [
           {
@@ -1320,14 +1322,21 @@
             "Offset": 0,
             "Upgradable": true,
             "Explicit": true
+          },
+          {
+            "Id": "melody_mask",
+            "Source": "fixed",
+            "Offset": 0,
+            "Upgradable": false,
+            "Explicit": false
           }
         ],
         "Condition": null,
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "本回合你打出的下1张“哇”、“啾”或“叽”牌会被额外打出一次。",
-        "en": "The next 1 Wah, Cho, or Ki cards you play this turn are played an additional time."
+        "zhHans": "本回合你打出的下1张“哇”或“啾”牌会被额外打出一次。",
+        "en": "The next 1 Wah or Cho cards you play this turn are played an additional time."
       },
       "Parameters": [
         {
@@ -1336,6 +1345,13 @@
             "RuntimeValue"
           ],
           "SupportsNativeBindings": true
+        },
+        {
+          "Name": "melody_mask",
+          "AcceptedSources": [
+            "RuntimeValue"
+          ],
+          "SupportsNativeBindings": false
         }
       ]
     },
@@ -1450,10 +1466,10 @@
       ]
     },
     {
-      "Id": "native.apply_power.quietus.self.nontargeted.654a32fd69",
+      "Id": "native.apply_power.quietus.self.nontargeted.255ae3a7a8",
       "Name": {
-        "zhHans": "Apply Power / Quietus / Self / Nontargeted / 654a32fd69",
-        "en": "Apply Power / Quietus / Self / Nontargeted / 654a32fd69"
+        "zhHans": "Apply Power / Quietus / Self / Nontargeted / 255ae3a7a8",
+        "en": "Apply Power / Quietus / Self / Nontargeted / 255ae3a7a8"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
@@ -1466,7 +1482,8 @@
         "DestinationZone": "none",
         "CardFilter": "any",
         "Flags": [
-          "api_beneficial"
+          "api_beneficial",
+          "this_turn_reference"
         ],
         "Values": [
           {
@@ -1481,8 +1498,8 @@
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "本回合，你的下一次射击造成2倍伤害，但箭矢会被摧毁。",
-        "en": "Your next Shot this turn deals 2 times its damage, but the Arrow is destroyed."
+        "zhHans": "本回合，你的下一次射击造成2倍伤害。",
+        "en": "Your next Shot this turn deals 2 times its damage."
       },
       "Parameters": [
         {
@@ -4083,56 +4100,35 @@
       "Parameters": []
     },
     {
-      "Id": "native.condition.melody_cho_or_ki.self.conditionaltrigger.d31f282131",
+      "Id": "native.condition.melody_subset.self.conditionaltrigger.b4746eefc8",
       "Name": {
-        "zhHans": "Condition / Melody Cho Or Ki / Self / Conditionaltrigger / D31f282131",
-        "en": "Condition / Melody Cho Or Ki / Self / Conditionaltrigger / D31f282131"
+        "zhHans": "Condition / Melody Subset / Self / Conditionaltrigger / B4746eefc8",
+        "en": "Condition / Melody Subset / Self / Conditionaltrigger / B4746eefc8"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
       "RuntimeContract": {
         "SchemaVersion": 1,
         "Opcode": "condition",
-        "Variant": "melody_cho_or_ki",
+        "Variant": "melody_subset",
         "Target": "self",
         "SourceZone": "none",
         "DestinationZone": "none",
-        "CardFilter": "any",
-        "Flags": [],
-        "Values": [],
+        "CardFilter": "melody_3",
+        "Flags": [
+          "melody_subset_slot"
+        ],
+        "Values": [
+          {
+            "Id": "melody_mask",
+            "Source": "fixed",
+            "Offset": 0,
+            "Upgradable": false,
+            "Explicit": false
+          }
+        ],
         "Condition": {
-          "Kind": "melody_cho_or_ki",
-          "Subject": "self",
-          "ValueSlot": null
-        },
-        "Trigger": null
-      },
-      "ExampleText": {
-        "zhHans": "如果你拥有啾旋律或叽旋律，",
-        "en": "If you have the Cho or Ki Melody,"
-      },
-      "Parameters": []
-    },
-    {
-      "Id": "native.condition.melody_wah_or_cho.self.conditionaltrigger.747951dfeb",
-      "Name": {
-        "zhHans": "Condition / Melody Wah Or Cho / Self / Conditionaltrigger / 747951dfeb",
-        "en": "Condition / Melody Wah Or Cho / Self / Conditionaltrigger / 747951dfeb"
-      },
-      "ReferenceOnly": true,
-      "GenerationEligible": false,
-      "RuntimeContract": {
-        "SchemaVersion": 1,
-        "Opcode": "condition",
-        "Variant": "melody_wah_or_cho",
-        "Target": "self",
-        "SourceZone": "none",
-        "DestinationZone": "none",
-        "CardFilter": "any",
-        "Flags": [],
-        "Values": [],
-        "Condition": {
-          "Kind": "melody_wah_or_cho",
+          "Kind": "melody_subset",
           "Subject": "self",
           "ValueSlot": null
         },
@@ -4142,7 +4138,64 @@
         "zhHans": "如果你拥有哇旋律或啾旋律，",
         "en": "If you have the Wah or Cho Melody,"
       },
-      "Parameters": []
+      "Parameters": [
+        {
+          "Name": "melody_mask",
+          "AcceptedSources": [
+            "RuntimeValue"
+          ],
+          "SupportsNativeBindings": false
+        }
+      ]
+    },
+    {
+      "Id": "native.condition.melody_subset.self.conditionaltrigger.df1b5165c0",
+      "Name": {
+        "zhHans": "Condition / Melody Subset / Self / Conditionaltrigger / Df1b5165c0",
+        "en": "Condition / Melody Subset / Self / Conditionaltrigger / Df1b5165c0"
+      },
+      "ReferenceOnly": true,
+      "GenerationEligible": false,
+      "RuntimeContract": {
+        "SchemaVersion": 1,
+        "Opcode": "condition",
+        "Variant": "melody_subset",
+        "Target": "self",
+        "SourceZone": "none",
+        "DestinationZone": "none",
+        "CardFilter": "melody_6",
+        "Flags": [
+          "melody_subset_slot"
+        ],
+        "Values": [
+          {
+            "Id": "melody_mask",
+            "Source": "fixed",
+            "Offset": 0,
+            "Upgradable": false,
+            "Explicit": false
+          }
+        ],
+        "Condition": {
+          "Kind": "melody_subset",
+          "Subject": "self",
+          "ValueSlot": null
+        },
+        "Trigger": null
+      },
+      "ExampleText": {
+        "zhHans": "如果你拥有啾旋律或叽旋律，",
+        "en": "If you have the Cho or Ki Melody,"
+      },
+      "Parameters": [
+        {
+          "Name": "melody_mask",
+          "AcceptedSources": [
+            "RuntimeValue"
+          ],
+          "SupportsNativeBindings": false
+        }
+      ]
     },
     {
       "Id": "native.condition.no_attacks_in_hand.self.conditionaltrigger.d7fa53d5c9",
@@ -6409,10 +6462,10 @@
       ]
     },
     {
-      "Id": "native.fool_action.costifwahki.self.independent.3b1b1093e0",
+      "Id": "native.fool_action.costifwahki.self.independent.b2fdca523f",
       "Name": {
-        "zhHans": "Fool Action / Costifwahki / Self / Independent / 3b1b1093e0",
-        "en": "Fool Action / Costifwahki / Self / Independent / 3b1b1093e0"
+        "zhHans": "Fool Action / Costifwahki / Self / Independent / B2fdca523f",
+        "en": "Fool Action / Costifwahki / Self / Independent / B2fdca523f"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
@@ -6423,8 +6476,9 @@
         "Target": "self",
         "SourceZone": "none",
         "DestinationZone": "none",
-        "CardFilter": "any",
+        "CardFilter": "melody_5",
         "Flags": [
+          "melody_subset_slot",
           "self_cost_reduction"
         ],
         "Values": [
@@ -6434,6 +6488,13 @@
             "Offset": 0,
             "Upgradable": true,
             "Explicit": true
+          },
+          {
+            "Id": "melody_mask",
+            "Source": "fixed",
+            "Offset": 0,
+            "Upgradable": false,
+            "Explicit": false
           }
         ],
         "Condition": null,
@@ -6446,6 +6507,13 @@
       "Parameters": [
         {
           "Name": "amount",
+          "AcceptedSources": [
+            "RuntimeValue"
+          ],
+          "SupportsNativeBindings": false
+        },
+        {
+          "Name": "melody_mask",
           "AcceptedSources": [
             "RuntimeValue"
           ],
@@ -6592,22 +6660,23 @@
       ]
     },
     {
-      "Id": "native.fool_action.damagepermelodycard.self.modifier.3cda24afc8",
+      "Id": "native.fool_action.damageperchokicard.self.modifier.28f8e54a6d",
       "Name": {
-        "zhHans": "Fool Action / Damagepermelodycard / Self / Modifier / 3cda24afc8",
-        "en": "Fool Action / Damagepermelodycard / Self / Modifier / 3cda24afc8"
+        "zhHans": "Fool Action / Damageperchokicard / Self / Modifier / 28f8e54a6d",
+        "en": "Fool Action / Damageperchokicard / Self / Modifier / 28f8e54a6d"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
       "RuntimeContract": {
         "SchemaVersion": 1,
         "Opcode": "fool_action",
-        "Variant": "damagepermelodycard",
+        "Variant": "damageperchokicard",
         "Target": "self",
         "SourceZone": "none",
         "DestinationZone": "none",
-        "CardFilter": "any",
+        "CardFilter": "melody_6",
         "Flags": [
+          "melody_subset_slot",
           "requires_damage_anchor"
         ],
         "Values": [
@@ -6617,14 +6686,21 @@
             "Offset": 0,
             "Upgradable": true,
             "Explicit": true
+          },
+          {
+            "Id": "melody_mask",
+            "Source": "fixed",
+            "Offset": 0,
+            "Upgradable": false,
+            "Explicit": false
           }
         ],
         "Condition": null,
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "你每有一张名字中含有“哇”、“啾”或“叽”的牌，这张牌就额外造成4点伤害。",
-        "en": "Deals 4 additional damage for ALL your cards containing Wah, Cho, or Ki."
+        "zhHans": "你的所有牌中每有一张“啾”或“叽”牌，这张牌就额外造成4点伤害。",
+        "en": "This card deals 4 additional damage for each of your Cho or Ki cards."
       },
       "Parameters": [
         {
@@ -6633,6 +6709,13 @@
             "RuntimeValue"
           ],
           "SupportsNativeBindings": true
+        },
+        {
+          "Name": "melody_mask",
+          "AcceptedSources": [
+            "RuntimeValue"
+          ],
+          "SupportsNativeBindings": false
         }
       ]
     },
@@ -6708,36 +6791,6 @@
       "ExampleText": {
         "zhHans": "使你扎穿目标敌人的所有箭矢松脱。",
         "en": "Dislodge all your Arrows from the target enemy."
-      },
-      "Parameters": []
-    },
-    {
-      "Id": "native.fool_action.dislodgeall.selected_enemy.singleenemyonly.1a78256198",
-      "Name": {
-        "zhHans": "Fool Action / Dislodgeall / Selected Enemy / Singleenemyonly / 1a78256198",
-        "en": "Fool Action / Dislodgeall / Selected Enemy / Singleenemyonly / 1a78256198"
-      },
-      "ReferenceOnly": true,
-      "GenerationEligible": false,
-      "RuntimeContract": {
-        "SchemaVersion": 1,
-        "Opcode": "fool_action",
-        "Variant": "dislodgeall",
-        "Target": "selected_enemy",
-        "SourceZone": "none",
-        "DestinationZone": "none",
-        "CardFilter": "any",
-        "Flags": [
-          "api_beneficial",
-          "requires_selected_enemy"
-        ],
-        "Values": [],
-        "Condition": null,
-        "Trigger": null
-      },
-      "ExampleText": {
-        "zhHans": "使目标敌人身上所有属于你的箭矢松脱。",
-        "en": "Dislodge ALL of your Arrows from the target enemy."
       },
       "Parameters": []
     },
@@ -11721,8 +11774,8 @@
         }
       },
       "ExampleText": {
-        "zhHans": "每有20金币，",
-        "en": "For every 20 Gold you have,"
+        "zhHans": "你每拥有25金币，",
+        "en": "For every 25 Gold you have,"
       },
       "Parameters": [
         {
@@ -11730,7 +11783,7 @@
           "AcceptedSources": [
             "RuntimeValue"
           ],
-          "SupportsNativeBindings": false
+          "SupportsNativeBindings": true
         }
       ]
     },

@@ -752,11 +752,14 @@ NATIVE_BINDING_OVERRIDES: dict[tuple[str, int, str], tuple[tuple[str, float, flo
     ("HobblingShot", 4, "amount"): (("Power", 1, 0),),
     ("Nail", 2, "amount"): (("Power", 1, 0),),
     ("Nail", 3, "amount"): (("Power", 1, 0),),
+    ("MyShinies", 0, "damage"): (("Damage", 1, 0),),
+    ("MyShinies", 1, "threshold"): (("Gold", 1, 0),),
+    ("MyShinies", 2, "extra_hits"): (("CalculationExtra", 1, 0),),
     ("RapidShot", 1, "hits"): (("HitCount", 1, 0),),
     ("WahCho", 0, "block"): (("Block", 1, 0),),
     ("WahCho", 1, "damage"): (("Damage", 1, 0),),
-    ("WahChoKi", 0, "block"): (("Block", 1, 0),),
-    ("WahChoKi", 1, "damage"): (("Damage", 1, 0),),
+    ("WahChoKi", 0, "damage"): (("Damage", 1, 0),),
+    ("WahChoKi", 1, "block"): (("Block", 1, 0),),
     ("WahKi", 0, "damage"): (("Damage", 1, 0),),
 }
 

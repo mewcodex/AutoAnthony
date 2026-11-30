@@ -20,33 +20,31 @@ public static class ChaosBootstrap
         // derivatives. This must happen before ModelDb freezes the pool contents.
         ModHelper.AddModelToPool<TokenCardPool, AncientFuel>();
         ChaosModSettings.EnsureLoaded();
-        try
-        {
-            ChaosModSettings.AuditCompatibility();
-            AutoAnthony.Patches.SurpriseModeUi.AuditTextMasking();
-            PoolGenerationPolicy.Validate();
-            ChaosOperationExecutor.AuditDerivativeProducerCoverage();
-        }
-        catch (Exception exception)
-        {
-            Log.Error($"[AutoAnthony] Startup configuration self-audit failed without blocking startup: {exception}");
-        }
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+        Patches.StartupDevelopmentAudit.CheckConfiguration();
+#endif
 
         var harmony = new Harmony("autoanthony.v111");
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         var applied = 0;
+#endif
         foreach (var type in Assembly.GetExecutingAssembly().GetTypes())
         {
             if (type.GetCustomAttributes(typeof(HarmonyPatch), true).Length == 0) continue;
             try
             {
                 new PatchClassProcessor(harmony, type).Patch();
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                 applied++;
+#endif
             }
             catch (Exception ex)
             {
                 Log.Error($"[AutoAnthony] Patch failed for {type.FullName}: {ex}");
             }
         }
-        Log.Info($"[AutoAnthony] Initialized with {ChaosCardRegistry.Count} fixed card slots and {applied} Harmony patch classes; Enabled={ChaosModSettings.Enabled}, AddGeneratedCards={ChaosModSettings.AddGeneratedCards}, ReplaceStartingCards={ChaosModSettings.ReplaceStartingCards}, DecomposeOriginalCards={ChaosModSettings.DecomposeOriginalCards}, Ultimate Chaos={ChaosModSettings.UltimateChaos}.");
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+        ChaosDiagnostics.Trace($"[AutoAnthony] Initialized with {ChaosCardRegistry.Count} fixed card slots and {applied} Harmony patch classes; Enabled={ChaosModSettings.Enabled}, AddGeneratedCards={ChaosModSettings.AddGeneratedCards}, ReplaceStartingCards={ChaosModSettings.ReplaceStartingCards}, DecomposeOriginalCards={ChaosModSettings.DecomposeOriginalCards}, Ultimate Chaos={ChaosModSettings.UltimateChaos}.");
+#endif
     }
 }

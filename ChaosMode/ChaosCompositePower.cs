@@ -1,5 +1,6 @@
 using ChaosCardGenerator;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Combat.History;
 using MegaCrit.Sts2.Core.Combat.History.Entries;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -64,7 +65,9 @@ public sealed partial class ChaosCompositePower : PowerModel
     private HashSet<int> _activeTriggers = [];
     private long _triggerLimitTimepoint = -1;
     private Dictionary<int, int> _triggerActivationsThisTimepoint = [];
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     private HashSet<int> _reportedTriggerLimits = [];
+#endif
     private bool? _cachedDescriptionChinese;
     private bool _cachedDescriptionUpgraded;
     private string? _cachedDescriptionText;
@@ -74,6 +77,39 @@ public sealed partial class ChaosCompositePower : PowerModel
     private int _activationRootIndex = -1;
     private bool[]? _ownedOperationMask;
     private IReadOnlyList<GeneratorOperation>? _cachedOwnedOperations;
+    private TriggerIndex? _triggerIndex;
+    private TurnStartSchedule? _turnStartSchedule;
+
+    private sealed class TriggerIndex
+    {
+        internal readonly Dictionary<string, List<int>> Events = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, int> Rules = new(StringComparer.Ordinal);
+        internal readonly List<(int Modifier, int Trigger)> AttackDamageMultipliers = [];
+    }
+
+    private enum TurnStartPhase { SideStart, PlayerSetup, AutoPrePlay }
+
+    private sealed class TurnStartSchedule
+    {
+        internal static readonly TurnStartSchedule Empty = new();
+        internal readonly List<int> SideStart = [];
+        internal readonly List<int> PlayerSetup = [];
+        internal readonly List<int> AutoPrePlay = [];
+        internal bool NextTurnNeedsChoice;
+        internal bool RepeatedNextTurnNeedsChoice;
+        internal bool HasFirstCardReplay;
+
+        internal void Add(int index, TurnStartPhase phase)
+        {
+            var indices = phase switch
+            {
+                TurnStartPhase.AutoPrePlay => AutoPrePlay,
+                TurnStartPhase.PlayerSetup => PlayerSetup,
+                _ => SideStart
+            };
+            indices.Add(index);
+        }
+    }
 
     // Delayed listeners are installed only when their parent fires. Keep original operation indices so captured
     // values, upgrades, source-card identity and multiplayer/save payloads all refer to the same definition.
@@ -179,6 +215,8 @@ public sealed partial class ChaosCompositePower : PowerModel
     private void InvalidateOperationCaches()
     {
         _ownedOperationMask = null;
+        _triggerIndex = null;
+        _turnStartSchedule = null;
         _cachedOwnedOperations = null;
         _cachedEffectivePowerOperations = null;
         _cachedDescriptionOperations = null;
@@ -280,7 +318,9 @@ public sealed partial class ChaosCompositePower : PowerModel
         _rollingDamageGrowth = _rollingDamageGrowth.ToArray();
         _capturedOperationValues = _capturedOperationValues.ToArray();
         _triggerActivationsThisTimepoint = new(_triggerActivationsThisTimepoint);
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         _reportedTriggerLimits = new(_reportedTriggerLimits);
+#endif
         _consumedFoolDeathTriggers = _consumedFoolDeathTriggers.ToArray();
         InvalidateDefinitionCaches();
     }
@@ -368,7 +408,7 @@ public sealed partial class ChaosCompositePower : PowerModel
             : EnglishCardDescriptionRenderer.Render(descriptionOperations);
         if (descriptionOperations.Any(operation =>
                 DerivativeSlotCatalog.Resolve(operation.DerivativeId, operation.Template)?.Id == "fuel"))
-            raw = ChaosRunDefinitions.ReplaceFuelDisplay(raw, chinese);
+            raw = ChaosRunDefinitions.ReplaceFuelDisplay(raw, chinese, ChaosRunDefinitions.AncientFuelActive);
         raw = ChaosDerivativeTextStyle.Apply(raw, descriptionOperations, chinese);
         raw = ResolvePrintedX(raw, DescriptionXValue(card));
         raw = System.Text.RegularExpressions.Regex.Replace(raw,
@@ -578,13 +618,7 @@ public sealed partial class ChaosCompositePower : PowerModel
 
     private static bool IsPowerConditionalTrigger(GeneratorOperation operation) =>
         operation.Scope == OperationScope.ConditionalTrigger
-        && operation.Template is "C:untilTurnEnd" or "C:untilTurnEndCardDrawn" or "C:for"
-            or "C:grantNextAttacksThisTurn" or "C:grantNextAttack" or "C:untilTurnEndCardPlayed"
-            or "C:untilTurnEndAttackPlayed" or "C:untilTurnEndAttackReceived"
-            or "C:VulnerableEnemyDamageReductionThisTurn"
-            or "C:whenThisCardExhausted" or "C:AtTurnEndIfInExhaust"
-            or "C:NextTurnStart" or "C:NextTurnsStart"
-            or "NCR:NextTurn" or "R:NextTurn" or "D:NextTurnsStart" or "CL:AtNextTurnStart";
+        && ChaosOperationExecutor.RequiresCompositePower(operation);
 
     private static bool IsBlockEffect(GeneratorOperation operation) => operation.Template is
         "N:B" or "N_BLOCK" or "N:BlockEqualAllPoison" or "CL:GainBlockEqualDamage"
@@ -627,56 +661,56 @@ public sealed partial class ChaosCompositePower : PowerModel
         return Task.CompletedTask;
     }
 
+    public override Task BeforeSideTurnStart(PlayerChoiceContext choiceContext, CombatSide side,
+        IReadOnlyList<Creature> participants, ICombatState combatState)
+    {
+        if (Owner.Side == side && participants.Contains(Owner))
+        {
+            ResetOwnerTurnCounters();
+            FoolFirstArrowDislodged = false;
+            FoolAllMelodiesTriggered = false;
+        }
+        return Task.CompletedTask;
+    }
+
     public override async Task AfterSideTurnStart(CombatSide side, IReadOnlyList<Creature> participants, ICombatState combatState)
     {
         if (Owner.Side != side || !participants.Contains(Owner)) return;
+        var plan = GetTurnStartSchedule();
+        if (_remainingTurnTriggers > 0 && !plan.RepeatedNextTurnNeedsChoice)
+            await ResolveRemainingTurnStart(new ThrowingPlayerChoiceContext());
+        if (_waitForNextTurn && !plan.NextTurnNeedsChoice)
+            await ResolveNextTurnStart(new ThrowingPlayerChoiceContext());
+        if (Permanent && plan.SideStart.Count > 0)
+            await FireTriggerIndices(plan.SideStart, new ThrowingPlayerChoiceContext());
+    }
+
+    private void ResetOwnerTurnCounters()
+    {
+        // Opening draws and autoplay from a paused player setup can finish before AfterSideTurnStart.
         _attacksPlayedThisTurn = 0;
         _statusDrawnThisTurn = false;
         _cardsPlayedTowardTrigger = 0;
-        _firstAttackOrSkillAvailable = OwnedOperations()
-            .Any(operation => operation.Template == "CL:FirstAttackOrSkillEachTurn");
-        var effectiveOperations = EffectivePowerOperations();
-        _firstCardReplayAvailable = LinkedEffectAmount(effectiveOperations, "D:ReplayEventCard",
-            operation => TriggerKind(operation) == "first_card_played_each_turn", includeEffect: OwnsOperation) > 0;
-        _zeroCostAttackReturnAvailable = OwnedOperations().Any(operation =>
-            TriggerKind(operation) == "first_zero_cost_attack_played_each_turn");
-        if (_remainingTurnTriggers > 0 && !StartTriggerNeedsPlayerChoice("next_turns_start"))
-        {
-            // Player-choice hooks run earlier than AfterSideTurnStart in v111. Leave choice-capable delayed
-            // triggers to AfterPlayerTurnStart; resolving one here with ThrowingPlayerChoiceContext can leave the
-            // turn setup task incomplete and the player's phase permanently stuck at Start.
-            await ResolveRemainingTurnStart(new ThrowingPlayerChoiceContext());
-        }
-        if (_waitForNextTurn && !StartTriggerNeedsPlayerChoice("next_turn_start"))
-        {
-            await ResolveNextTurnStart(new ThrowingPlayerChoiceContext());
-        }
-        if (Permanent && !StartTriggerNeedsPlayerChoice("turn_start", "turn_start_if_self_in_exhaust"))
-            await FireTriggersAny(["turn_start", "turn_start_if_self_in_exhaust"],
-                new ThrowingPlayerChoiceContext());
+        _firstAttackOrSkillAvailable = HasTrigger("first_attack_or_skill_each_turn");
+        _firstCardReplayAvailable = GetTurnStartSchedule().HasFirstCardReplay;
+        _zeroCostAttackReturnAvailable = HasTrigger("first_zero_cost_attack_played_each_turn");
     }
 
     public override async Task AfterPlayerTurnStart(PlayerChoiceContext choiceContext, Player player)
     {
         if (player.Creature != Owner) return;
-        if (_remainingTurnTriggers > 0 && StartTriggerNeedsPlayerChoice("next_turns_start"))
-        {
+        var plan = GetTurnStartSchedule();
+        if (_remainingTurnTriggers > 0 && plan.RepeatedNextTurnNeedsChoice)
             await ResolveRemainingTurnStart(choiceContext);
-        }
-        if (_waitForNextTurn && StartTriggerNeedsPlayerChoice("next_turn_start"))
-        {
+        if (_waitForNextTurn && plan.NextTurnNeedsChoice)
             await ResolveNextTurnStart(choiceContext);
-        }
-        if (Permanent && StartTriggerNeedsPlayerChoice("turn_start", "turn_start_if_self_in_exhaust"))
-            await FireTriggersAny(["turn_start", "turn_start_if_self_in_exhaust"], choiceContext);
+        if (Permanent)
+            await FireTriggerIndices(plan.PlayerSetup, choiceContext);
     }
 
-    public override async Task AfterAutoPrePlayPhaseEntered(PlayerChoiceContext choiceContext, Player player)
-    {
-        if (player.Creature != Owner || !Permanent) return;
-        await FireTriggersAny(["turn_start", "turn_start_if_self_in_exhaust"], choiceContext,
-            autoPrePlay: true);
-    }
+    public override Task AfterAutoPrePlayPhaseEntered(PlayerChoiceContext choiceContext, Player player) =>
+        player.Creature == Owner && Permanent
+            ? FireTriggerIndices(GetTurnStartSchedule().AutoPrePlay, choiceContext) : Task.CompletedTask;
 
     private async Task ResolveRemainingTurnStart(PlayerChoiceContext choiceContext)
     {
@@ -764,12 +798,12 @@ public sealed partial class ChaosCompositePower : PowerModel
         }
         // The base game exposes Strike as a semantic card tag. Title matching made this trigger language-dependent
         // and caused different clients to disagree when their localization differed.
-        if (card.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Strike))
+        if (HasTrigger("strike_card_drawn") && card.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Strike))
             await FireTriggers("strike_card_drawn", choiceContext, eventCard: card);
         if (!fromHandDraw && card.Owner.Creature.CombatState?.CurrentSide == card.Owner.Creature.Side)
             await FireTriggers("card_drawn_during_turn", choiceContext, eventCard: card);
         await FireTriggers("card_drawn", choiceContext, eventCard: card);
-        if (card.Keywords.Contains(CardKeyword.Ethereal))
+        if (HasTrigger("ethereal_card_drawn") && card.Keywords.Contains(CardKeyword.Ethereal))
             await FireTriggers("ethereal_card_drawn", choiceContext, eventCard: card);
         if (card.Type == CardType.Status && !_statusDrawnThisTurn)
         {
@@ -789,14 +823,19 @@ public sealed partial class ChaosCompositePower : PowerModel
             // actual next Attack instead, which made the grant appear to work only on AutoAnthony card models.
             return;
         }
+        var isAttack = cardPlay.Card.Type == CardType.Attack;
+        var firstCardTriggers = FindTriggers("first_card_played_each_turn");
+        var firstAttackTriggers = isAttack ? FindTriggers("first_attack_played_each_turn") : null;
+        var nthAttackTriggers = isAttack ? FindTriggers("nth_attack_played_this_turn") : null;
+        // Earlier hook listeners can autoplay before we receive this event. Anchor the count to this play's
+        // history entry, and retain its ordinal locally while our own linked effects run.
+        var (cardOrdinal, attackOrdinal) = firstCardTriggers is not null
+                                         || firstAttackTriggers is not null || nthAttackTriggers is not null
+            ? FinishedPlayOrdinals(cardPlay) : default;
+        if (isAttack)
+            _attacksPlayedThisTurn = Math.Max(_attacksPlayedThisTurn, attackOrdinal);
+
         await FireFoolMelodyEvents(choiceContext, cardPlay);
-        // Unlike Echo Form's linked replay payoff, the first-card trigger itself is composable.  It must be
-        // dispatched for every legal linked effect (draw, Block, channel, and so on), not only when the trigger
-        // happens to own D:ReplayEventCard.  Capture the state before firing any other play triggers because those
-        // payoffs may autoplay additional cards and would otherwise change the combat history underneath us.
-        var isFirstCardPlayedThisTurn = IsFirstCardPlayThisTurn(
-            CombatManager.Instance.History.CardPlaysFinished.Count(entry =>
-                entry.CardPlay.Player.Creature == Owner && entry.HappenedThisTurn(CombatState)));
         var cardsTrigger = FindOperationIndex(Definition.Card.Operations,
             operation => operation.Template == "CL:EveryCardsPlayedThisTurn");
         if (cardsTrigger >= 0 && cardPlay.Card.Id != ChaosCardRegistry.Canonical(Character, Slot).Id)
@@ -810,9 +849,8 @@ public sealed partial class ChaosCompositePower : PowerModel
             }
         }
         await FireTriggers("card_played", choiceContext, sourcePlay: cardPlay, eventCard: cardPlay.Card);
-        if (isFirstCardPlayedThisTurn)
-            await FireTriggers("first_card_played_each_turn", choiceContext,
-                sourcePlay: cardPlay, eventCard: cardPlay.Card);
+        if (firstCardTriggers is not null && cardOrdinal == 1)
+            await FireTriggerIndices(firstCardTriggers, choiceContext, cardPlay, cardPlay.Card);
         if (cardPlay.Card.Type == CardType.Power)
             await FireTriggers("power_played", choiceContext, sourcePlay: cardPlay, eventCard: cardPlay.Card);
         var derivativeTriggers = Definition.Card.Operations;
@@ -820,26 +858,19 @@ public sealed partial class ChaosCompositePower : PowerModel
             if (derivativeTriggers[index].Template == "A:whenSoulPlayed"
                 && ChaosDerivativeResolver.Matches(cardPlay.Card, derivativeTriggers[index]))
                 await FireTriggerAt(index, choiceContext, cardPlay, cardPlay.Card);
-        if (cardPlay.Card.Keywords.Contains(CardKeyword.Ethereal))
+        if (HasTrigger("ethereal_card_played") && cardPlay.Card.Keywords.Contains(CardKeyword.Ethereal))
             await FireTriggers("ethereal_card_played", choiceContext, sourcePlay: cardPlay, eventCard: cardPlay.Card);
         if (cardPlay.Resources.StarsSpent > 0)
             await FireTriggers("stars_spent_or_gained", choiceContext, sourcePlay: cardPlay, eventCard: cardPlay.Card);
-        if (cardPlay.Card.Type == CardType.Attack)
+        if (isAttack)
         {
-            _attacksPlayedThisTurn = CombatManager.Instance.History.CardPlaysFinished.Count(entry =>
-                entry.CardPlay.Card.Type == CardType.Attack && entry.CardPlay.Player.Creature == Owner && entry.HappenedThisTurn(CombatState));
             await FireTriggers("attack_played", choiceContext, sourcePlay: cardPlay, eventCard: cardPlay.Card);
-            if (_attacksPlayedThisTurn == 1)
-                await FireTriggers("first_attack_played_each_turn", choiceContext,
-                    sourcePlay: cardPlay, eventCard: cardPlay.Card);
-            var operations = Definition.Card.Operations;
-            for (var triggerIndex = 0; triggerIndex < operations.Count; triggerIndex++)
-            {
-                var trigger = operations[triggerIndex];
-                if (!IsNthAttackPlayedThisTurnTrigger(trigger)
-                    || _attacksPlayedThisTurn != NthAttackPlayedThisTurnThreshold(trigger)) continue;
-                await FireTriggerAt(triggerIndex, choiceContext, cardPlay, cardPlay.Card);
-            }
+            if (firstAttackTriggers is not null && attackOrdinal == 1)
+                await FireTriggerIndices(firstAttackTriggers, choiceContext, cardPlay, cardPlay.Card);
+            if (nthAttackTriggers is not null)
+                foreach (var triggerIndex in nthAttackTriggers)
+                    if (attackOrdinal == Math.Max(1, EffectiveOperationAmount(triggerIndex, 3)))
+                        await FireTriggerAt(triggerIndex, choiceContext, cardPlay, cardPlay.Card);
             if (NextAttackTriggerAvailable && NextAttackTriggersRemaining > 0)
             {
                 var nextAttackIndex = FindOperationIndex(Definition.Card.Operations,
@@ -874,11 +905,28 @@ public sealed partial class ChaosCompositePower : PowerModel
         }
     }
 
-    public override async Task AfterAutoPostPlayPhaseEntered(PlayerChoiceContext choiceContext, MegaCrit.Sts2.Core.Entities.Players.Player player)
+    private (int Card, int Attack) FinishedPlayOrdinals(CardPlay play)
     {
-        if (player == Owner.Player)
-            await FireTriggersAny(["turn_end", "turn_end_if_self_in_exhaust"], choiceContext);
+        var state = CombatState;
+        if (state is null || play.Player.Creature != Owner) return default;
+        var history = CombatManager.Instance.History.Entries;
+        var entries = history as IReadOnlyList<CombatHistoryEntry> ?? history.ToArray();
+        var cardOrdinal = 0;
+        var attackOrdinal = 0;
+        for (var index = entries.Count - 1; index >= 0; index--)
+        {
+            var entry = entries[index];
+            if (entry is not CardPlayFinishedEntry finished || finished.CardPlay.Player != play.Player
+                || !entry.HappenedThisTurn(state)) continue;
+            if (cardOrdinal == 0 && !ReferenceEquals(finished.CardPlay, play)) continue;
+            cardOrdinal++;
+            if (finished.CardPlay.Card.Type == CardType.Attack) attackOrdinal++;
+        }
+        return (cardOrdinal, attackOrdinal);
     }
+
+    public override Task AfterAutoPostPlayPhaseEntered(PlayerChoiceContext choiceContext, Player player) =>
+        player == Owner.Player ? FireTriggers("turn_end", choiceContext) : Task.CompletedTask;
 
     public override async Task AfterBlockGained(Creature creature, decimal amount, ValueProp props, CardModel? cardSource)
     {
@@ -1019,10 +1067,10 @@ public sealed partial class ChaosCompositePower : PowerModel
     public override decimal ModifyBlockMultiplicative(Creature target, decimal block, ValueProp props, CardModel? cardSource, CardPlay? cardPlay)
     {
         if (target != Owner || cardSource is null || !HasRule("first_card_block_doubled_each_turn")) return 1m;
-        var previous = CombatManager.Instance.History.Entries.OfType<BlockGainedEntry>().Count(entry =>
+        var previous = CombatManager.Instance.History.Entries.OfType<BlockGainedEntry>().Any(entry =>
             entry.HappenedThisTurn(CombatState) && entry.CardPlay is not null && entry.CardPlay.Player.Creature == Owner
             && entry.Props.IsCardOrMonsterMove() && entry.CardPlay != cardPlay);
-        if (previous > 0) return 1m;
+        if (previous) return 1m;
         return 2m;
     }
 
@@ -1032,16 +1080,12 @@ public sealed partial class ChaosCompositePower : PowerModel
         // Lethality follows ownership of the Attack, not its dealer: Osty executes an owned Attack as a pet.
         if (cardSource?.Owner?.Creature == Owner && props.IsPoweredAttack() && cardSource.Type == CardType.Attack)
         {
-            var operations = EffectivePowerOperations();
-            for (var index = 0; index < operations.Count; index++)
+            foreach (var (modifierIndex, triggerIndex) in IndexedTriggers().AttackDamageMultipliers)
             {
-                var modifier = operations[index];
-                if (!OwnsOperation(index) || modifier.Template != "M:TriggeredAttackDamagePercent"
-                    || !modifier.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
-                    || triggerIndex < 0 || triggerIndex >= index
-                    || !TriggeredAttackDamageModifierApplies(operations[triggerIndex], triggerIndex, cardSource, cardPlay))
+                var trigger = EffectivePowerOperations()[triggerIndex];
+                if (!TriggeredAttackDamageModifierApplies(trigger, triggerIndex, cardSource, cardPlay))
                     continue;
-                multiplier *= 1m + Math.Max(0, EffectiveOperationAmount(index, 50)) / 100m;
+                multiplier *= 1m + Math.Max(0, EffectiveOperationAmount(modifierIndex, 50)) / 100m;
             }
         }
         if (HasRule("vulnerable_enemy_damage_bonus") && dealer == Owner
@@ -1097,9 +1141,8 @@ public sealed partial class ChaosCompositePower : PowerModel
     {
         decimal bonus = 0m;
         if (dealer == Owner && props.IsPoweredAttack() && cardSource is not null
-            && cardSource.Owner.Creature == Owner
-            && cardSource.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Shiv)
-            && HasRule("first_derivative_bonus_damage"))
+            && cardSource.Owner.Creature == Owner && HasRule("first_derivative_bonus_damage")
+            && cardSource.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Shiv))
         {
             var priorShivs = CombatManager.Instance.History.CardPlaysFinished.Count(entry =>
                 entry.HappenedThisTurn(CombatState) && entry.CardPlay.Player == Owner.Player
@@ -1194,19 +1237,17 @@ public sealed partial class ChaosCompositePower : PowerModel
 
     public override async Task BeforeCardPlayed(CardPlay cardPlay)
     {
-        if (cardPlay.Card.Owner.Creature == Owner)
+        if (cardPlay.Card.Owner.Creature != Owner) return;
+        if (FindTriggers("energy_cost_at_least_card_played") is { } triggers)
         {
-            var operations = Definition.Card.Operations;
-            for (var triggerIndex = 0; triggerIndex < operations.Count; triggerIndex++)
+            foreach (var triggerIndex in triggers)
             {
-                var operation = operations[triggerIndex];
-                if (TriggerKind(operation) != "energy_cost_at_least_card_played") continue;
                 var threshold = EffectiveOperationAmount(triggerIndex, 2);
                 if (cardPlay.Card.EnergyCost.GetResolved() >= threshold)
                     await FireTriggerAt(triggerIndex, new ThrowingPlayerChoiceContext(), cardPlay, cardPlay.Card);
             }
         }
-        if (cardPlay.Card.Owner.Creature == Owner && cardPlay.Card.Type == CardType.Attack && NextAttackFreeAvailable)
+        if (cardPlay.Card.Type == CardType.Attack && NextAttackFreeAvailable)
         {
             Flash();
         }
@@ -1232,7 +1273,7 @@ public sealed partial class ChaosCompositePower : PowerModel
             await FireTriggers("draw_pile_shuffled", choiceContext);
     }
 
-    private bool HasTrigger(string kind) => FindTrigger(kind) >= 0;
+    private bool HasTrigger(string kind) => FindTriggers(kind) is not null;
 
     internal static bool HasTriggerWithLinkedEffect(IReadOnlyList<GeneratorOperation> operations,
         string triggerKind, string effectTemplate) =>
@@ -1263,28 +1304,51 @@ public sealed partial class ChaosCompositePower : PowerModel
         return total;
     }
 
-    private int FindTrigger(string kind) => FindOperationIndex(Definition.Card.Operations,
-        operation => TriggerKind(operation) == kind);
+    private TriggerIndex IndexedTriggers()
+    {
+        if (_triggerIndex is not null) return _triggerIndex;
+        var index = new TriggerIndex();
+        var operations = Definition.Card.Operations;
+        for (var slot = 0; slot < operations.Count; slot++)
+        {
+            if (!OwnsOperation(slot)) continue;
+            var operation = operations[slot];
+            if (operation.Scope == OperationScope.AbilityRule)
+            {
+                var rule = OperationRuntimeSpecCompiler.RequireStructured(EffectivePowerOperations()[slot]).Variant;
+                index.Rules.TryAdd(rule, slot);
+            }
+            if (operation.Template == "M:TriggeredAttackDamagePercent"
+                && operation.Parameters.TryGetValue("triggerIndex", out var parent) && parent >= 0 && parent < slot)
+                index.AttackDamageMultipliers.Add((slot, parent));
+            if (operation.Scope is not (OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger)
+                || TriggerKind(operation) is not { } kind
+                // These listeners belong to the card in the Exhaust pile, never to the Power it installed.
+                || kind is "turn_start_if_self_in_exhaust" or "turn_end_if_self_in_exhaust") continue;
+            if (!index.Events.TryGetValue(kind, out var matching))
+                index.Events.Add(kind, matching = []);
+            matching.Add(slot);
+        }
+        return _triggerIndex = index;
+    }
 
-    private bool HasRule(string variant) => OwnedOperations()
-        .Any(operation => operation.Scope == OperationScope.AbilityRule
-            && OperationRuntimeSpecCompiler.RequireStructured(operation).Variant == variant);
+    private List<int>? FindTriggers(string kind) => IndexedTriggers().Events.GetValueOrDefault(kind);
 
+    private int FindTrigger(string kind) => FindTriggers(kind) is { } triggers ? triggers[0] : -1;
+
+    private bool HasRule(string variant) => IndexedTriggers().Rules.ContainsKey(variant);
+
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static bool IsNthAttackPlayedThisTurnTrigger(GeneratorOperation operation) =>
         TriggerKind(operation) == "nth_attack_played_this_turn";
 
     internal static int NthAttackPlayedThisTurnThreshold(GeneratorOperation operation) =>
         Math.Max(1, OperationRuntimeSpecCompiler.RequireStructured(operation).Values
             .FirstOrDefault(value => value.Id == "threshold")?.BaseValue ?? 3);
+#endif
 
-    private decimal RuleAmount(string variant)
-    {
-        var operations = Definition.Card.Operations;
-        var index = FindOperationIndex(operations, operation => operation.Scope == OperationScope.AbilityRule
-            && OperationRuntimeSpecCompiler.RequireStructured(operation).Variant == variant);
-        if (index < 0) return 0m;
-        return EffectiveOperationAmount(index, 0);
-    }
+    private decimal RuleAmount(string variant) => IndexedTriggers().Rules.TryGetValue(variant, out var index)
+        ? EffectiveOperationAmount(index, 0) : 0m;
 
     private int EffectiveOperationAmount(int operationIndex, int fallback)
     {
@@ -1354,23 +1418,67 @@ public sealed partial class ChaosCompositePower : PowerModel
         return false;
     }
 
-    private bool StartTriggerNeedsPlayerChoice(params string[] kinds) =>
-        StartTriggerNeedsPlayerChoice(Definition.Card.Operations, kinds);
+    private TurnStartSchedule GetTurnStartSchedule()
+    {
+        if (_turnStartSchedule is not null) return _turnStartSchedule;
+        var hasTurnStart = HasTrigger("turn_start") || HasTrigger("next_turn_start") || HasTrigger("next_turns_start");
+        var hasFirstCardTrigger = HasTrigger("first_card_played_each_turn");
+        if (!hasTurnStart && !hasFirstCardTrigger) return _turnStartSchedule = TurnStartSchedule.Empty;
+        var plan = new TurnStartSchedule();
+        var operations = EffectivePowerOperations();
+        if (hasTurnStart)
+        {
+            var requirements = GetTurnStartRequirements(operations);
+            if (FindTriggers("turn_start") is { } triggers)
+            {
+                foreach (var index in triggers)
+                    plan.Add(index, requirements[index]);
+            }
+            plan.NextTurnNeedsChoice = FindTriggers("next_turn_start")?.Any(index =>
+                requirements[index] != TurnStartPhase.SideStart) == true;
+            plan.RepeatedNextTurnNeedsChoice = FindTriggers("next_turns_start")?.Any(index =>
+                requirements[index] != TurnStartPhase.SideStart) == true;
+        }
+        plan.HasFirstCardReplay = hasFirstCardTrigger && LinkedEffectAmount(operations, "D:ReplayEventCard",
+            operation => TriggerKind(operation) == "first_card_played_each_turn", includeEffect: OwnsOperation) > 0;
+        return _turnStartSchedule = plan;
+    }
 
+    private static TurnStartPhase[] GetTurnStartRequirements(IReadOnlyList<GeneratorOperation> operations)
+    {
+        var requirements = new TurnStartPhase[operations.Count];
+        for (var index = operations.Count - 1; index >= 0; index--)
+        {
+            var operation = operations[index];
+            if (!operation.Parameters.TryGetValue("triggerIndex", out var parent) || parent < 0 || parent >= index
+                || ChaosOperationExecutor.RequiresCompositePower(operation)) continue;
+            // Ordinary conditional children resolve inline. A lingering child only installs its own Power and
+            // opens any later choice through that Power's hook, so its requirements stop at that boundary.
+            var phase = operation.Scope == OperationScope.ConditionalTrigger
+                ? requirements[index] : TurnStartPhase.SideStart;
+            if (operation.Template == "CL:PlayTopDrawCard") phase = TurnStartPhase.AutoPrePlay;
+            else if (phase == TurnStartPhase.SideStart && TurnStartOperationNeedsChoiceContext(operation))
+                phase = TurnStartPhase.PlayerSetup;
+            if (phase > requirements[parent]) requirements[parent] = phase;
+        }
+        return requirements;
+    }
+
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static bool StartTriggerNeedsPlayerChoice(IReadOnlyList<GeneratorOperation> operations,
         IReadOnlyCollection<string> kinds)
     {
+        var requirements = GetTurnStartRequirements(operations);
         for (var triggerIndex = 0; triggerIndex < operations.Count; triggerIndex++)
         {
             var trigger = operations[triggerIndex];
             if (trigger.Scope is not (OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger)
                 || TriggerKind(trigger) is not { } kind || !kinds.Contains(kind)) continue;
-            if (operations.Any(operation => TurnStartOperationNeedsChoiceContext(operation)
-                && operation.Parameters.TryGetValue("triggerIndex", out var linked) && linked == triggerIndex))
-                return true;
+            if (requirements[triggerIndex] != TurnStartPhase.SideStart) return true;
         }
         return false;
     }
+#endif
 
     // Autoplayed cards are not known until this trigger resolves. They may themselves contain a hand-card
     // selector, so every autoplay route needs the real PlayerChoiceContext even when the Power's own printed
@@ -1389,45 +1497,23 @@ public sealed partial class ChaosCompositePower : PowerModel
     private static string? TriggerKind(GeneratorOperation operation) =>
         OperationRuntimeSpecCompiler.RequireStructured(operation).Trigger?.Kind;
 
-    private async Task FireTriggers(string kind, PlayerChoiceContext choiceContext, CardPlay? sourcePlay = null,
+    private Task FireTriggers(string kind, PlayerChoiceContext choiceContext, CardPlay? sourcePlay = null,
+        CardModel? eventCard = null, Creature? eventCreature = null, decimal eventAmount = 0)
+        => FindTriggers(kind) is { } triggers
+            ? FireTriggerIndices(triggers, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount)
+            : Task.CompletedTask;
+
+    private async Task FireTriggerIndices(List<int> triggers, PlayerChoiceContext choiceContext, CardPlay? sourcePlay = null,
         CardModel? eventCard = null, Creature? eventCreature = null, decimal eventAmount = 0)
     {
-        var operations = Definition.Card.Operations;
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            if (operation.Scope is not (OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger)
-                || !string.Equals(TriggerKind(operation), kind, StringComparison.Ordinal)) continue;
+        foreach (var index in triggers)
             await FireTriggerAt(index, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount);
-        }
     }
 
     internal Task FireExternalTriggerAsync(string kind, PlayerChoiceContext choiceContext,
         CardPlay? sourcePlay = null, CardModel? eventCard = null, Creature? eventCreature = null,
         decimal eventAmount = 0)
         => FireTriggers(kind, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount);
-
-    private async Task FireTriggersAny(IReadOnlyCollection<string> kinds,
-        PlayerChoiceContext choiceContext, CardPlay? sourcePlay = null,
-        CardModel? eventCard = null, Creature? eventCreature = null, decimal eventAmount = 0,
-        bool autoPrePlay = false)
-    {
-        var operations = Definition.Card.Operations;
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            if (operation.Scope is not (OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger)) continue;
-            var triggerKind = TriggerKind(operation);
-            if (triggerKind is null || !kinds.Contains(triggerKind)) continue;
-            // Native Mayhem runs after turn setup, in AutoPrePlay, not in AfterPlayerTurnStart.
-            // Keep the entire linked clause together without delaying independent start-of-turn clauses.
-            var isMayhemStart = triggerKind is "turn_start" or "turn_start_if_self_in_exhaust"
-                && operations.Any(effect => effect.Template == "CL:PlayTopDrawCard"
-                    && effect.Parameters.TryGetValue("triggerIndex", out var linked) && linked == index);
-            if (isMayhemStart != autoPrePlay) continue;
-            await FireTriggerAt(index, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount);
-        }
-    }
 
     private async Task FireTriggerAt(int index, PlayerChoiceContext choiceContext, CardPlay? sourcePlay = null,
         CardModel? eventCard = null, Creature? eventCreature = null, decimal eventAmount = 0)
@@ -1444,17 +1530,18 @@ public sealed partial class ChaosCompositePower : PowerModel
             var timepoint = ChaosAbilityTriggerLimiter.CurrentTimepoint;
             if (!TryConsumeTimepointTrigger(index, timepoint))
             {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                 if (_reportedTriggerLimits.Add(index))
                     Log.Warn($"[AutoAnthony] Suppressed generated ability trigger {operation.Template} on slot {Slot} "
                              + $"after {ChaosAbilityTriggerLimiter.MaximumActivationsPerEffect} activations in one combat timepoint.");
+#endif
                 return;
             }
 
             TriggerChainDepth.Value = previousDepth + 1;
             EnsureLegacyRollingGrowth();
             Flash();
-            if (ChaosDiagnostics.VerboseRuntime)
-                ChaosRuntimeDiagnostics.TriggerFired("composite", Slot, operation);
+            ChaosDiagnostics.TraceTrigger("composite", Slot, operation);
             await ChaosOperationExecutor.ExecuteTriggered(this, index, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount);
         }
         finally
@@ -1467,9 +1554,14 @@ public sealed partial class ChaosCompositePower : PowerModel
     // Kept on the Power instance so native generated cards, Card Tinkering definitions and external trigger bridges
     // necessarily share the same activation budget. The explicit timepoint parameter also makes the lifecycle
     // contract testable without executing combat commands during startup.
-    internal bool TryConsumeTimepointTrigger(int triggerIndex, long timepoint) =>
-        ChaosAbilityTriggerLimiter.TryConsume(triggerIndex, timepoint, ref _triggerLimitTimepoint,
-            _triggerActivationsThisTimepoint, _reportedTriggerLimits);
+    internal bool TryConsumeTimepointTrigger(int triggerIndex, long timepoint)
+    {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+        if (timepoint != _triggerLimitTimepoint) _reportedTriggerLimits.Clear();
+#endif
+        return ChaosAbilityTriggerLimiter.TryConsume(triggerIndex, timepoint, ref _triggerLimitTimepoint,
+            _triggerActivationsThisTimepoint);
+    }
 
     internal static bool TryEnterTrigger(ISet<int> activeTriggers, int triggerIndex, int currentDepth) =>
         currentDepth < MaximumNestedTriggerDepth && activeTriggers.Add(triggerIndex);
@@ -1538,7 +1630,9 @@ public sealed partial class ChaosCompositePower : PowerModel
                     _rollingDamage = AdvanceRollingDamage(RollingBaseDamage(index), _rollingDamageGrowth[offset + 1]);
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static bool IsFirstCardPlayThisTurn(int finishedOwnerCardPlays) => finishedOwnerCardPlays == 1;
+#endif
 
     internal static bool ShouldFireOwnerTurnHpLoss(bool isOwner, decimal delta, bool isOwnerSide) =>
         isOwner && delta < 0 && isOwnerSide;

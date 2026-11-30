@@ -74,10 +74,8 @@ public sealed class ChaosPoolSnapshotModifier : ModifierModel
     [SavedProperty]
     public bool MultiplayerBiweeklyBalanceAdjustments { get; set; }
 
-    // New-run lobbies carry only this compact gameplay checksum. Live saves still persist the complete pool
-    // snapshot, but sending that snapshot through LobbyBeginRunMessage became unsafe once structured runtime
-    // specifications increased it beyond 150 KB. Every peer deterministically builds the same six pools and
-    // verifies this checksum before entering the run.
+    // Vanilla's begin-run message carries the gameplay checksum. Current peers transfer and validate the
+    // host's complete snapshot before that message. Older peers can regenerate and compare the checksum.
     [SavedProperty]
     public string MultiplayerGenerationFingerprint { get; set; } = string.Empty;
 
@@ -106,15 +104,15 @@ internal sealed record ChaosHistorySnapshotRestore(
 
 public static class ChaosPoolSnapshot
 {
-    public const string ModVersion = "0.3.170";
+    public const string ModVersion = "0.3.174";
     private const int SchemaVersion = 10;
     // Schema 1-4 predate the stable all-pool/run-mode layout. They remain readable for historical card display,
     // but resuming one as a live run now regenerates the pool instead of retaining increasingly fragile gameplay
     // migration branches. Schema 5 is the oldest live-save contract maintained by current releases.
     private const int MinimumLiveSchemaVersion = 5;
-    private const string PayloadProperty = "PoolSnapshot";
+    internal const string PayloadProperty = "PoolSnapshot";
     private const string SurpriseKnowledgeProperty = "SurpriseKnowledge";
-    private const string Prefix = "AA1:";
+    internal const string Prefix = "AA1:";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -128,12 +126,9 @@ public static class ChaosPoolSnapshot
         bool NumericBalanceOptimization,
         bool NumericRandomMode,
         bool PreserveOriginalCards,
-        IReadOnlyList<PoolEnvelope> Pools);
-    private sealed record CachedRunPayload(IReadOnlyList<GeneratedCharacter> ActiveCharacters, string Seed,
-        bool AncientFuel, bool UltimateChaos, bool ReplaceStartingCards,
-        bool NumericBalanceOptimization,
-        bool NumericRandomMode,
-        bool PreserveOriginalCards,
+        IReadOnlyList<PoolEnvelope> Pools, bool? RandomCardArt = null);
+    internal sealed record CachedRunPayload(IReadOnlyList<GeneratedCharacter> ActiveCharacters, string Seed,
+        LiveRunOptions Options,
         IReadOnlyList<IReadOnlyList<ChaosCardDefinition>> PoolReferences, string Payload,
         string? RestoredPayload = null);
 
@@ -149,15 +144,8 @@ public static class ChaosPoolSnapshot
     public static SerializableModifier ToSerializableModifier(IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed,
         IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools)
     {
-        var normalizedCharacters = NormalizeCharacters(activeCharacters);
-        var ordered = ChaosRunDefinitions.SupportedPools
-            .Select(character => CreatePoolEnvelope(character, pools[character])).ToArray();
-        var payload = Encode(new Envelope(SchemaVersion, ModVersion, normalizedCharacters, seed,
-            ChaosRunDefinitions.AncientFuelActive, ChaosRunDefinitions.ActiveUltimateChaos,
-            ChaosRunDefinitions.ActiveReplaceStartingCards,
-            ChaosRunDefinitions.ActiveNumericBalanceOptimization, ChaosRunDefinitions.ActiveNumericRandomMode,
-            ChaosRunDefinitions.ActivePreserveOriginalCards, ordered));
-        return CreateSerializableModifier(payload);
+        return CreateSerializableModifier(EncodeRunPools(NormalizeCharacters(activeCharacters), seed,
+            pools, ChaosRunDefinitions.CurrentOptions));
     }
 
     /// <summary>
@@ -169,8 +157,20 @@ public static class ChaosPoolSnapshot
     internal static string GetAuthoritativeMultiplayerPayload(
         IReadOnlyCollection<GeneratedCharacter> provisionalActiveCharacters,
         string seed,
-        IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools) =>
-        GetOrCreateRunPayload(provisionalActiveCharacters, seed, pools, out _);
+        IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools,
+        LiveRunOptions? preparedOptions = null) =>
+        EncodeRunPools(NormalizeCharacters(provisionalActiveCharacters), seed, pools,
+            preparedOptions ?? ChaosRunDefinitions.CurrentOptions);
+
+    private static string EncodeRunPools(IReadOnlyList<GeneratedCharacter> activeCharacters, string seed,
+        IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools, LiveRunOptions options)
+    {
+        var ordered = ChaosRunDefinitions.SupportedPools
+            .Select(character => CreatePoolEnvelope(character, pools[character])).ToArray();
+        return Encode(new Envelope(SchemaVersion, ModVersion, activeCharacters, seed, options.AncientFuel,
+            options.UltimateChaos, options.ReplaceStartingCards, options.NumericBalanceOptimization,
+            options.NumericRandomMode, options.PreserveOriginalCards, ordered, options.RandomCardArt));
+    }
 
     internal static string RebindMultiplayerActiveCharacters(string payload,
         IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed)
@@ -347,8 +347,8 @@ public static class ChaosPoolSnapshot
     /// <summary>
     /// Rewrites an existing historical payload without generating or validating gameplay content. Definitions not
     /// referenced by the recorded final decks are discarded; accepted legacy definitions retain their exact card
-    /// data and original producer version. A null compact modifier means the final decks contain no restorable
-    /// generated cards and the historical marker can be removed entirely.
+    /// data and original producer version. A null compact modifier means no generated definition needs saving
+    /// for the final deck. If a rejected definition could belong to that deck, preserve the original snapshot.
     /// </summary>
     internal static bool TryCompactHistorySnapshot(
         string? payload,
@@ -364,7 +364,10 @@ public static class ChaosPoolSnapshot
         sourceCardCount = 0;
         keptCardCount = 0;
         if (!TryRestoreForHistory(payload, activeCharacters, seed, out var historical, out failure))
+        {
+            failure ??= "The history snapshot contains no readable generated-card definitions.";
             return false;
+        }
 
         var requested = new Dictionary<GeneratedCharacter, HashSet<int>>();
         foreach (var id in finalDeckCardIds.Distinct())
@@ -385,6 +388,11 @@ public static class ChaosPoolSnapshot
             .Where(pool => pool.Cards.Count > 0)
             .ToArray();
         keptCardCount = compactPools.Sum(pool => pool.Cards.Count);
+        if (historical.RejectedCards != 0 && keptCardCount < requested.Values.Sum(slots => slots.Count))
+        {
+            failure = "A rejected definition may belong to the final deck; the original snapshot is needed for recovery.";
+            return false;
+        }
         if (sourceCardCount == keptCardCount && historical.RejectedCards == 0)
         {
             failure = null;
@@ -407,19 +415,27 @@ public static class ChaosPoolSnapshot
         IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools,
         string? restoredPayload = null)
     {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         var stopwatch = Stopwatch.StartNew();
         bool rebuilt;
+#endif
         lock (PayloadCacheGate)
         {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
             _ = GetOrCreateRunPayload(activeCharacters, seed, pools, out rebuilt);
+#else
+            _ = GetOrCreateRunPayload(activeCharacters, seed, pools, out _);
+#endif
             // Recognize a successfully restored older encoding only while its exact pool references stay active.
             // Saves continue to use the current encoding; pool replacement invalidates both identities together.
             if (!string.IsNullOrEmpty(restoredPayload) && _cachedRunPayload is { } cached)
                 _cachedRunPayload = cached with { RestoredPayload = restoredPayload };
         }
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         stopwatch.Stop();
         if (rebuilt)
             Log.Info($"[AutoAnthony] Prepared immutable run-pool snapshot cache in {stopwatch.ElapsedMilliseconds} ms.");
+#endif
     }
 
     public static SerializableModifier ToCachedSerializableModifier(
@@ -434,10 +450,17 @@ public static class ChaosPoolSnapshot
         return CreateSerializableModifier(payload, surpriseKnowledge);
     }
 
-    public static void ClearRunPayloadCache()
+    internal static CachedRunPayload? CaptureRunPayloadCache()
     {
-        lock (PayloadCacheGate) _cachedRunPayload = null;
+        lock (PayloadCacheGate) return _cachedRunPayload;
     }
+
+    internal static void RestoreRunPayloadCache(CachedRunPayload? snapshot)
+    {
+        lock (PayloadCacheGate) _cachedRunPayload = snapshot;
+    }
+
+    public static void ClearRunPayloadCache() => RestoreRunPayloadCache(null);
 
     internal static bool IsCachedRunPayload(IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed,
         IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools, string? payload)
@@ -449,12 +472,7 @@ public static class ChaosPoolSnapshot
         {
             return _cachedRunPayload is { } cached
                 && cached.Seed == seed
-                && cached.AncientFuel == ChaosRunDefinitions.AncientFuelActive
-                && cached.UltimateChaos == ChaosRunDefinitions.ActiveUltimateChaos
-                && cached.ReplaceStartingCards == ChaosRunDefinitions.ActiveReplaceStartingCards
-                && cached.NumericBalanceOptimization == ChaosRunDefinitions.ActiveNumericBalanceOptimization
-                && cached.NumericRandomMode == ChaosRunDefinitions.ActiveNumericRandomMode
-                && cached.PreserveOriginalCards == ChaosRunDefinitions.ActivePreserveOriginalCards
+                && cached.Options == ChaosRunDefinitions.CurrentOptions
                 && cached.ActiveCharacters.SequenceEqual(normalizedCharacters)
                 && cached.PoolReferences.Count == poolReferences.Length
                 && cached.PoolReferences.Zip(poolReferences).All(pair => ReferenceEquals(pair.First, pair.Second))
@@ -471,22 +489,12 @@ public static class ChaosPoolSnapshot
     {
         var normalizedCharacters = NormalizeCharacters(activeCharacters);
         var poolReferences = ChaosRunDefinitions.SupportedPools.Select(character => pools[character]).ToArray();
-        var ancientFuel = ChaosRunDefinitions.AncientFuelActive;
-        var ultimateChaos = ChaosRunDefinitions.ActiveUltimateChaos;
-        var replaceStartingCards = ChaosRunDefinitions.ActiveReplaceStartingCards;
-        var numericBalanceOptimization = ChaosRunDefinitions.ActiveNumericBalanceOptimization;
-        var numericRandomMode = ChaosRunDefinitions.ActiveNumericRandomMode;
-        var preserveOriginalCards = ChaosRunDefinitions.ActivePreserveOriginalCards;
+        var options = ChaosRunDefinitions.CurrentOptions;
         lock (PayloadCacheGate)
         {
             if (_cachedRunPayload is { } cached
                 && cached.Seed == seed
-                && cached.AncientFuel == ancientFuel
-                && cached.UltimateChaos == ultimateChaos
-                && cached.ReplaceStartingCards == replaceStartingCards
-                && cached.NumericBalanceOptimization == numericBalanceOptimization
-                && cached.NumericRandomMode == numericRandomMode
-                && cached.PreserveOriginalCards == preserveOriginalCards
+                && cached.Options == options
                 && cached.ActiveCharacters.SequenceEqual(normalizedCharacters)
                 && cached.PoolReferences.Count == poolReferences.Length
                 && cached.PoolReferences.Zip(poolReferences).All(pair => ReferenceEquals(pair.First, pair.Second)))
@@ -495,14 +503,8 @@ public static class ChaosPoolSnapshot
                 return cached.Payload;
             }
 
-            var ordered = ChaosRunDefinitions.SupportedPools
-                .Select((character, index) => CreatePoolEnvelope(character, poolReferences[index])).ToArray();
-            var payload = Encode(new Envelope(SchemaVersion, ModVersion, normalizedCharacters, seed,
-                ancientFuel, ultimateChaos, replaceStartingCards, numericBalanceOptimization, numericRandomMode,
-                preserveOriginalCards, ordered));
-            _cachedRunPayload = new CachedRunPayload(normalizedCharacters, seed, ancientFuel, ultimateChaos,
-                replaceStartingCards, numericBalanceOptimization, numericRandomMode, preserveOriginalCards,
-                poolReferences, payload);
+            var payload = EncodeRunPools(normalizedCharacters, seed, pools, options);
+            _cachedRunPayload = new CachedRunPayload(normalizedCharacters, seed, options, poolReferences, payload);
             rebuilt = true;
             return payload;
         }
@@ -549,6 +551,28 @@ public static class ChaosPoolSnapshot
     public static string? ReadSurpriseKnowledge(SerializableRun save) =>
         FindStringProperty(save, SurpriseKnowledgeProperty, remove: false);
 
+    internal static void WriteRecoveredPayload(SerializableRun save,
+        IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed,
+        IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools)
+    {
+        var payload = GetOrCreateRunPayload(activeCharacters, seed, pools, out _);
+        var id = ModelDb.Modifier<ChaosPoolSnapshotModifier>().Id;
+        var marker = save.Modifiers.LastOrDefault(modifier => modifier.Id == id);
+        if (marker is null)
+        {
+            save.Modifiers.Add(CreateSerializableModifier(payload));
+            return;
+        }
+
+        marker.Props ??= new SavedProperties();
+        var strings = marker.Props.strings ??= [];
+        var index = strings.FindIndex(property => property.name == PayloadProperty);
+        var recovered = new SavedProperties.SavedProperty<string>(PayloadProperty, payload);
+        if (index >= 0) strings[index] = recovered;
+        else strings.Add(recovered);
+    }
+
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     /// <summary>
     /// The generated pool has its own immutable seed identity. Some run-continuation mods deliberately replace
     /// RunState.Rng between acts/loops while keeping the same deck and save; that mutable gameplay seed must not be
@@ -575,6 +599,7 @@ public static class ChaosPoolSnapshot
 
     internal static string ResolveGeneratedPoolSeed(string? payload, string runtimeSeed) =>
         ReadPoolSeed(payload) ?? runtimeSeed;
+#endif
 
     public static string? ExtractFrom(SerializableRun save) => FindStringProperty(save, PayloadProperty, remove: true);
 
@@ -604,131 +629,186 @@ public static class ChaosPoolSnapshot
         IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> fallbacks,
         out ChaosPoolRestoreReport report, bool logFailures = true)
     {
-        var normalizedCharacters = NormalizeCharacters(activeCharacters);
-        var total = fallbacks.Values.Sum(cards => cards.Count);
-        if (string.IsNullOrWhiteSpace(payload))
+        var layout = fallbacks.ToDictionary(pair => pair.Key,
+            pair => pair.Value.Select(definition => definition.Card.Rarity).ToArray());
+        var scan = ReadLiveSnapshot(payload, activeCharacters, seed, layout);
+        report = scan.Report;
+        if (logFailures && report.Failure is { } failure)
+            Log.Warn($"[AutoAnthony] Saved card-pool recovery: {failure}");
+        return scan.Pools.ToDictionary(pair => pair.Key,
+            pair => pair.Value.Merge(pair.Value.NeedsFallback ? fallbacks[pair.Key] : null));
+    }
+
+    internal sealed class RecoveredPool(int size)
+    {
+        private readonly ChaosCardDefinition?[] _cards = new ChaosCardDefinition?[size];
+        private Dictionary<int, ChaosCardDefinition>? _rejectedIdentities;
+        internal int Accepted { get; private set; }
+        internal bool NeedsFallback => Accepted != _cards.Length;
+
+        internal bool HasCard(int slot) => _cards[slot] is not null;
+
+        internal void Accept(ChaosCardDefinition definition)
         {
-            report = new ChaosPoolRestoreReport(string.Empty, true, 0, total,
-                "This save predates all-pool snapshots.");
-            return fallbacks;
+            _cards[definition.Slot] = definition;
+            Accepted++;
         }
 
-        try
+        internal void RememberIdentity(ChaosCardDefinition definition)
         {
-            using var document = Decode(payload);
-            var root = document.RootElement;
-            var schema = root.GetProperty("schema").GetInt32();
-            var savedVersion = root.GetProperty("modVersion").GetString() ?? string.Empty;
-            var savedSeed = root.GetProperty("seed").GetString() ?? string.Empty;
-            var allowRandomizedNumericValues = SnapshotUsesNumericRandomValues(root);
-            if (!string.Equals(savedSeed, seed, StringComparison.Ordinal))
-                throw new InvalidDataException("Snapshot seed does not match the run seed.");
+            _rejectedIdentities ??= new Dictionary<int, ChaosCardDefinition>();
+            _rejectedIdentities.TryAdd(definition.Slot, definition);
+        }
 
-            var restoredPools = fallbacks.ToDictionary(pair => pair.Key, pair => pair.Value);
-            var restored = 0;
-            var rejected = 0;
-            if (schema >= MinimumLiveSchemaVersion && schema <= SchemaVersion)
+        internal IReadOnlyList<ChaosCardDefinition> Merge(IReadOnlyList<ChaosCardDefinition>? fallback)
+        {
+            var merged = new ChaosCardDefinition[_cards.Length];
+            for (var slot = 0; slot < merged.Length; slot++)
             {
-                var savedActive = root.GetProperty("activeCharacters")
-                    .Deserialize<GeneratedCharacter[]>(JsonOptions) ?? [];
-                var normalizedSaved = NormalizeCharacters(savedActive);
-                if (!normalizedSaved.SequenceEqual(normalizedCharacters))
-                    throw new InvalidDataException($"Snapshot characters [{string.Join(", ", normalizedSaved)}] do not match [{string.Join(", ", normalizedCharacters)}].");
-                RestorePools(root, fallbacks, restoredPools, ref restored, ref rejected, logFailures, schema,
-                    allowRandomizedNumericValues);
+                if (_cards[slot] is { } saved)
+                    merged[slot] = saved;
+                else if (_rejectedIdentities?.TryGetValue(slot, out var rejected) == true)
+                    merged[slot] = PreserveSavedIdentity(fallback![slot], rejected);
+                else
+                    merged[slot] = fallback![slot];
             }
-            else
-                throw new InvalidDataException($"Unsupported pool snapshot schema {schema}.");
-
-            var regenerated = total - restored;
-            report = new ChaosPoolRestoreReport(savedVersion,
-                !string.Equals(savedVersion, ModVersion, StringComparison.Ordinal), restored, regenerated,
-                rejected == 0 && regenerated == 0 ? null : $"Rejected={rejected}, regenerated={regenerated}.");
-            return restoredPools;
-        }
-        catch (Exception exception)
-        {
-            report = new ChaosPoolRestoreReport(string.Empty, true, 0, total, exception.Message);
-            if (logFailures)
-                Log.Warn($"[AutoAnthony] Could not read the saved generated-card pools; regenerated every pool: {exception}");
-            return fallbacks;
+            return merged;
         }
     }
+
+    internal sealed record LiveSnapshotRecovery(string Seed, LiveRunOptions Options,
+        IReadOnlyDictionary<GeneratedCharacter, RecoveredPool> Pools, ChaosPoolRestoreReport Report);
+
+    private static readonly Lazy<IReadOnlyDictionary<GeneratedCharacter, GeneratedRarity[]>> LiveSnapshotLayout = new(() =>
+        ChaosRunDefinitions.SupportedPools.ToDictionary(character => character, ChaosRunDefinitions.ExpectedRarities));
+
+    internal static LiveSnapshotRecovery ScanForLiveRestore(string? payload,
+        IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed, bool preferSavedSeed) =>
+        ReadLiveSnapshot(payload, activeCharacters, seed, LiveSnapshotLayout.Value, preferSavedSeed);
 
     internal static bool TryRestoreComplete(string? payload,
         IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed,
         out IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> restoredPools,
-        out ChaosPoolRestoreReport report)
+        out ChaosPoolRestoreReport report) =>
+        TryReadComplete(payload, activeCharacters, seed, out restoredPools, out _, out report);
+
+    internal static bool TryReadComplete(string? payload,
+        IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed,
+        out IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> restoredPools,
+        out LiveRunOptions options, out ChaosPoolRestoreReport report, bool requireCurrentSchema = false)
     {
-        restoredPools = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
-        report = new ChaosPoolRestoreReport(string.Empty, true, 0, 0, "Complete snapshot fast path was unavailable.");
-        if (string.IsNullOrWhiteSpace(payload)) return false;
+        var scan = ReadLiveSnapshot(payload, activeCharacters, seed, LiveSnapshotLayout.Value,
+            requireCurrentSchema: requireCurrentSchema);
+        options = scan.Options;
+        report = scan.Report;
+        if (report.Failure is not null)
+        {
+            restoredPools = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
+            return false;
+        }
+        restoredPools = scan.Pools.ToDictionary(pair => pair.Key, pair => pair.Value.Merge(null));
+        return true;
+    }
+
+    private static LiveSnapshotRecovery ReadLiveSnapshot(string? payload,
+        IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed,
+        IReadOnlyDictionary<GeneratedCharacter, GeneratedRarity[]> layout,
+        bool preferSavedSeed = false, bool requireCurrentSchema = false)
+    {
+        var pools = layout.ToDictionary(pair => pair.Key, pair => new RecoveredPool(pair.Value.Length));
+        var total = layout.Values.Sum(rarities => rarities.Length);
+        var version = string.Empty;
+        var options = DefaultLiveRunOptions(seed);
+        var rejected = 0;
+        string? note = null;
+        if (string.IsNullOrWhiteSpace(payload))
+            note = "This save predates all-pool snapshots.";
+        else
+        {
+            try
+            {
+                using var document = Decode(payload);
+                var root = document.RootElement;
+                var savedSeed = root.GetProperty("seed").GetString();
+                if (preferSavedSeed && !string.IsNullOrWhiteSpace(savedSeed))
+                    seed = savedSeed;
+                if (!string.Equals(savedSeed, seed, StringComparison.Ordinal))
+                    throw new InvalidDataException("Snapshot seed does not match the run seed.");
+
+                options = ReadEnvelopeOptions(root, DefaultLiveRunOptions(seed));
+                var schema = root.GetProperty("schema").GetInt32();
+                if (schema < MinimumLiveSchemaVersion || schema > SchemaVersion
+                    || requireCurrentSchema && schema != SchemaVersion)
+                    throw new InvalidDataException($"Unsupported pool snapshot schema {schema}.");
+                var savedActive = root.GetProperty("activeCharacters")
+                    .Deserialize<GeneratedCharacter[]>(JsonOptions) ?? [];
+                if (!NormalizeCharacters(savedActive).SequenceEqual(NormalizeCharacters(activeCharacters)))
+                    throw new InvalidDataException("Snapshot characters do not match the run's supported players.");
+
+                version = root.GetProperty("modVersion").GetString() ?? string.Empty;
+                var seen = new HashSet<GeneratedCharacter>();
+                foreach (var pool in root.GetProperty("pools").EnumerateArray())
+                {
+                    if (pool.ValueKind != JsonValueKind.Object
+                        || !pool.TryGetProperty("character", out var id) || id.ValueKind != JsonValueKind.Number
+                        || !id.TryGetInt32(out var characterId)
+                        || !pools.TryGetValue((GeneratedCharacter)characterId, out var recovery)
+                        || !pool.TryGetProperty("cards", out var cards) || cards.ValueKind != JsonValueKind.Array
+                        || !seen.Add((GeneratedCharacter)characterId))
+                    {
+                        rejected++;
+                        note ??= "Invalid, unknown, or duplicate saved pool.";
+                        continue;
+                    }
+
+                    var character = (GeneratedCharacter)characterId;
+                    foreach (var card in cards.EnumerateArray())
+                    {
+                        if (TryAcceptLiveCard(card, character, layout[character], recovery, schema, options,
+                                out var cardFailure)) continue;
+                        rejected++;
+                        note ??= cardFailure;
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                note = exception.Message;
+            }
+        }
+
+        var kept = pools.Values.Sum(pool => pool.Accepted);
+        var missing = total - kept;
+        var failure = rejected == 0 && missing == 0 && note is null ? null
+            : $"Rejected={rejected}, regenerated={missing}." + (note is null ? string.Empty : $" {note}");
+        return new LiveSnapshotRecovery(seed, options, pools, new ChaosPoolRestoreReport(version,
+            !string.Equals(version, ModVersion, StringComparison.Ordinal), kept, missing, failure));
+    }
+
+    private static bool TryAcceptLiveCard(JsonElement card, GeneratedCharacter character,
+        GeneratedRarity[] rarities, RecoveredPool recovery, int schema, LiveRunOptions options,
+        out string? failure)
+    {
+        ChaosCardDefinition? saved = null;
         try
         {
-            using var document = Decode(payload);
-            var root = document.RootElement;
-            var schema = root.GetProperty("schema").GetInt32();
-            if (schema is not (5 or 6 or 7 or 8 or 9 or SchemaVersion)
-                || !string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal))
-                return false;
-            var normalizedCharacters = NormalizeCharacters(activeCharacters);
-            var savedActive = root.GetProperty("activeCharacters")
-                .Deserialize<GeneratedCharacter[]>(JsonOptions) ?? [];
-            if (!NormalizeCharacters(savedActive).SequenceEqual(normalizedCharacters)) return false;
-            var allowRandomizedNumericValues = SnapshotUsesNumericRandomValues(root);
-
-            var restored = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
-            foreach (var poolElement in root.GetProperty("pools").EnumerateArray())
-            {
-                var character = poolElement.GetProperty("character").Deserialize<GeneratedCharacter>(JsonOptions);
-                if (!ChaosRunDefinitions.SupportedPools.Contains(character) || restored.ContainsKey(character))
-                    return false;
-                var expectedRarities = ChaosRunDefinitions.ExpectedRarities(character);
-                var cards = new ChaosCardDefinition[expectedRarities.Length];
-                var seen = new bool[expectedRarities.Length];
-                foreach (var element in poolElement.GetProperty("cards").EnumerateArray())
-                {
-                    var definition = element.Deserialize<ChaosCardDefinition>(JsonOptions)
-                        ?? throw new JsonException("Card definition was null.");
-                    try
-                    {
-                        definition = HydrateRuntimeSpecs(definition, requirePersisted: schema >= 8);
-                    }
-                    catch (Exception exception)
-                    {
-                        throw new InvalidDataException(
-                            $"{character} slot {definition.Slot} could not hydrate its structured operations: "
-                            + exception.Message, exception);
-                    }
-                    if ((uint)definition.Slot >= (uint)cards.Length || seen[definition.Slot]) return false;
-                    try
-                    {
-                        ValidateDefinition(definition, character, expectedRarities, allowRandomizedNumericValues);
-                    }
-                    catch (Exception exception)
-                    {
-                        throw new InvalidDataException(
-                            $"{character} slot {definition.Slot} failed complete-snapshot validation: "
-                            + exception.Message, exception);
-                    }
-                    cards[definition.Slot] = definition;
-                    seen[definition.Slot] = true;
-                }
-                if (seen.Any(value => !value)) return false;
-                restored[character] = cards;
-            }
-            if (ChaosRunDefinitions.SupportedPools.Any(character => !restored.ContainsKey(character))) return false;
-
-            var savedVersion = root.GetProperty("modVersion").GetString() ?? string.Empty;
-            var total = restored.Values.Sum(cards => cards.Count);
-            restoredPools = restored;
-            report = new ChaosPoolRestoreReport(savedVersion,
-                !string.Equals(savedVersion, ModVersion, StringComparison.Ordinal), total, 0);
+            saved = card.Deserialize<ChaosCardDefinition>(JsonOptions)
+                ?? throw new JsonException("Card definition was null.");
+            if ((uint)saved.Slot >= (uint)rarities.Length)
+                throw new InvalidDataException($"Slot {saved.Slot} is outside the current pool.");
+            if (recovery.HasCard(saved.Slot))
+                throw new InvalidDataException($"Duplicate slot {saved.Slot}.");
+            var definition = HydrateRuntimeSpecs(saved, requirePersisted: schema >= 8);
+            ValidateDefinitionCore(definition, character, rarities[saved.Slot], options.NumericRandomMode);
+            recovery.Accept(definition);
+            failure = null;
             return true;
         }
         catch (Exception exception)
         {
-            report = report with { Failure = exception.Message };
+            if (saved is not null && (uint)saved.Slot < (uint)rarities.Length && !recovery.HasCard(saved.Slot))
+                recovery.RememberIdentity(saved);
+            failure = $"{character}: {exception.Message}";
             return false;
         }
     }
@@ -851,8 +931,7 @@ public static class ChaosPoolSnapshot
             {
                 var definition = element.Deserialize<ChaosCardDefinition>(JsonOptions)
                     ?? throw new JsonException("Card definition was null.");
-                if (requirePersistedSpecs)
-                    definition = HydrateRuntimeSpecs(definition, requirePersisted: true);
+                definition = HydrateRuntimeSpecs(definition, requirePersistedSpecs);
                 ValidateHistoryDefinition(definition, character, expectedRarities);
                 if (!cards.TryAdd(definition.Slot, definition))
                     throw new InvalidDataException($"Duplicate slot {definition.Slot}.");
@@ -886,138 +965,82 @@ public static class ChaosPoolSnapshot
             throw new InvalidDataException($"Slot {definition.Slot} has no historical name or portrait.");
     }
 
-    internal static bool RestoreAncientFuelFlag(string? payload, string seed)
+    internal readonly record struct LiveRunOptions(
+        bool AncientFuel,
+        bool UltimateChaos,
+        bool ReplaceStartingCards,
+        bool NumericBalanceOptimization,
+        bool NumericRandomMode,
+        bool PreserveOriginalCards,
+        bool RandomCardArt);
+
+    // Saves predating these settings used balanced values and replaced the starting deck. Menu preferences
+    // must never silently change an existing run.
+    private static LiveRunOptions DefaultLiveRunOptions(string seed) =>
+        new(ChaosRunDefinitions.ShouldUseAncientFuel(seed), UltimateChaos: false, ReplaceStartingCards: true,
+            NumericBalanceOptimization: true, NumericRandomMode: false, PreserveOriginalCards: false,
+            RandomCardArt: false);
+
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+    internal static LiveRunOptions ReadLiveRunOptions(string? payload, string seed)
     {
-        if (string.IsNullOrWhiteSpace(payload)) return ChaosRunDefinitions.ShouldUseAncientFuel(seed);
+        var defaults = DefaultLiveRunOptions(seed);
+        if (string.IsNullOrWhiteSpace(payload)) return defaults;
         try
         {
             using var document = Decode(payload);
             var root = document.RootElement;
-            var schema = root.GetProperty("schema").GetInt32();
-            if (schema < MinimumLiveSchemaVersion || schema > SchemaVersion
-                || !string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal))
-                return ChaosRunDefinitions.ShouldUseAncientFuel(seed);
-            return root.TryGetProperty("ancientFuel", out var flag)
-                ? flag.GetBoolean()
-                : ChaosRunDefinitions.ShouldUseAncientFuel(seed);
+            return string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal)
+                ? ReadEnvelopeOptions(root, defaults) : defaults;
         }
         catch
         {
-            return ChaosRunDefinitions.ShouldUseAncientFuel(seed);
+            return defaults;
         }
     }
+#endif
 
-    internal static bool RestoreUltimateChaosFlag(string? payload, string seed)
+    private static LiveRunOptions ReadEnvelopeOptions(JsonElement root, LiveRunOptions defaults)
     {
-        // Saves made before Ultimate Chaos was persisted were normal-mode saves. Never let the current
-        // global option silently change the mode of an existing run.
-        if (string.IsNullOrWhiteSpace(payload)) return false;
-        try
-        {
-            using var document = Decode(payload);
-            var root = document.RootElement;
-            var schema = root.GetProperty("schema").GetInt32();
-            if (schema < MinimumLiveSchemaVersion || schema > SchemaVersion
-                || !string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal)) return false;
-            if (root.TryGetProperty("ultimateChaos", out var explicitFlag)
-                && explicitFlag.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                return explicitFlag.GetBoolean();
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
+        var supportedLiveSchema = root.TryGetProperty("schema", out var schemaElement)
+            && schemaElement.ValueKind == JsonValueKind.Number && schemaElement.TryGetInt32(out var schema)
+            && schema >= MinimumLiveSchemaVersion && schema <= SchemaVersion;
+        return new LiveRunOptions(
+            supportedLiveSchema ? ReadSnapshotBoolean(root, "ancientFuel", defaults.AncientFuel) : defaults.AncientFuel,
+            supportedLiveSchema && ReadSnapshotBoolean(root, "ultimateChaos"),
+            ReadSnapshotBoolean(root, "replaceStartingCards", defaults.ReplaceStartingCards),
+            ReadSnapshotBoolean(root, "numericBalanceOptimization", defaults.NumericBalanceOptimization),
+            SnapshotUsesNumericRandomValues(root),
+            ReadSnapshotBoolean(root, "preserveOriginalCards"),
+            root.TryGetProperty("randomCardArt", out var randomArt)
+                && randomArt.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? randomArt.GetBoolean() : HasSavedPortraitVariant(root));
     }
 
-    internal static bool RestoreReplaceStartingCardsFlag(string? payload, string seed)
-    {
-        // Every save from before this option existed replaced its Basic cards and starting deck.
-        if (string.IsNullOrWhiteSpace(payload)) return true;
-        try
-        {
-            using var document = Decode(payload);
-            var root = document.RootElement;
-            if (!string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal)) return true;
-            return root.TryGetProperty("replaceStartingCards", out var explicitFlag)
-                   && explicitFlag.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? explicitFlag.GetBoolean()
-                : true;
-        }
-        catch
-        {
-            return true;
-        }
-    }
-
-    internal static bool RestoreNumericBalanceOptimizationFlag(string? payload, string seed)
-    {
-        // Before this setting existed, every generated pool used today's balanced distribution. Preserve that
-        // behavior for selective regeneration in old live saves instead of applying the new aggressive default.
-        if (string.IsNullOrWhiteSpace(payload)) return true;
-        try
-        {
-            using var document = Decode(payload);
-            var root = document.RootElement;
-            if (!string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal)) return true;
-            return root.TryGetProperty("numericBalanceOptimization", out var explicitFlag)
-                   && explicitFlag.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? explicitFlag.GetBoolean()
-                : true;
-        }
-        catch
-        {
-            return true;
-        }
-    }
-
-    internal static bool RestoreNumericRandomModeFlag(string? payload, string seed) =>
-        RestoreOptionalFalseFlag(payload, seed, "numericRandomMode");
+    private static bool ReadSnapshotBoolean(JsonElement root, string propertyName, bool defaultValue = false) =>
+        root.TryGetProperty(propertyName, out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? flag.GetBoolean() : defaultValue;
 
     private static bool SnapshotUsesNumericRandomValues(JsonElement root) =>
-        root.TryGetProperty("numericRandomMode", out var flag)
-        && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
-        && flag.GetBoolean();
+        ReadSnapshotBoolean(root, "numericRandomMode");
 
-    internal static bool RestorePreserveOriginalCardsFlag(string? payload, string seed) =>
-        RestoreOptionalFalseFlag(payload, seed, "preserveOriginalCards");
-
-    internal static bool RestoreRandomCardArtFlag(string? payload, string seed)
+    private static bool HasSavedPortraitVariant(JsonElement root)
     {
-        if (string.IsNullOrWhiteSpace(payload)) return false;
-        try
+        if (!root.TryGetProperty("pools", out var pools) || pools.ValueKind != JsonValueKind.Array) return false;
+        foreach (var pool in pools.EnumerateArray())
         {
-            using var document = Decode(payload);
-            var root = document.RootElement;
-            if (!string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal)) return false;
-            if (!root.TryGetProperty("pools", out var pools) || pools.ValueKind != JsonValueKind.Array) return false;
-            foreach (var pool in pools.EnumerateArray())
+            if (pool.ValueKind != JsonValueKind.Object
+                || !pool.TryGetProperty("cards", out var cards) || cards.ValueKind != JsonValueKind.Array) continue;
+            foreach (var card in cards.EnumerateArray())
             {
-                if (!pool.TryGetProperty("cards", out var cards) || cards.ValueKind != JsonValueKind.Array) continue;
-                foreach (var card in cards.EnumerateArray())
-                    if (card.TryGetProperty("portraitVariantId", out var variant)
-                        && variant.ValueKind == JsonValueKind.String
-                        && !string.IsNullOrWhiteSpace(variant.GetString()))
-                        return true;
+                if (card.ValueKind == JsonValueKind.Object
+                    && card.TryGetProperty("portraitVariantId", out var variant)
+                    && variant.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(variant.GetString()))
+                    return true;
             }
-            return false;
         }
-        catch { return false; }
-    }
-
-    private static bool RestoreOptionalFalseFlag(string? payload, string seed, string propertyName)
-    {
-        if (string.IsNullOrWhiteSpace(payload)) return false;
-        try
-        {
-            using var document = Decode(payload);
-            var root = document.RootElement;
-            if (!string.Equals(root.GetProperty("seed").GetString(), seed, StringComparison.Ordinal)) return false;
-            return root.TryGetProperty(propertyName, out var flag)
-                   && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
-                   && flag.GetBoolean();
-        }
-        catch { return false; }
+        return false;
     }
 
     private static bool ContainsUltimateChaosCard(JsonElement element)
@@ -1039,28 +1062,6 @@ public static class ChaosPoolSnapshot
         return false;
     }
 
-    private static void RestorePools(JsonElement root,
-        IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> fallbacks,
-        IDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> restoredPools,
-        ref int restored, ref int rejected, bool logFailures, int schema, bool allowRandomizedNumericValues)
-    {
-        var seen = new HashSet<GeneratedCharacter>();
-        foreach (var poolElement in root.GetProperty("pools").EnumerateArray())
-        {
-            var character = poolElement.GetProperty("character").Deserialize<GeneratedCharacter>(JsonOptions);
-            if (!fallbacks.ContainsKey(character) || !seen.Add(character))
-            {
-                rejected++;
-                continue;
-            }
-            var result = RestorePool(poolElement.GetProperty("cards"), character,
-                fallbacks[character], logFailures, schema, allowRandomizedNumericValues);
-            restoredPools[character] = result.Cards;
-            restored += result.Accepted;
-            rejected += result.Rejected;
-        }
-    }
-
     private static GeneratedCharacter[] NormalizeCharacters(IEnumerable<GeneratedCharacter> characters) =>
         characters.Where(character => character != GeneratedCharacter.Colorless)
             .Distinct().OrderBy(character => character).ToArray();
@@ -1070,44 +1071,6 @@ public static class ChaosPoolSnapshot
     {
         if (activeCharacters.Count != 1 || activeCharacters[0] != savedCharacter)
             throw new InvalidDataException($"Legacy snapshot character {savedCharacter} does not match [{string.Join(", ", activeCharacters)}].");
-    }
-
-    private static (IReadOnlyList<ChaosCardDefinition> Cards, int Accepted, int Rejected) RestorePool(
-        JsonElement elements, GeneratedCharacter character, IReadOnlyList<ChaosCardDefinition> fallbacks,
-        bool logFailures, int schema, bool allowRandomizedNumericValues)
-    {
-        var merged = fallbacks.ToArray();
-        var acceptedSlots = new HashSet<int>();
-        var seenSlots = new HashSet<int>();
-        var rejected = 0;
-        foreach (var element in elements.EnumerateArray())
-        {
-            ChaosCardDefinition? definition = null;
-            var claimedSlot = -1;
-            try
-            {
-                definition = element.Deserialize<ChaosCardDefinition>(JsonOptions)
-                    ?? throw new JsonException("Card definition was null.");
-                definition = HydrateRuntimeSpecs(definition, requirePersisted: schema >= 8);
-                claimedSlot = definition.Slot;
-                if ((uint)claimedSlot >= (uint)fallbacks.Count)
-                    throw new InvalidDataException($"Slot {claimedSlot} is outside the current pool.");
-                if (!seenSlots.Add(claimedSlot))
-                    throw new InvalidDataException($"Duplicate slot {claimedSlot}.");
-                ValidateDefinition(definition, character, fallbacks, allowRandomizedNumericValues);
-                acceptedSlots.Add(claimedSlot);
-                merged[claimedSlot] = definition;
-            }
-            catch (Exception exception)
-            {
-                rejected++;
-                if (definition is not null && claimedSlot >= 0 && claimedSlot < fallbacks.Count)
-                    merged[claimedSlot] = PreserveSavedIdentity(fallbacks[claimedSlot], definition);
-                if (logFailures)
-                    Log.Warn($"[AutoAnthony] Rejected one saved {character} generated card: {exception.Message}");
-            }
-        }
-        return (merged, acceptedSlots.Count, rejected);
     }
 
     private static ChaosCardDefinition PreserveSavedIdentity(ChaosCardDefinition fallback, ChaosCardDefinition saved)
@@ -1125,6 +1088,8 @@ public static class ChaosPoolSnapshot
             // so the compatibility resolver infers the original card from that saved path instead of incorrectly
             // borrowing the newly generated fallback slot's art identity.
             PortraitSourceId = hasSavedPortrait ? saved.PortraitSourceId : fallback.PortraitSourceId,
+            PortraitVariantId = hasSavedPortrait ? saved.PortraitVariantId : fallback.PortraitVariantId,
+            PortraitVariantPath = hasSavedPortrait ? saved.PortraitVariantPath : fallback.PortraitVariantPath,
             HitFx = NonEmpty(saved.HitFx, fallback.HitFx),
             AttackAnimation = NonEmpty(saved.AttackAnimation, fallback.AttackAnimation),
             PowerIconPath = NonEmpty(saved.PowerIconPath, fallback.PowerIconPath),
@@ -1157,6 +1122,10 @@ public static class ChaosPoolSnapshot
         {
             var hydrated = operation with { RuntimeSpec = specs[index] };
             if (hydrated.LocalizedText is not null) return hydrated;
+            if (specs[index] is { Opcode: "template_self_action", Variant: "n_select_hand_card" })
+                return hydrated with { LocalizedText = OperationLocalizedText.HandCardSelection };
+            if (specs[index] is { Opcode: "template_self_action", Variant: "n_select_hand_attack" })
+                return hydrated with { LocalizedText = OperationLocalizedText.HandAttackSelection };
             // A native rework can reuse the same card/atom index for a different operation. Matching value-slot
             // names alone is insufficient (old Expertise's Draw+Retain and new Draw both expose "draw").
             // Keep the saved operation and rebuild its old prose instead of silently borrowing the new effect.
@@ -1242,24 +1211,6 @@ public static class ChaosPoolSnapshot
             RuntimeSpecs = specs,
             UpgradeValueSlots = upgradeSlots
         };
-    }
-
-    private static void ValidateDefinition(ChaosCardDefinition definition, GeneratedCharacter character,
-        IReadOnlyList<ChaosCardDefinition> fallbacks, bool allowRandomizedNumericValues)
-    {
-        if ((uint)definition.Slot >= (uint)fallbacks.Count)
-            throw new InvalidDataException($"Slot {definition.Slot} is outside the current pool.");
-        ValidateDefinitionCore(definition, character, fallbacks[definition.Slot].Card.Rarity,
-            allowRandomizedNumericValues);
-    }
-
-    private static void ValidateDefinition(ChaosCardDefinition definition, GeneratedCharacter character,
-        IReadOnlyList<GeneratedRarity> expectedRarities, bool allowRandomizedNumericValues)
-    {
-        if ((uint)definition.Slot >= (uint)expectedRarities.Count)
-            throw new InvalidDataException($"Slot {definition.Slot} is outside the current pool.");
-        ValidateDefinitionCore(definition, character, expectedRarities[definition.Slot],
-            allowRandomizedNumericValues);
     }
 
     private static void ValidateDefinitionCore(ChaosCardDefinition definition, GeneratedCharacter character,
@@ -1359,7 +1310,8 @@ public static class ChaosPoolSnapshot
             "A:ProxyAtomic_Orbit", "A:ProxyAtomic_ChildOfTheStars",
             // v114 removed these source effects, not their persisted generated-card contracts.
             "F:CreateTheShot", "F:DiscardShootToHand", "F:DiscardToDrawTop",
-            "F:ExhaustShoot", "F:IfKi", "F:NextCardFree"
+            "F:ExhaustShoot", "F:IfKi", "F:IfWahKi", "F:NextCardFree",
+            "F:DamagePerMelodyCard", "F:MelodyReplay", "F:DislodgeAll"
         ]);
         return templates;
     }
@@ -1382,6 +1334,7 @@ public static class ChaosPoolSnapshot
         return JsonDocument.Parse(gzip);
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void AuditRoundTrip(IReadOnlyCollection<GeneratedCharacter> activeCharacters, string seed,
         IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools)
     {
@@ -1513,22 +1466,19 @@ public static class ChaosPoolSnapshot
             || migratedSparseFailure is not null
             || migratedSparseRestore.Cards.Values.Sum(cards => cards.Count) != 2)
             throw new InvalidOperationException("Compacted legacy run-history snapshot round-trip audit failed.");
-        if (RestoreAncientFuelFlag(payload, seed) != ChaosRunDefinitions.AncientFuelActive)
-            throw new InvalidOperationException("Ancient Fuel snapshot round-trip audit failed.");
-        if (RestoreUltimateChaosFlag(payload, seed) != ChaosRunDefinitions.ActiveUltimateChaos
-            || RestoreUltimateChaosFlag(payload, seed + "_OTHER"))
-            throw new InvalidOperationException("Ultimate Chaos snapshot round-trip audit failed.");
-        if (RestoreReplaceStartingCardsFlag(payload, seed) != ChaosRunDefinitions.ActiveReplaceStartingCards
-            || !RestoreReplaceStartingCardsFlag(payload, seed + "_OTHER"))
-            throw new InvalidOperationException("Starting-card replacement snapshot round-trip audit failed.");
-        if (RestoreNumericBalanceOptimizationFlag(payload, seed)
-                != ChaosRunDefinitions.ActiveNumericBalanceOptimization
-            || !RestoreNumericBalanceOptimizationFlag(payload, seed + "_OTHER"))
-            throw new InvalidOperationException("Numeric balance snapshot round-trip audit failed.");
-        if (RestoreNumericRandomModeFlag(payload, seed) != ChaosRunDefinitions.ActiveNumericRandomMode
-            || RestorePreserveOriginalCardsFlag(payload, seed)
-               != ChaosRunDefinitions.ActivePreserveOriginalCards)
-            throw new InvalidOperationException("New generation flags snapshot round-trip audit failed.");
+        var options = ReadLiveRunOptions(payload, seed);
+        if (options.AncientFuel != ChaosRunDefinitions.AncientFuelActive
+            || options.UltimateChaos != ChaosRunDefinitions.ActiveUltimateChaos
+            || options.ReplaceStartingCards != ChaosRunDefinitions.ActiveReplaceStartingCards
+            || options.NumericBalanceOptimization != ChaosRunDefinitions.ActiveNumericBalanceOptimization
+            || options.NumericRandomMode != ChaosRunDefinitions.ActiveNumericRandomMode
+            || options.PreserveOriginalCards != ChaosRunDefinitions.ActivePreserveOriginalCards)
+            throw new InvalidOperationException("Live generation options failed the snapshot round-trip audit.");
+        var wrongSeedOptions = ReadLiveRunOptions(payload, seed + "_OTHER");
+        if (wrongSeedOptions.UltimateChaos || !wrongSeedOptions.ReplaceStartingCards
+            || !wrongSeedOptions.NumericBalanceOptimization || wrongSeedOptions.NumericRandomMode
+            || wrongSeedOptions.PreserveOriginalCards || wrongSeedOptions.RandomCardArt)
+            throw new InvalidOperationException("An unrelated snapshot changed the live generation defaults.");
 
         var savedActive = NormalizeCharacters(activeCharacters);
         var orderedPools = ChaosRunDefinitions.SupportedPools
@@ -1537,7 +1487,7 @@ public static class ChaosPoolSnapshot
             ChaosRunDefinitions.ActiveUltimateChaos, ChaosRunDefinitions.ActiveReplaceStartingCards,
             ChaosRunDefinitions.ActiveNumericBalanceOptimization, ChaosRunDefinitions.ActiveNumericRandomMode,
             ChaosRunDefinitions.ActivePreserveOriginalCards, orderedPools));
-        if (!RestoreAncientFuelFlag(forcedAncientPayload, seed))
+        if (!ReadLiveRunOptions(forcedAncientPayload, seed).AncientFuel)
             throw new InvalidOperationException("Ancient Fuel true snapshot flag was not restored.");
         var retiredLivePayload = Encode(new
         {
@@ -1727,4 +1677,5 @@ public static class ChaosPoolSnapshot
                 + $"regenerated={report.RegeneratedCards}, mismatch={mismatch ?? "none"}, "
                 + $"failure={report.Failure ?? "none"}.");
     }
+#endif
 }

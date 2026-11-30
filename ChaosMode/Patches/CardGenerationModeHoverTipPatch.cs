@@ -18,7 +18,7 @@ internal static class CardGenerationModeHoverTipPatch
         if (!ChaosModSettings.ShowGenerationModeHoverTips || __instance is not ChaosCardModel chaosCard) return;
 
         var unified = chaosCard.Generated.UnifiedChaos;
-        var numericRandom = ChaosRunDefinitions.UsesNumericRandomValues(chaosCard.Generated.Character);
+        var numericRandom = chaosCard.UsesNumericRandomValues;
         if (!unified && !numericRandom) return;
 
         var key = (unified, numericRandom) switch

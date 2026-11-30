@@ -1,11 +1,9 @@
-using System.Security.Cryptography;
-using System.Text;
-using ChaosCardGenerator;
+using System.Text.Json.Nodes;
+using AutoAnthony.Patches;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
-using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Saves.Managers;
 
@@ -18,13 +16,12 @@ internal sealed record HistoryOptimizationReport(
     int AlreadyCompactFiles,
     int FailedFiles,
     long BytesBefore,
-    long BytesAfter);
+    long BytesAfter,
+    bool ProfileChanged);
 
 /// <summary>
-/// Explicit, user-triggered migration for histories created before sparse final-deck snapshots. It intentionally
-/// writes only the local copy: routing hundreds of old files through RunHistorySaveManager.SaveHistory would invoke
-/// the vanilla 100-file cloud pruning policy once per file. The game's normal directory sync can reconcile the
-/// compact local files later without deleting unrelated local history during this operation.
+/// Explicit migration of old generated-card snapshots. The native history writer would apply the cloud history
+/// limit to each rewritten file, so update only this mod's data and retain the file's existing cloud retention.
 /// </summary>
 internal static class HistorySnapshotOptimizer
 {
@@ -35,15 +32,9 @@ internal static class HistorySnapshotOptimizer
 
     internal static bool IsRunning => Volatile.Read(ref _running) != 0;
 
-    internal static bool ShouldShowForCurrentProfile()
-    {
-        if (!SaveManager.Instance.IsProfileInitialized) return false;
-        var profileId = SaveManager.Instance.CurrentProfileId;
-        // This is a one-time migration for a profile, not a live history-file monitor. New histories already use
-        // sparse snapshots, while cloud reconciliation can legitimately change file timestamps after migration.
-        // Basing visibility on the mutable directory signature therefore made an already-completed action reappear.
-        return !ChaosModSettings.HasHistoryOptimizationRecord(profileId);
-    }
+    internal static bool ShouldShowForCurrentProfile() =>
+        SaveManager.Instance.IsProfileInitialized
+        && !ChaosModSettings.HasHistoryOptimizationRecord(SaveManager.Instance.CurrentProfileId);
 
     internal static async Task<HistoryOptimizationReport> OptimizeCurrentProfileAsync(
         Action<int, int>? reportProgress = null)
@@ -56,12 +47,17 @@ internal static class HistorySnapshotOptimizer
             var saveManager = SaveManager.Instance;
             if (!saveManager.IsProfileInitialized)
                 throw new InvalidOperationException("The current save profile is not initialized.");
+
             var profileId = saveManager.CurrentProfileId;
-            var historyDirectory = HistoryDirectory();
-            var names = saveManager.GetAllRunHistoryNames()
-                .Where(name => name.EndsWith(".run", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(name => name, StringComparer.Ordinal)
-                .ToArray();
+            var store = SaveStore(saveManager);
+            var relativeDirectory = RunHistorySaveManager.GetHistoryPath(profileId);
+            var historyDirectory = new DirectoryInfo(ProjectSettings.GlobalizePath(store.GetFullPath(relativeDirectory)));
+            var files = historyDirectory.Exists
+                ? historyDirectory.EnumerateFiles("*", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint })
+                    .Where(file => file.Extension.Equals(".run", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(file => file.Name, StringComparer.Ordinal).ToArray()
+                : [];
+            var snapshotId = ModelDb.Modifier<ChaosPoolSnapshotModifier>().Id.ToString();
 
             var autoAnthony = 0;
             var optimized = 0;
@@ -69,85 +65,65 @@ internal static class HistorySnapshotOptimizer
             var failed = 0;
             long bytesBefore = 0;
             long bytesAfter = 0;
-            reportProgress?.Invoke(0, names.Length);
+            reportProgress?.Invoke(0, files.Length);
 
-            for (var index = 0; index < names.Length; index++)
+            bool IsCurrentProfile() => ReferenceEquals(saveManager, SaveManager.Instance)
+                && saveManager.IsProfileInitialized && saveManager.CurrentProfileId == profileId
+                && RunHistorySaveManager.GetHistoryPath(profileId) == relativeDirectory;
+
+            for (var index = 0; index < files.Length; index++)
             {
-                var name = names[index];
+                if (!IsCurrentProfile()) break;
+                var file = files[index];
                 try
                 {
-                    // Do not deserialize, migrate, or rewrite vanilla/other-mod histories. The three-part marker
-                    // check is specific to AutoAnthony's modifier id, property name and payload encoding.
-                    if (!IsAutoAnthonyHistoryFile(historyDirectory, name)) continue;
-                    var read = saveManager.LoadRunHistory(name);
-                    if (!read.Success || read.SaveData is not { } history)
-                    {
-                        failed++;
-                        continue;
-                    }
+                    file.Refresh();
+                    var before = file.Length;
+                    var lastWrite = file.LastWriteTimeUtc;
+                    var text = await File.ReadAllTextAsync(file.FullName);
+                    if (!IsCurrentProfile()) break;
 
-                    var payload = ChaosPoolSnapshot.ReadFrom(history);
-                    if (string.IsNullOrWhiteSpace(payload)) continue;
-                    autoAnthony++;
-                    var characters = CharacterMappings(history);
-                    if (characters.Length == 0)
+                    if (ReadSnapshot(text, snapshotId) is { } snapshot)
                     {
-                        failed++;
-                        continue;
-                    }
+                        autoAnthony++;
+                        if (Compact(snapshot, snapshotId) is { } json)
+                        {
+                            file.Refresh();
+                            if (file.Length != before || file.LastWriteTimeUtc != lastWrite
+                                || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+                                throw new IOException("History file changed during optimization.");
 
-                    var finalDeckIds = history.Players
-                        .SelectMany(player => player.Deck)
-                        .Select(card => card.Id)
-                        .Where(id => id is not null)
-                        .Select(id => id!)
-                        .Distinct()
-                        .ToArray();
-                    if (!ChaosPoolSnapshot.TryCompactHistorySnapshot(payload, characters, history.Seed,
-                            finalDeckIds, out var compact, out _, out _, out var compactFailure))
-                    {
-                        if (compactFailure is null) alreadyCompact++;
+                            AtomicTextFile.Write(file.FullName, json);
+                            file.Refresh();
+                            bytesBefore += before;
+                            bytesAfter += file.Length;
+                            optimized++;
+                            if (store is CloudSaveStore cloud)
+                                await SyncCloud(cloud, relativeDirectory, file.Name);
+                        }
                         else
                         {
-                            failed++;
-                            Log.Warn($"[AutoAnthony] Could not inspect old run history {name}: {compactFailure}");
+                            alreadyCompact++;
                         }
-                        continue;
                     }
-
-                    var snapshotId = ModelDb.Modifier<ChaosPoolSnapshotModifier>().Id;
-                    history.Modifiers.RemoveAll(modifier => modifier.Id == snapshotId);
-                    if (compact is not null) history.Modifiers.Add(compact);
-                    history.SchemaVersion = saveManager.GetLatestSchemaVersion<RunHistory>();
-                    var json = SaveManager.ToJson(history);
-                    var (before, after) = await ReplaceHistoryAtomicallyAndSyncCloud(
-                        historyDirectory, profileId, name, json);
-                    bytesBefore += before;
-                    bytesAfter += after;
-                    optimized++;
                 }
                 catch (Exception exception)
                 {
                     failed++;
-                    Log.Warn($"[AutoAnthony] Failed to optimize old run history {name}; original preserved: {exception}");
-                }
-                finally
-                {
-                    reportProgress?.Invoke(index + 1, names.Length);
+                    Log.Warn($"[AutoAnthony] Could not optimize old run history {file.Name}: {exception.Message}");
                 }
 
-                if ((index + 1) % YieldEveryFiles == 0) await NextProcessFrame();
+                reportProgress?.Invoke(index + 1, files.Length);
+                // Yield for all scanned files, including histories with no AutoAnthony data or nothing to shrink.
+                if ((index + 1) % YieldEveryFiles == 0 && index + 1 < files.Length)
+                    await NextProcessFrame();
             }
 
-            if (failed == 0)
-                ChaosModSettings.MarkHistoryOptimizationCurrent(profileId, ComputeCurrentSignature());
-            var report = new HistoryOptimizationReport(names.Length, autoAnthony, optimized, alreadyCompact,
-                failed, bytesBefore, bytesAfter);
-            Log.Info($"[AutoAnthony] Old run-history optimization finished: total={report.TotalFiles}, "
-                     + $"aa={report.AutoAnthonyFiles}, optimized={report.OptimizedFiles}, "
-                     + $"alreadyCompact={report.AlreadyCompactFiles}, failed={report.FailedFiles}, "
-                     + $"bytes={report.BytesBefore}->{report.BytesAfter}.");
-            return report;
+            var profileChanged = !IsCurrentProfile();
+            if (failed == 0 && !profileChanged)
+                ChaosModSettings.MarkHistoryOptimizationComplete(profileId);
+            return new HistoryOptimizationReport(files.Length, autoAnthony, optimized, alreadyCompact,
+                failed, bytesBefore, bytesAfter, profileChanged);
         }
         finally
         {
@@ -155,126 +131,118 @@ internal static class HistorySnapshotOptimizer
         }
     }
 
-    /// <summary>Keep a completed profile hidden when v0.2.44+ appends another already-sparse history.</summary>
-    internal static void RefreshCompletedProfileSignatureAfterHistorySave()
+    private sealed record SnapshotDocument(JsonObject Root, JsonArray Modifiers, JsonObject Slot, string Payload);
+
+    private static SnapshotDocument? ReadSnapshot(string text, string snapshotId)
     {
-        if (!SaveManager.Instance.IsProfileInitialized) return;
-        var profileId = SaveManager.Instance.CurrentProfileId;
-        if (!ChaosModSettings.HasHistoryOptimizationRecord(profileId)) return;
-        ChaosModSettings.MarkHistoryOptimizationCurrent(profileId, ComputeCurrentSignature());
+        if (!text.Contains(snapshotId, StringComparison.Ordinal)
+            || !text.Contains(ChaosPoolSnapshot.Prefix, StringComparison.Ordinal))
+            return null;
+
+        if (JsonNode.Parse(text) is not JsonObject root || root["modifiers"] is not JsonArray modifiers)
+            return null;
+        var marker = modifiers.OfType<JsonObject>().LastOrDefault(modifier => StringValue(modifier["id"]) == snapshotId);
+        var slots = (marker?["props"] as JsonObject)?["strings"] as JsonArray;
+        var slot = slots?.OfType<JsonObject>().FirstOrDefault(property =>
+            StringValue(property["name"]) == ChaosPoolSnapshot.PayloadProperty);
+        var payload = StringValue(slot?["value"]);
+        return payload?.StartsWith(ChaosPoolSnapshot.Prefix, StringComparison.Ordinal) == true
+            ? new SnapshotDocument(root, modifiers, slot!, payload) : null;
     }
 
-    private static GeneratedCharacter[] CharacterMappings(RunHistory history) => history.Players
-        .Select(player => player.Character == ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Ironclad>().Id
-            ? GeneratedCharacter.Ironclad
-            : player.Character == ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Silent>().Id
-                ? GeneratedCharacter.Silent
-                : player.Character == ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Defect>().Id
-                    ? GeneratedCharacter.Defect
-                    : player.Character == ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Necrobinder>().Id
-                        ? GeneratedCharacter.Necrobinder
-                        : player.Character == ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Regent>().Id
-                            ? GeneratedCharacter.Regent
-                            : player.Character == ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Fool>().Id
-                                ? GeneratedCharacter.Fool
-                                : (GeneratedCharacter?)null)
-        .Where(character => character.HasValue)
-        .Select(character => character!.Value)
-        .Distinct()
-        .OrderBy(character => character)
-        .ToArray();
-
-    private static async Task<(long Before, long After)> ReplaceHistoryAtomicallyAndSyncCloud(
-        string historyDirectory, int profileId, string fileName, string json)
+    private static string? Compact(SnapshotDocument snapshot, string snapshotId)
     {
-        if (!string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal))
-            throw new InvalidDataException("History file name contains a path component.");
-        var root = Path.GetFullPath(historyDirectory);
-        var path = Path.GetFullPath(Path.Combine(root, fileName));
-        if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("History file resolved outside the current profile.");
+        var root = snapshot.Root;
+        if (StringValue(root["seed"]) is not { Length: > 0 } seed || root["players"] is not JsonArray players)
+            throw new InvalidDataException("Run history has no seed or player list.");
 
-        var before = new FileInfo(path).Length;
-        var temporary = path + ".autoanthony-compact.tmp";
+        var characters = new List<ModelId>(players.Count);
+        var finalDeckIds = new HashSet<ModelId>();
+        foreach (var entry in players)
+        {
+            if (entry is not JsonObject player || StringValue(player["character"]) is not { Length: > 0 } character
+                || player["deck"] is not JsonArray deck)
+                throw new InvalidDataException("Run history does not contain a complete final deck.");
+
+            characters.Add(ModelId.Deserialize(character));
+            foreach (var card in deck)
+            {
+                if (card is not JsonObject saved || StringValue(saved["id"]) is not { Length: > 0 } cardId)
+                    throw new InvalidDataException("The final deck contains an unreadable card identity.");
+                finalDeckIds.Add(ModelId.Deserialize(cardId));
+            }
+        }
+
+        var activeCharacters = ChaosCharacterMapping.FromIds(characters);
+        if (activeCharacters.Length == 0)
+            throw new InvalidDataException("Run history has no supported generated-card character.");
+        if (!ChaosPoolSnapshot.TryCompactHistorySnapshot(snapshot.Payload, activeCharacters, seed,
+                finalDeckIds, out var compact, out _, out _, out var failure))
+        {
+            if (failure is not null) throw new InvalidDataException(failure);
+            return null;
+        }
+
+        // Preserve the original game schema and any other data the native typed writer might drop.
+        if (compact is not null)
+        {
+            snapshot.Slot["value"] = compact.Props!.strings!
+                .Single(property => property.name == ChaosPoolSnapshot.PayloadProperty).value;
+        }
+        else
+        {
+            RemoveUnusedSnapshots(snapshot.Modifiers, snapshotId);
+        }
+        return root.ToJsonString();
+    }
+
+    private static void RemoveUnusedSnapshots(JsonArray modifiers, string snapshotId)
+    {
+        for (var index = modifiers.Count - 1; index >= 0; index--)
+        {
+            if (modifiers[index] is not JsonObject marker || StringValue(marker["id"]) != snapshotId
+                || marker["props"] is not JsonObject props || props["strings"] is not JsonArray slots)
+                continue;
+
+            for (var slot = slots.Count - 1; slot >= 0; slot--)
+                if (slots[slot] is JsonObject value && StringValue(value["name"]) == ChaosPoolSnapshot.PayloadProperty)
+                    slots.RemoveAt(slot);
+
+            if (slots.Count == 0) props.Remove("strings");
+            if (props.Count == 0) marker.Remove("props");
+            if (marker.Count == 1) modifiers.RemoveAt(index);
+        }
+    }
+
+    private static string? StringValue(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static async Task SyncCloud(CloudSaveStore cloud, string directory, string fileName)
+    {
+        var relativePath = Path.Combine(directory, fileName).Replace(Path.DirectorySeparatorChar, '/');
         try
         {
-            File.WriteAllText(temporary, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
-        var after = new FileInfo(path).Length;
-        if (SaveStore(SaveManager.Instance) is CloudSaveStore cloud)
-        {
-            var relativePath = Path.Combine(RunHistorySaveManager.GetHistoryPath(profileId), fileName)
-                .Replace(Path.DirectorySeparatorChar, '/');
-            try
-            {
-                var persisted = cloud.IsFilePersisted(relativePath);
-                await cloud.OverwriteCloudWithLocal(relativePath, forgetImmediately: !persisted);
-            }
-            catch (Exception exception)
-            {
-                // The local atomic replacement is already valid. Cloud calls are best-effort throughout the base
-                // game too; retain the compact local copy and let a later normal sync retry reconciliation.
-                Log.Warn($"[AutoAnthony] Optimized local history {fileName}, but cloud synchronization failed: {exception.Message}");
-            }
-        }
-        return (before, after);
-    }
-
-    private static bool IsAutoAnthonyHistoryFile(string historyDirectory, string fileName)
-    {
-        if (!string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal)) return false;
-        var root = Path.GetFullPath(historyDirectory);
-        var path = Path.GetFullPath(Path.Combine(root, fileName));
-        if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
-        return ContainsAutoAnthonySnapshotMarker(File.ReadAllText(path));
-    }
-
-    private static bool ContainsAutoAnthonySnapshotMarker(string text) =>
-        text.Contains(ModelDb.Modifier<ChaosPoolSnapshotModifier>().Id.Entry, StringComparison.Ordinal)
-        && text.Contains("\"PoolSnapshot\"", StringComparison.Ordinal)
-        && text.Contains("\"AA1:", StringComparison.Ordinal);
-
-    internal static void AuditIsolation()
-    {
-        var ownId = ModelDb.Modifier<ChaosPoolSnapshotModifier>().Id.Entry;
-        if (!ContainsAutoAnthonySnapshotMarker(
-                $"{{\"id\":\"{ownId}\",\"name\":\"PoolSnapshot\",\"value\":\"AA1:test\"}}")
-            || ContainsAutoAnthonySnapshotMarker(
-                "{\"id\":\"OTHER_MOD\",\"name\":\"PoolSnapshot\",\"value\":\"AA1:test\"}")
-            || ContainsAutoAnthonySnapshotMarker(
-                $"{{\"id\":\"{ownId}\",\"name\":\"Other\",\"value\":\"AA1:test\"}}"))
-            throw new InvalidOperationException("Run-history optimization ownership filter audit failed.");
-    }
-
-    private static string HistoryDirectory() => ProjectSettings.GlobalizePath(
-        SaveManager.Instance.GetProfileScopedPath(Path.Combine("saves", "history")));
-
-    private static string ComputeCurrentSignature()
-    {
-        try
-        {
-            var directory = HistoryDirectory();
-            if (!Directory.Exists(directory)) return "EMPTY";
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.run", SearchOption.TopDirectoryOnly)
-                         .OrderBy(file => file.Name, StringComparer.Ordinal))
-            {
-                var metadata = Encoding.UTF8.GetBytes($"{file.Name}\0{file.Length}\0{file.LastWriteTimeUtc.Ticks}\n");
-                hash.AppendData(metadata);
-            }
-            return Convert.ToHexString(hash.GetHashAndReset());
+            var persisted = cloud.IsFilePersisted(relativePath);
+            await cloud.OverwriteCloudWithLocal(relativePath, forgetImmediately: !persisted);
         }
         catch (Exception exception)
         {
-            Log.Warn($"[AutoAnthony] Could not fingerprint run history for optimization visibility: {exception.Message}");
-            return string.Empty;
+            Log.Warn($"[AutoAnthony] Optimized local history {fileName}, but cloud synchronization failed: {exception.Message}");
         }
     }
+
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+    internal static void AuditIsolation()
+    {
+        var snapshotId = ModelDb.Modifier<ChaosPoolSnapshotModifier>().Id.ToString();
+        string Envelope(string id, string property) =>
+            $$$"""{"modifiers":[{"id":"{{{id}}}","props":{"strings":[{"name":"{{{property}}}","value":"AA1:test"}]}}]}""";
+        if (ReadSnapshot(Envelope(snapshotId, "PoolSnapshot"), snapshotId) is null
+            || ReadSnapshot(Envelope("MODIFIER.OTHER_MOD", "PoolSnapshot"), snapshotId) is not null
+            || ReadSnapshot(Envelope(snapshotId, "Other"), snapshotId) is not null)
+            throw new InvalidOperationException("Run-history optimization ownership filter audit failed.");
+    }
+#endif
 
     private static async Task NextProcessFrame()
     {

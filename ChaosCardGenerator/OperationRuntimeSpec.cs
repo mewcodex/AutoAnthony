@@ -1187,7 +1187,8 @@ public static class OperationRuntimeSpecCompiler
                                                 + operation.ChineseText);
         var updatedSpec = ReplaceFixedValueInSpec(spec, slotId, newValue);
         updatedSpec.Validate();
-        ExternalOperationTextRegistry.RegisterNumericVariant(operation.Template, operation.ChineseText, text);
+        if (operation.LocalizedText is null)
+            ExternalOperationTextRegistry.RegisterNumericVariant(operation.Template, operation.ChineseText, text);
         updated = operation with { ChineseText = text, RuntimeSpec = updatedSpec };
         return true;
     }

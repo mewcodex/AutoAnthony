@@ -1,5 +1,6 @@
 using ChaosCardGenerator;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Orbs;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.HoverTips;
@@ -26,13 +27,14 @@ internal static class ChaosOrbResolver
     internal static async Task Channel(PlayerChoiceContext choiceContext, Player owner,
         GeneratorOperation operation, int count)
     {
+        if (count <= 0) return;
         var id = OrbSlotCatalog.ResolveOutput(operation.OrbOutputId, operation.Template)?.Id
             ?? throw new InvalidOperationException($"Operation {operation.Template} has no output Orb slot.");
         // If this effect was invoked by AfterOrbEvoked while a native Channel command is waiting to insert its own
-        // Orb, generated Orbs may use the temporary vacancy but must leave one slot open before the hook returns.
+        // Orb, generated Orbs may use the temporary vacancy but must return any reserved slots before the hook.
         // This is different from an explicit Evoke/Dualcast: those have no pending outer Orb and should retain every
         // generated Orb normally.
-        var preservePendingEnqueueVacancy = ChaosOrbChannelContext.HasPendingEnqueue;
+        var queue = owner.PlayerCombatState?.OrbQueue;
         for (var index = 0; index < count; index++)
         {
             switch (id)
@@ -49,18 +51,19 @@ internal static class ChaosOrbResolver
                 default: throw new InvalidOperationException($"Unknown Orb slot id '{id}'.");
             }
         }
-        if (preservePendingEnqueueVacancy)
-            await PreservePendingEnqueueVacancy(choiceContext, owner);
+        if (queue is not null)
+            await PreservePendingEnqueueVacancies(choiceContext, owner, queue);
     }
 
-    private static async Task PreservePendingEnqueueVacancy(PlayerChoiceContext choiceContext, Player owner)
+    private static async Task PreservePendingEnqueueVacancies(PlayerChoiceContext choiceContext, Player owner,
+        OrbQueue queue)
     {
-        var queue = owner.PlayerCombatState?.OrbQueue;
-        if (queue is null || queue.Capacity <= 0 || queue.Orbs.Count < queue.Capacity) return;
-
         // The trigger which emitted these Orbs is still active, so its own AfterOrbEvoked callback is suppressed by
         // ChaosCompositePower's re-entry guard. Other generated Orb triggers use the same reservation protocol.
-        await OrbCmd.EvokeNext(choiceContext, owner);
+        var reserved = Math.Min(queue.Capacity, ChaosOrbChannelContext.ReservedVacancies(queue));
+        for (var i = 0; i < reserved && ReferenceEquals(queue, owner.PlayerCombatState?.OrbQueue)
+            && queue.Orbs.Count > Math.Max(0, queue.Capacity - reserved); i++)
+            await OrbCmd.EvokeNext(choiceContext, owner);
     }
 
     /// <summary>

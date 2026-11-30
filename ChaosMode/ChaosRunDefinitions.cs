@@ -49,29 +49,23 @@ public static class ChaosRunDefinitions
         IReadOnlySet<string> Templates,
         GeneratorOperation? PrimaryEffect);
 
-    public const int BasicCount = 10;
-    public const int SilentBasicCount = 12;
-    public const int CommonCount = 20;
-    public const int UncommonCount = 35;
-    public const int RareCount = 25;
-    public const int AncientCount = 2;
-    public const int ColorlessUncommonCount = 31;
-    public const int ColorlessRareCount = 22;
+    public const int BasicCount = BuiltInPoolLayout.BasicCount;
+    public const int SilentBasicCount = BuiltInPoolLayout.SilentBasicCount;
+    public const int CommonCount = BuiltInPoolLayout.CommonCount;
+    public const int UncommonCount = BuiltInPoolLayout.UncommonCount;
+    public const int RareCount = BuiltInPoolLayout.RareCount;
+    public const int AncientCount = BuiltInPoolLayout.AncientCount;
+    public const int ColorlessUncommonCount = BuiltInPoolLayout.ColorlessUncommonCount;
+    public const int ColorlessRareCount = BuiltInPoolLayout.ColorlessRareCount;
     public const int ColorlessCount = ColorlessUncommonCount + ColorlessRareCount;
     public const int TotalCount = BasicCount + CommonCount + UncommonCount + RareCount + AncientCount;
     public const int SilentTotalCount = SilentBasicCount + CommonCount + UncommonCount + RareCount + AncientCount;
-    public const int FoolRareCount = 24;
+    public const int FoolRareCount = BuiltInPoolLayout.FoolRareCount;
     public const int FoolTotalCount = BasicCount + CommonCount + UncommonCount + FoolRareCount + AncientCount;
 
     private static readonly object Gate = new();
     private static readonly SemaphoreSlim AsyncGenerationGate = new(1, 1);
-    private static readonly Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> Definitions = new();
-    private static readonly Dictionary<GeneratedCharacter, string> Seeds = new();
-    private static readonly Dictionary<GeneratedCharacter, bool> DefinitionUltimateModes = new();
-    private static readonly Dictionary<GeneratedCharacter, bool> DefinitionBalancedValueModes = new();
-    private static readonly Dictionary<GeneratedCharacter, bool> DefinitionNumericRandomModes = new();
-    private static readonly Dictionary<GeneratedCharacter, bool> DefinitionReplaceStartingCardsModes = new();
-    private static readonly Dictionary<GeneratedCharacter, bool> DefinitionPreserveOriginalCardsModes = new();
+    private static readonly Dictionary<GeneratedCharacter, InstalledPool> InstalledPools = new();
     private static readonly HashSet<GeneratedCharacter> ActiveCharacterSet = [];
     private static volatile IReadOnlyList<GeneratedCharacter> _activeCharactersSnapshot = Array.Empty<GeneratedCharacter>();
     private static volatile bool _ancientFuelActive;
@@ -91,32 +85,27 @@ public static class ChaosRunDefinitions
             .GroupBy(type => type.Name, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal));
 
+    internal sealed record InstalledPool(string Seed, ChaosPoolSnapshot.LiveRunOptions Options,
+        IReadOnlyList<ChaosCardDefinition> Cards);
+
     internal sealed record RuntimePoolState(
-        IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> Definitions,
-        IReadOnlyDictionary<GeneratedCharacter, string> Seeds,
-        IReadOnlyDictionary<GeneratedCharacter, bool> UltimateModes,
-        IReadOnlyDictionary<GeneratedCharacter, bool> BalancedValueModes,
-        IReadOnlyDictionary<GeneratedCharacter, bool> NumericRandomModes,
-        IReadOnlyDictionary<GeneratedCharacter, bool> ReplaceStartingCardsModes,
-        IReadOnlyDictionary<GeneratedCharacter, bool> PreserveOriginalCardsModes,
+        IReadOnlyDictionary<GeneratedCharacter, InstalledPool> Pools,
         IReadOnlyList<GeneratedCharacter> ActiveCharacters,
-        bool RunActive,
-        bool AncientFuelActive,
-        bool ActiveUltimateChaos,
-        bool ActiveNumericBalanceOptimization,
-        bool ActiveReplaceStartingCards,
-        bool ActiveNumericRandomMode,
-        bool ActivePreserveOriginalCards,
-        bool ActiveRandomCardArt);
-    internal sealed record HistoryActivationReport(string SavedVersion, int RestoredCards, int RejectedCards,
-        IReadOnlyList<(GeneratedCharacter Character, int Slot)> RestoredSlots);
+        ChaosPoolSnapshot.LiveRunOptions Options,
+        ChaosPoolSnapshot.CachedRunPayload? PayloadCache);
     internal static readonly GeneratedCharacter[] SupportedPools =
     [
         GeneratedCharacter.Ironclad, GeneratedCharacter.Silent, GeneratedCharacter.Defect,
         GeneratedCharacter.Necrobinder, GeneratedCharacter.Regent, GeneratedCharacter.Colorless, GeneratedCharacter.Fool
     ];
 
-    public static string ActiveSeed => Seeds.TryGetValue(GeneratedCharacter.Ironclad, out var seed) ? seed : string.Empty;
+    public static string ActiveSeed
+    {
+        get
+        {
+            lock (Gate) return InstalledPools.GetValueOrDefault(GeneratedCharacter.Ironclad)?.Seed ?? string.Empty;
+        }
+    }
     public static bool AncientFuelActive => _ancientFuelActive;
     public static bool ActiveUltimateChaos => _activeUltimateChaos;
     public static bool ActiveNumericBalanceOptimization => _activeNumericBalanceOptimization;
@@ -145,53 +134,26 @@ public static class ChaosRunDefinitions
     internal static RuntimePoolState CaptureRuntimeState()
     {
         lock (Gate)
-            return new RuntimePoolState(
-                Definitions.ToDictionary(pair => pair.Key, pair => pair.Value),
-                Seeds.ToDictionary(pair => pair.Key, pair => pair.Value),
-                DefinitionUltimateModes.ToDictionary(pair => pair.Key, pair => pair.Value),
-                DefinitionBalancedValueModes.ToDictionary(pair => pair.Key, pair => pair.Value),
-                DefinitionNumericRandomModes.ToDictionary(pair => pair.Key, pair => pair.Value),
-                DefinitionReplaceStartingCardsModes.ToDictionary(pair => pair.Key, pair => pair.Value),
-                DefinitionPreserveOriginalCardsModes.ToDictionary(pair => pair.Key, pair => pair.Value),
-                ActiveCharacterSet.OrderBy(character => character).ToArray(),
-                _runActive, _ancientFuelActive, _activeUltimateChaos, _activeNumericBalanceOptimization,
-                _activeReplaceStartingCards, _activeNumericRandomMode, _activePreserveOriginalCards,
-                _activeRandomCardArt);
+            return new RuntimePoolState(new Dictionary<GeneratedCharacter, InstalledPool>(InstalledPools),
+                ActiveCharacters, CurrentOptions, ChaosPoolSnapshot.CaptureRunPayloadCache());
     }
 
     internal static void RestoreRuntimeState(RuntimePoolState state)
     {
         lock (Gate)
         {
-            Definitions.Clear();
-            foreach (var pair in state.Definitions) Definitions[pair.Key] = pair.Value;
-            Seeds.Clear();
-            foreach (var pair in state.Seeds) Seeds[pair.Key] = pair.Value;
-            DefinitionUltimateModes.Clear();
-            foreach (var pair in state.UltimateModes) DefinitionUltimateModes[pair.Key] = pair.Value;
-            DefinitionBalancedValueModes.Clear();
-            foreach (var pair in state.BalancedValueModes) DefinitionBalancedValueModes[pair.Key] = pair.Value;
-            DefinitionNumericRandomModes.Clear();
-            foreach (var pair in state.NumericRandomModes) DefinitionNumericRandomModes[pair.Key] = pair.Value;
-            DefinitionReplaceStartingCardsModes.Clear();
-            foreach (var pair in state.ReplaceStartingCardsModes)
-                DefinitionReplaceStartingCardsModes[pair.Key] = pair.Value;
-            DefinitionPreserveOriginalCardsModes.Clear();
-            foreach (var pair in state.PreserveOriginalCardsModes)
-                DefinitionPreserveOriginalCardsModes[pair.Key] = pair.Value;
-            ActiveCharacterSet.Clear();
-            ActiveCharacterSet.UnionWith(state.ActiveCharacters);
-            _activeCharactersSnapshot = Array.AsReadOnly(
-                ActiveCharacterSet.OrderBy(character => character).ToArray());
-            _runActive = state.RunActive;
-            _ancientFuelActive = state.AncientFuelActive;
-            _activeUltimateChaos = state.ActiveUltimateChaos;
-            _activeNumericBalanceOptimization = state.ActiveNumericBalanceOptimization;
-            _activeReplaceStartingCards = state.ActiveReplaceStartingCards;
-            _activeNumericRandomMode = state.ActiveNumericRandomMode;
-            _activePreserveOriginalCards = state.ActivePreserveOriginalCards;
-            _activeRandomCardArt = state.ActiveRandomCardArt;
-            foreach (var character in SupportedPools) ResetCanonicalCardCaches(character);
+            SetActiveCharacters(state.ActiveCharacters);
+            ApplyRunOptions(state.Options);
+            foreach (var character in SupportedPools)
+            {
+                if (state.Pools.TryGetValue(character, out var previous))
+                {
+                    if (!ReferenceEquals(InstalledPools.GetValueOrDefault(character), previous))
+                        SetDefinitions(character, previous);
+                }
+                else if (InstalledPools.Remove(character)) ResetCanonicalCardCaches(character);
+            }
+            ChaosPoolSnapshot.RestoreRunPayloadCache(state.PayloadCache);
         }
     }
 
@@ -200,12 +162,13 @@ public static class ChaosRunDefinitions
         // Library placeholders are not a run and must stay cheap/stable regardless of the persisted option.
         // The selected mode is applied by Activate when an actual run is created.
         const bool ultimateChaos = false;
-        _ancientFuelActive = false;
-        _activeRandomCardArt = false;
-        CaptureOriginalColorlessCards();
-        foreach (var character in SupportedPools)
-            BuildPreview(character, $"{character.ToString().ToUpperInvariant()}_CHAOS_LIBRARY_PREVIEW", ultimateChaos,
-                balancedValues: true);
+        lock (Gate)
+        {
+            CaptureOriginalColorlessCards();
+            foreach (var character in SupportedPools)
+                BuildPreview(character, $"{character.ToString().ToUpperInvariant()}_CHAOS_LIBRARY_PREVIEW", ultimateChaos,
+                    balancedValues: true);
+        }
     }
 
     public static void Activate(string seed) => Activate(GeneratedCharacter.Ironclad, seed);
@@ -222,81 +185,91 @@ public static class ChaosRunDefinitions
     internal static Task<ChaosGenerationProgressOverlay?> ActivateAsync(GeneratedCharacter character, string seed)
         => ActivateAsync([character], seed);
 
-    /// <summary>
-    /// Generates a new run's six pools off the Godot main thread while yielding process frames for the loading
-    /// overlay. The generated definitions are installed back on the main thread before NGame creates RunState.
-    /// </summary>
+    internal sealed record PreparedPools(string Seed, ChaosPoolSnapshot.LiveRunOptions Options,
+        IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> Definitions,
+        ChaosGenerationProgressOverlay? Progress);
+
     internal static async Task<ChaosGenerationProgressOverlay?> ActivateAsync(
         IEnumerable<GeneratedCharacter> characters, string seed, bool? forcedUltimateChaos = null,
         bool? forcedReplaceStartingCards = null, bool? forcedNumericBalanceOptimization = null,
         bool? forcedNumericRandomMode = null, bool? forcedPreserveOriginalCards = null,
         bool? forcedRandomCardArt = null)
     {
-        await AsyncGenerationGate.WaitAsync();
-        ChaosGenerationProgressOverlay? progress = null;
-        var previousState = CaptureRuntimeState();
+        var activeCharacters = NormalizeCharacters(characters);
+        if (activeCharacters.Length == 0)
+        {
+            DeactivateRun();
+            return null;
+        }
+
+        seed = NormalizeSeed(activeCharacters, seed);
+        var options = new ChaosPoolSnapshot.LiveRunOptions(ShouldUseAncientFuel(seed),
+            forcedUltimateChaos ?? ChaosModSettings.EffectiveUltimateChaos,
+            forcedReplaceStartingCards ?? ChaosModSettings.ReplaceStartingCards,
+            forcedNumericBalanceOptimization ?? ChaosModSettings.EffectiveNumericBalanceOptimization,
+            forcedNumericRandomMode ?? ChaosModSettings.EffectiveNumericRandomMode,
+            forcedPreserveOriginalCards ?? ChaosModSettings.PreserveOriginalCards,
+            forcedRandomCardArt ?? ChaosModSettings.RandomCardArt);
+        var prepared = await PreparePoolsAsync(seed, options);
         try
         {
-            var activeCharacters = NormalizeCharacters(characters);
-            if (activeCharacters.Length == 0)
-            {
-                DeactivateRun();
-                return null;
-            }
+            InstallPreparedPools(activeCharacters, prepared);
+            return prepared.Progress;
+        }
+        catch
+        {
+            prepared.Progress?.Dispose();
+            throw;
+        }
+    }
 
-            seed = NormalizeSeed(activeCharacters, seed);
-            // Multiplayer passes the host's setting explicitly. Do not use the thread-static settings override
-            // here: this method yields frames and performs generation on worker threads.
-            var ultimateChaos = forcedUltimateChaos ?? ChaosModSettings.EffectiveUltimateChaos;
-            var replaceStartingCards = forcedReplaceStartingCards ?? ChaosModSettings.ReplaceStartingCards;
-            var balancedValues = forcedNumericBalanceOptimization
-                                 ?? ChaosModSettings.EffectiveNumericBalanceOptimization;
-            var randomizeNumericValues = forcedNumericRandomMode ?? ChaosModSettings.EffectiveNumericRandomMode;
-            var preserveOriginalCards = forcedPreserveOriginalCards ?? ChaosModSettings.PreserveOriginalCards;
-            var randomCardArt = forcedRandomCardArt ?? ChaosModSettings.RandomCardArt;
+    /// <summary>
+    /// Generates a complete candidate on worker threads and assembles Godot-backed presentation data on the
+    /// main thread. The candidate can be cancelled or discarded without changing the active run.
+    /// </summary>
+    internal static async Task<PreparedPools> PreparePoolsAsync(string seed, ChaosPoolSnapshot.LiveRunOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        await AsyncGenerationGate.WaitAsync(cancellationToken);
+        ChaosGenerationProgressOverlay? progress = null;
+        try
+        {
+            Dictionary<GeneratedCharacter, InstalledPool> previous;
+            var prepared = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
             lock (Gate)
             {
-                SetActiveCharacters(activeCharacters);
-                _activeUltimateChaos = ultimateChaos;
-                _activeNumericBalanceOptimization = balancedValues;
-                _activeReplaceStartingCards = replaceStartingCards;
-                _activeNumericRandomMode = randomizeNumericValues;
-                _activePreserveOriginalCards = preserveOriginalCards;
-                _activeRandomCardArt = randomCardArt;
-                _ancientFuelActive = ShouldUseAncientFuel(seed);
                 CaptureOriginalColorlessCards();
+                previous = new(InstalledPools);
+                foreach (var pool in SupportedPools)
+                    if (!NeedsBuild(pool, seed, options))
+                        prepared.Add(pool, InstalledPools[pool].Cards);
             }
+            var pendingPools = SupportedPools.Where(pool => !prepared.ContainsKey(pool)).ToArray();
+            if (pendingPools.Length == 0) return new PreparedPools(seed, options, prepared, null);
 
-            var pendingPools = SupportedPools.Where(pool => NeedsBuild(pool, seed, ultimateChaos, balancedValues,
-                randomizeNumericValues)).ToArray();
-            if (pendingPools.Length == 0) return null;
-
-            progress = ChaosGenerationProgressOverlay.Create(pendingPools.Sum(GenerationCountFor));
+            progress = ChaosGenerationProgressOverlay.Create(
+                pendingPools.Sum(pool => GenerationCountFor(pool, options.PreserveOriginalCards)));
             var completed = 0;
             foreach (var pool in pendingPools)
             {
-                var definitions = await GenerateDefinitionsWithRecoveryAsync(pool, seed, ultimateChaos,
-                    balancedValues, randomizeNumericValues, completed, progress, previousState);
-                lock (Gate) SetDefinitions(pool, seed, definitions, ultimateChaos, balancedValues,
-                    randomizeNumericValues,
-                    replaceStartingCards, preserveOriginalCards);
-                completed += GenerationCountFor(pool);
+                cancellationToken.ThrowIfCancellationRequested();
+                previous.TryGetValue(pool, out var previousPool);
+                prepared[pool] = await GenerateDefinitionsWithRecoveryAsync(pool, seed, options,
+                    completed, progress, previousPool?.Cards, cancellationToken);
+                completed += GenerationCountFor(pool, options.PreserveOriginalCards);
                 progress.Report(completed);
             }
-            // Show the completed counter for a frame, then retain this same overlay through vanilla character/act
-            // preloading, initial map creation, first autosave, and first-room entry.
+            // Leave the completed counter visible for one process frame before the lobby or run transition.
             await NextProcessFrame();
+            cancellationToken.ThrowIfCancellationRequested();
             progress.ShowEnteringRun();
             await NextProcessFrame();
-            return progress;
+            cancellationToken.ThrowIfCancellationRequested();
+            return new PreparedPools(seed, options, prepared, progress);
         }
         catch
         {
             progress?.Dispose();
-            // Pools are installed one at a time so the UI can remain responsive. Roll the complete runtime state
-            // back if a later pool fails; otherwise a failed run-start leaves a mixture of the new seed and the
-            // previous library/run definitions behind for the next attempt.
-            RestoreRuntimeState(previousState);
             throw;
         }
         finally
@@ -305,6 +278,51 @@ public static class ChaosRunDefinitions
         }
     }
 
+    internal static void InstallPreparedPools(IEnumerable<GeneratedCharacter> characters, PreparedPools prepared)
+    {
+        lock (Gate)
+        {
+            var previous = CaptureRuntimeState();
+            try
+            {
+                SetActiveCharacters(NormalizeCharacters(characters));
+                ApplyRunOptions(prepared.Options);
+                foreach (var pool in SupportedPools)
+                    if (NeedsBuild(pool, prepared.Seed, prepared.Options)
+                        || !ReferenceEquals(InstalledPools[pool].Cards, prepared.Definitions[pool]))
+                        SetDefinitions(pool, new InstalledPool(prepared.Seed, prepared.Options, prepared.Definitions[pool]));
+            }
+            catch
+            {
+                RestoreRuntimeState(previous);
+                throw;
+            }
+        }
+    }
+
+    private static void ApplyRunOptions(ChaosPoolSnapshot.LiveRunOptions options)
+    {
+        _ancientFuelActive = options.AncientFuel;
+        _activeUltimateChaos = options.UltimateChaos;
+        _activeReplaceStartingCards = options.ReplaceStartingCards;
+        _activeNumericBalanceOptimization = options.NumericBalanceOptimization;
+        _activeNumericRandomMode = options.NumericRandomMode;
+        _activePreserveOriginalCards = options.PreserveOriginalCards;
+        _activeRandomCardArt = options.RandomCardArt;
+    }
+
+    internal static ChaosPoolSnapshot.LiveRunOptions CurrentOptions =>
+        new(AncientFuelActive, ActiveUltimateChaos, ActiveReplaceStartingCards, ActiveNumericBalanceOptimization,
+            ActiveNumericRandomMode, ActivePreserveOriginalCards, ActiveRandomCardArt);
+
+    private static ChaosPoolSnapshot.LiveRunOptions ActiveOptions(bool ultimateChaos, bool balancedValues,
+        bool randomizeNumericValues) => CurrentOptions with
+        {
+            UltimateChaos = ultimateChaos,
+            NumericBalanceOptimization = balancedValues,
+            NumericRandomMode = randomizeNumericValues
+        };
+
     /// <summary>
     /// A single pool must never silently turn an otherwise generated run into a vanilla run. First retry the
     /// constrained assembly with an independent deterministic stream, then use a reference-free relaxed pool.
@@ -312,9 +330,9 @@ public static class ChaosRunDefinitions
     /// Multiplayer remains deterministic because the host serializes the recovered definitions authoritatively.
     /// </summary>
     private static async Task<IReadOnlyList<ChaosCardDefinition>> GenerateDefinitionsWithRecoveryAsync(
-        GeneratedCharacter character, string seed, bool ultimateChaos, bool balancedValues,
-        bool randomizeNumericValues, int completed, ChaosGenerationProgressOverlay progress,
-        RuntimePoolState previousState)
+        GeneratedCharacter character, string seed, ChaosPoolSnapshot.LiveRunOptions options,
+        int completed, ChaosGenerationProgressOverlay progress, IReadOnlyList<ChaosCardDefinition>? previous,
+        CancellationToken cancellationToken)
     {
         var stages = new[]
         {
@@ -327,37 +345,45 @@ public static class ChaosRunDefinitions
         Exception? lastFailure = null;
         foreach (var stage in stages)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var latestInPool = 1;
             progress.Report(completed + latestInPool);
             await NextProcessFrame();
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var generationTask = Task.Run(() => GenerateCardCandidates(character, stage.Seed, ultimateChaos,
-                    balancedValues, randomizeNumericValues, stage.EnforceConstraints,
-                    current => Interlocked.Exchange(ref latestInPool, current),
-                    stage.SuppressDerivativeReferences));
+                var placeholders = CaptureAncientPlaceholders(character, options.PreserveOriginalCards,
+                    stage.EnforceConstraints);
+                var generationTask = Task.Run(() => GenerateCardCandidates(character, stage.Seed, options,
+                    stage.EnforceConstraints, current => Interlocked.Exchange(ref latestInPool, current),
+                    stage.SuppressDerivativeReferences, placeholders, cancellationToken), cancellationToken);
                 while (!generationTask.IsCompleted)
                 {
-                    progress.Report(completed + Math.Clamp(Volatile.Read(ref latestInPool), 1,
-                        GenerationCountFor(character)));
+                    if (cancellationToken.IsCancellationRequested)
+                        progress.Dispose();
+                    else
+                        progress.Report(completed + Math.Clamp(Volatile.Read(ref latestInPool), 1,
+                            GenerationCountFor(character, options.PreserveOriginalCards)));
                     await NextProcessFrame();
                 }
 
                 var candidate = await generationTask;
-                var definitions = BuildDefinitions(character, ultimateChaos, stage.EnforceConstraints, candidate);
+                cancellationToken.ThrowIfCancellationRequested();
+                var definitions = BuildDefinitions(character, options, stage.EnforceConstraints, candidate);
                 if (stage.Name != "primary")
                     Log.Warn($"[AutoAnthony] Recovered {character} run-pool generation through {stage.Name}.");
                 return definitions;
             }
             catch (Exception exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 lastFailure = exception;
                 Log.Error($"[AutoAnthony] {character} {stage.Name} pool generation failed: {exception}");
             }
         }
 
-        if (previousState.Definitions.TryGetValue(character, out var previous)
-            && previous.Count == CountFor(character))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (previous?.Count == CountFor(character))
         {
             Log.Error($"[AutoAnthony] Reused the complete previous {character} pool after all deterministic "
                       + $"recovery stages failed. Last failure: {lastFailure}");
@@ -376,6 +402,7 @@ public static class ChaosRunDefinitions
             await Task.Delay(16);
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void ActivateForStartupAudit(IEnumerable<GeneratedCharacter> characters, string seed,
         bool randomizeNumericValues = false)
         => ActivateWithMode(characters, seed, ultimateChaos: false, replaceStartingCards: true,
@@ -391,15 +418,11 @@ public static class ChaosRunDefinitions
         lock (Gate)
         {
             SetActiveCharacters(NormalizeCharacters(characters));
-            _activeUltimateChaos = false;
-            _activeNumericBalanceOptimization = true;
-            _activeReplaceStartingCards = replaceStartingCards;
-            _activeNumericRandomMode = false;
-            _activePreserveOriginalCards = preserveOriginalCards;
-            _activeRandomCardArt = false;
-            _ancientFuelActive = false;
+            ApplyRunOptions(new ChaosPoolSnapshot.LiveRunOptions(false, false, replaceStartingCards, true, false,
+                preserveOriginalCards, false));
         }
     }
+#endif
 
     private static void ActivateWithMode(IEnumerable<GeneratedCharacter> characters, string seed, bool ultimateChaos,
         bool replaceStartingCards, bool balancedValues, bool randomizeNumericValues, bool preserveOriginalCards,
@@ -415,16 +438,11 @@ public static class ChaosRunDefinitions
         lock (Gate)
         {
             SetActiveCharacters(activeCharacters);
-            _activeUltimateChaos = ultimateChaos;
-            _activeNumericBalanceOptimization = balancedValues;
-            _activeReplaceStartingCards = replaceStartingCards;
-            _activeNumericRandomMode = randomizeNumericValues;
-            _activePreserveOriginalCards = preserveOriginalCards;
-            _activeRandomCardArt = randomCardArt;
-            _ancientFuelActive = ShouldUseAncientFuel(seed);
+            var options = new ChaosPoolSnapshot.LiveRunOptions(ShouldUseAncientFuel(seed), ultimateChaos,
+                replaceStartingCards, balancedValues, randomizeNumericValues, preserveOriginalCards, randomCardArt);
+            ApplyRunOptions(options);
             CaptureOriginalColorlessCards();
-            var pendingPools = SupportedPools.Where(pool => NeedsBuild(pool, seed, ultimateChaos, balancedValues,
-                randomizeNumericValues)).ToArray();
+            var pendingPools = SupportedPools.Where(pool => NeedsBuild(pool, seed, options)).ToArray();
             using var progress = showProgress && pendingPools.Length > 0
                 ? ChaosGenerationProgressOverlay.Create(pendingPools.Sum(GenerationCountFor))
                 : null;
@@ -442,7 +460,14 @@ public static class ChaosRunDefinitions
     public static ChaosPoolRestoreReport ActivateFromSave(GeneratedCharacter character, string seed, string? snapshot)
         => ActivateFromSave([character], seed, snapshot);
 
-    public static ChaosPoolRestoreReport ActivateFromSave(IEnumerable<GeneratedCharacter> characters, string seed, string? snapshot)
+    public static ChaosPoolRestoreReport ActivateFromSave(IEnumerable<GeneratedCharacter> characters, string seed, string? snapshot) =>
+        ActivateFromSave(characters, seed, snapshot, preferSavedSeed: false);
+
+    internal static ChaosPoolRestoreReport ActivateFromRunSave(IEnumerable<GeneratedCharacter> characters,
+        string runtimeSeed, string? snapshot) => ActivateFromSave(characters, runtimeSeed, snapshot, preferSavedSeed: true);
+
+    private static ChaosPoolRestoreReport ActivateFromSave(IEnumerable<GeneratedCharacter> characters, string seed,
+        string? snapshot, bool preferSavedSeed)
     {
         var activeCharacters = NormalizeCharacters(characters);
         if (activeCharacters.Length == 0)
@@ -450,186 +475,76 @@ public static class ChaosRunDefinitions
         seed = NormalizeSeed(activeCharacters, seed);
         lock (Gate)
         {
-            var savedUltimateChaos = ChaosPoolSnapshot.RestoreUltimateChaosFlag(snapshot, seed);
-            var savedReplaceStartingCards = ChaosPoolSnapshot.RestoreReplaceStartingCardsFlag(snapshot, seed);
-            var savedBalancedValues = ChaosPoolSnapshot.RestoreNumericBalanceOptimizationFlag(snapshot, seed);
-            var savedNumericRandomMode = ChaosPoolSnapshot.RestoreNumericRandomModeFlag(snapshot, seed);
-            var savedPreserveOriginalCards = ChaosPoolSnapshot.RestorePreserveOriginalCardsFlag(snapshot, seed);
-            using var generationMode = ChaosModSettings.OverrideGenerationMode(savedUltimateChaos,
-                savedBalancedValues, savedNumericRandomMode);
-            SetActiveCharacters(activeCharacters);
-            _activeUltimateChaos = savedUltimateChaos;
-            _activeNumericBalanceOptimization = savedBalancedValues;
-            _activeReplaceStartingCards = savedReplaceStartingCards;
-            _activeNumericRandomMode = savedNumericRandomMode;
-            _activePreserveOriginalCards = savedPreserveOriginalCards;
-            _activeRandomCardArt = ChaosPoolSnapshot.RestoreRandomCardArtFlag(snapshot, seed);
-            _ancientFuelActive = ChaosPoolSnapshot.RestoreAncientFuelFlag(snapshot, seed);
             CaptureOriginalColorlessCards();
-            // The overwhelmingly common load path has a complete, current snapshot. Validate and install it
-            // directly; generating 514 fallback cards first was wasted work unless at least one saved card is
-            // actually incompatible. The slower path below retains selective cross-version regeneration.
-            // Pool-wide support quotas are generation-time design constraints, not runtime validity rules.
-            // A complete saved pool already contains concrete, individually validated derivative/orb assignments;
-            // requiring it to satisfy the current version's producer quotas made otherwise compatible older saves
-            // regenerate all 514 fallback cards behind the continue-loading screen. Besides looking like a hang on
-            // slower machines, the subsequent repair could silently rebind a saved card. Only an actually
-            // unreadable card should enter the selective regeneration path below.
-            if (ChaosPoolSnapshot.TryRestoreComplete(snapshot, activeCharacters, seed,
-                    out var complete, out var completeReport))
-            {
-                foreach (var pool in SupportedPools)
-                    SetDefinitions(pool, seed, complete[pool], savedUltimateChaos, savedBalancedValues,
-                        savedNumericRandomMode,
-                        savedReplaceStartingCards, savedPreserveOriginalCards);
-                return completeReport;
-            }
-            if (!string.IsNullOrWhiteSpace(completeReport.Failure))
-                Log.Warn($"[AutoAnthony] Complete run snapshot needs selective compatibility recovery: "
-                         + completeReport.Failure);
-            using var progress = ChaosGenerationProgressOverlay.Create(SupportedPools.Sum(GenerationCountFor));
-            var completed = 0;
-            var fallbacks = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
-            foreach (var pool in SupportedPools)
-            {
-                var completedBeforePool = completed;
-                fallbacks[pool] = GenerateDefinitionsResponsive(pool, seed, savedUltimateChaos,
-                    savedBalancedValues, savedNumericRandomMode,
-                    current => progress.Report(completedBeforePool + current));
-                completed += GenerationCountFor(pool);
-            }
-            var restored = ChaosPoolSnapshot.RestoreAll(snapshot, activeCharacters, seed, fallbacks, out var report);
-            foreach (var pool in SupportedPools)
-                SetDefinitions(pool, seed, EnsureDerivativeConstraints(restored[pool], fallbacks[pool], pool, seed),
-                    savedUltimateChaos, savedBalancedValues, savedNumericRandomMode, savedReplaceStartingCards,
-                    savedPreserveOriginalCards);
-            return report;
+            var scan = ChaosPoolSnapshot.ScanForLiveRestore(snapshot, activeCharacters, seed, preferSavedSeed);
+            var restored = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>(SupportedPools.Length);
+            foreach (var pair in scan.Pools)
+                if (!pair.Value.NeedsFallback)
+                    restored.Add(pair.Key, pair.Value.Merge(null));
+
+            if (restored.Count != SupportedPools.Length)
+                RecoverMissingPools(scan, restored);
+
+            InstallPreparedPools(activeCharacters, new PreparedPools(scan.Seed, scan.Options, restored, Progress: null));
+            return scan.Report;
         }
     }
 
-    internal static HistoryActivationReport ActivateHistoryFromSave(IEnumerable<GeneratedCharacter> characters,
-        string seed, string? snapshot)
+    private static void RecoverMissingPools(ChaosPoolSnapshot.LiveSnapshotRecovery scan,
+        Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> restored)
     {
-        var activeCharacters = NormalizeCharacters(characters);
-        if (activeCharacters.Length == 0)
-            throw new InvalidOperationException("A generated-card history entry must contain a supported player character.");
-        seed = NormalizeSeed(activeCharacters, seed);
-        lock (Gate)
+        var options = scan.Options;
+        var affected = SupportedPools.Where(character => scan.Pools[character].NeedsFallback).ToArray();
+        using var generationMode = ChaosModSettings.OverrideGenerationMode(options.UltimateChaos,
+            options.NumericBalanceOptimization, options.NumericRandomMode);
+        using var progress = ChaosGenerationProgressOverlay.Create(
+            affected.Sum(pool => GenerationCountFor(pool, options.PreserveOriginalCards)));
+        var completed = 0;
+        foreach (var pool in affected)
         {
-            if (!ChaosPoolSnapshot.TryRestoreForHistory(snapshot, activeCharacters, seed,
-                    out var historical, out var failure))
-                throw new InvalidDataException(failure ?? "The generated-card history snapshot could not be read.");
-
-            SetActiveCharacters(activeCharacters);
-            _activeUltimateChaos = historical.UltimateChaos;
-            _activeNumericBalanceOptimization = historical.NumericBalanceOptimization;
-            _activeReplaceStartingCards = historical.ReplaceStartingCards;
-            _activeNumericRandomMode = historical.NumericRandomMode;
-            _activePreserveOriginalCards = historical.PreserveOriginalCards;
-            _activeRandomCardArt = historical.Cards.Values.SelectMany(cards => cards.Values)
-                .Any(definition => definition.PortraitVariantId is not null);
-            _ancientFuelActive = historical.AncientFuel;
-            CaptureOriginalColorlessCards();
-            var installed = new List<(GeneratedCharacter Character, int Slot)>();
-            foreach (var (character, savedCards) in historical.Cards)
-            {
-                var expected = CountFor(character);
-                ChaosCardDefinition[] merged;
-                if (Definitions.TryGetValue(character, out var current) && current.Count == expected)
-                    merged = current.ToArray();
-                else if (savedCards.Count == expected)
-                    merged = Enumerable.Range(0, expected).Select(slot => savedCards[slot]).ToArray();
-                else
-                    continue;
-
-                foreach (var (slot, definition) in savedCards)
-                {
-                    merged[slot] = definition;
-                    installed.Add((character, slot));
-                }
-                SetDefinitions(character, seed, merged, historical.UltimateChaos,
-                    historical.NumericBalanceOptimization, historical.NumericRandomMode,
-                    historical.ReplaceStartingCards, historical.PreserveOriginalCards);
-            }
-
-            if (installed.Count == 0)
-                throw new InvalidDataException("The generated-card history snapshot contained no installable cards.");
-            return new HistoryActivationReport(historical.SavedVersion, installed.Count,
-                historical.RejectedCards, installed);
+            var completedBeforePool = completed;
+            // Keep the existing seed and pool-level generation constraints for replacement candidates.
+            // Only missing slots are filled, including when an intact saved card depends on a retired component.
+            var fallback = GenerateDefinitionsResponsive(pool, scan.Seed, options,
+                current => progress.Report(completedBeforePool + current));
+            restored.Add(pool, scan.Pools[pool].Merge(fallback));
+            completed += GenerationCountFor(pool, options.PreserveOriginalCards);
         }
     }
 
-    private static IReadOnlyList<ChaosCardDefinition> EnsureDerivativeConstraints(
-        IReadOnlyList<ChaosCardDefinition> restored,
-        IReadOnlyList<ChaosCardDefinition> fallback,
-        GeneratedCharacter character,
-        string seed)
-    {
-        try
-        {
-            DerivativePoolConstraintResolver.Audit(restored.Select(definition => definition.Card).ToArray());
-            return restored;
-        }
-        catch
-        {
-            var cards = restored.Select(definition => definition.Card).ToArray();
-            var random = new Random(StableSeed(character, seed + "/DERIVATIVE_RESTORE"));
-            if (!DerivativePoolConstraintResolver.TryResolve(cards, random, out _)) return fallback;
-            return restored.Select((definition, index) => definition with { Card = cards[index] }).ToArray();
-        }
-    }
-
-    private static bool NeedsBuild(GeneratedCharacter character, string seed, bool ultimateChaos,
-        bool balancedValues, bool randomizeNumericValues)
-    {
-        var expected = CountFor(character);
-        return !(Seeds.TryGetValue(character, out var activeSeed) && activeSeed == seed
-            && DefinitionUltimateModes.GetValueOrDefault(character) == ultimateChaos
-            && DefinitionBalancedValueModes.GetValueOrDefault(character) == balancedValues
-            && DefinitionNumericRandomModes.GetValueOrDefault(character) == randomizeNumericValues
-            && DefinitionReplaceStartingCardsModes.GetValueOrDefault(character) == _activeReplaceStartingCards
-            && DefinitionPreserveOriginalCardsModes.GetValueOrDefault(character) == _activePreserveOriginalCards
-            && Definitions.TryGetValue(character, out var cached) && cached.Count == expected
-            && cached.All(definition => (definition.PortraitVariantId is not null) == _activeRandomCardArt));
-    }
+    private static bool NeedsBuild(GeneratedCharacter character, string seed, ChaosPoolSnapshot.LiveRunOptions options) =>
+        !InstalledPools.TryGetValue(character, out var cached) || cached.Seed != seed
+        || cached.Options != options || cached.Cards.Count != CountFor(character);
 
     private static void Build(GeneratedCharacter character, string seed, bool ultimateChaos, bool balancedValues,
         bool randomizeNumericValues, Action<int>? progress = null)
     {
-        if (!NeedsBuild(character, seed, ultimateChaos, balancedValues, randomizeNumericValues)) return;
+        var options = ActiveOptions(ultimateChaos, balancedValues, randomizeNumericValues);
+        if (!NeedsBuild(character, seed, options)) return;
 
-        SetDefinitions(character, seed,
+        SetDefinitions(character, new InstalledPool(seed, options,
             GenerateDefinitions(character, seed, ultimateChaos, balancedValues, randomizeNumericValues,
-                progress: progress), ultimateChaos, balancedValues, randomizeNumericValues,
-            _activeReplaceStartingCards, _activePreserveOriginalCards);
+                progress: progress)));
     }
 
     private static void BuildPreview(GeneratedCharacter character, string seed, bool ultimateChaos,
         bool balancedValues)
     {
-        _activeRandomCardArt = false;
-        var expected = CountFor(character);
-        if (Seeds.TryGetValue(character, out var activeSeed) && activeSeed == seed
-            && DefinitionUltimateModes.GetValueOrDefault(character) == ultimateChaos
-            && DefinitionBalancedValueModes.GetValueOrDefault(character) == balancedValues
-            && DefinitionNumericRandomModes.GetValueOrDefault(character) == false
-            && DefinitionPreserveOriginalCardsModes.GetValueOrDefault(character) == false
-            && Definitions.TryGetValue(character, out var cached) && cached.Count == expected)
-            return;
-        SetDefinitions(character, seed,
-            GenerateDefinitions(character, seed, ultimateChaos, balancedValues, randomizeNumericValues: false,
-                enforcePoolConstraints: false), ultimateChaos, balancedValues, randomizeNumericValues: false,
-            _activeReplaceStartingCards, preserveOriginalCards: false);
+        var options = new ChaosPoolSnapshot.LiveRunOptions(false, ultimateChaos, true, balancedValues, false,
+            false, false);
+        if (!NeedsBuild(character, seed, options)) return;
+        var candidate = GenerateCardCandidates(character, seed, options, enforcePoolConstraints: false, progress: null);
+        SetDefinitions(character, new InstalledPool(seed, options,
+            BuildDefinitions(character, options, enforcePoolConstraints: false, candidate)));
     }
 
     private static IReadOnlyList<ChaosCardDefinition> GenerateDefinitions(GeneratedCharacter character, string seed,
         bool ultimateChaos, bool balancedValues, bool randomizeNumericValues,
         bool enforcePoolConstraints = true, Action<int>? progress = null)
     {
-        var candidate = GenerateCardCandidates(character, seed, ultimateChaos, balancedValues,
-            randomizeNumericValues,
-            enforcePoolConstraints, progress);
-        return BuildDefinitions(character, ultimateChaos, enforcePoolConstraints, candidate);
+        var options = ActiveOptions(ultimateChaos, balancedValues, randomizeNumericValues);
+        var candidate = GenerateCardCandidates(character, seed, options, enforcePoolConstraints, progress);
+        return BuildDefinitions(character, options, enforcePoolConstraints, candidate);
     }
 
     /// <summary>
@@ -640,9 +555,7 @@ public static class ChaosRunDefinitions
     private static IReadOnlyList<ChaosCardDefinition> GenerateDefinitionsResponsive(
         GeneratedCharacter character,
         string seed,
-        bool ultimateChaos,
-        bool balancedValues,
-        bool randomizeNumericValues,
+        ChaosPoolSnapshot.LiveRunOptions options,
         Action<int> progress)
     {
         var latest = 1;
@@ -650,14 +563,13 @@ public static class ChaosRunDefinitions
         // ActivateFromSave holds Gate on this thread. Capture shared placeholders before starting the
         // worker: acquiring Gate from that worker while this thread waits for it is a real deadlock.
         // Quick reload mods can enter this compatibility-recovery path without returning to the menu.
-        var ancientPlaceholders = CaptureAncientPlaceholders(character, enforcePoolConstraints: true);
-        var task = Task.Run(() => GenerateCardCandidates(character, seed, ultimateChaos, balancedValues,
-            randomizeNumericValues,
-            enforcePoolConstraints: true, current => Interlocked.Exchange(ref latest, current),
-            ancientPlaceholders: ancientPlaceholders));
+        var ancientPlaceholders = CaptureAncientPlaceholders(character, options.PreserveOriginalCards,
+            enforcePoolConstraints: true);
+        var task = Task.Run(() => GenerateCardCandidates(character, seed, options, enforcePoolConstraints: true,
+            current => Interlocked.Exchange(ref latest, current), ancientPlaceholders: ancientPlaceholders));
         while (!task.Wait(8))
         {
-            progress(Math.Clamp(Volatile.Read(ref latest), 1, GenerationCountFor(character)));
+            progress(Math.Clamp(Volatile.Read(ref latest), 1, GenerationCountFor(character, options.PreserveOriginalCards)));
             try
             {
                 DisplayServer.ProcessEvents();
@@ -668,107 +580,137 @@ public static class ChaosRunDefinitions
             }
         }
         var candidate = task.GetAwaiter().GetResult();
-        progress(GenerationCountFor(character));
-        return BuildDefinitions(character, ultimateChaos, enforcePoolConstraints: true, candidate);
+        progress(GenerationCountFor(character, options.PreserveOriginalCards));
+        return BuildDefinitions(character, options, enforcePoolConstraints: true, candidate);
     }
 
     private sealed record GeneratedPoolCandidate(
         GeneratedCard[] Cards,
         Random Random,
-        GeneratedRarity[] Rarities,
-        int AttemptsUsed,
+        GeneratedRarity[] Rarities
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+        , int AttemptsUsed,
         long GenerationMilliseconds,
         long CardAssemblyMilliseconds,
-        long PoolRepairMilliseconds);
+        long PoolRepairMilliseconds
+#endif
+        );
 
     private static GeneratedPoolCandidate GenerateCardCandidates(GeneratedCharacter character, string seed,
-        bool ultimateChaos, bool balancedValues, bool randomizeNumericValues, bool enforcePoolConstraints,
+        ChaosPoolSnapshot.LiveRunOptions options, bool enforcePoolConstraints,
         Action<int>? progress, bool suppressDerivativeReferences = false,
-        GeneratedCard[]? ancientPlaceholders = null)
+        GeneratedCard[]? ancientPlaceholders = null, CancellationToken cancellationToken = default)
     {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         var stopwatch = Stopwatch.StartNew();
+#endif
         var random = new Random(StableSeed(character, seed));
         var poolPolicy = PoolGenerationPolicy.For(character);
         var rarities = ExpectedRarities(character);
-        var omitGeneratedAncients = enforcePoolConstraints && _activePreserveOriginalCards
+        var omitGeneratedAncients = enforcePoolConstraints && options.PreserveOriginalCards
             && character != GeneratedCharacter.Colorless;
         var generatedRarities = omitGeneratedAncients
             ? rarities.Take(rarities.Length - AncientCount).ToArray()
             : rarities;
         GeneratedCard[]? generatedCards;
         var poolConstraintFailure = string.Empty;
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         var attemptsUsed = 0;
         long cardAssemblyMilliseconds = 0;
         long poolRepairMilliseconds = 0;
+#endif
         GeneratedCard[] GenerateCandidate(RandomCardGenerator generator)
         {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
             var candidateStopwatch = Stopwatch.StartNew();
             long localRepairMilliseconds = 0;
+#endif
             var cards = new GeneratedCard[generatedRarities.Length];
             for (var index = 0; index < generatedRarities.Length; index++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 cards[index] = generator.Generate(generatedRarities[index]);
                 progress?.Invoke(index + 1);
                 // Repair the complete starting subset before the generator has reserved names and pool-unique
                 // components for the other ~80 cards. Late repair could exhaust the uniqueness space and fail even
                 // though plenty of legal Basic replacements existed when this subset was first assembled.
                 if (index + 1 == poolPolicy.StartingDeckSize && enforcePoolConstraints
-                    && poolPolicy.EnforceStartingCoverage && _activeReplaceStartingCards)
+                    && poolPolicy.EnforceStartingCoverage && options.ReplaceStartingCards)
                 {
                     var startingCards = cards.Take(poolPolicy.StartingDeckSize).ToArray();
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                     var repairStopwatch = Stopwatch.StartNew();
+#endif
                     EnsureStartingDeckCoverage(startingCards, generator, poolPolicy);
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                     repairStopwatch.Stop();
                     localRepairMilliseconds += repairStopwatch.ElapsedMilliseconds;
+#endif
                     Array.Copy(startingCards, cards, startingCards.Length);
                 }
             }
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
             candidateStopwatch.Stop();
             cardAssemblyMilliseconds += Math.Max(0,
                 candidateStopwatch.ElapsedMilliseconds - localRepairMilliseconds);
             poolRepairMilliseconds += localRepairMilliseconds;
+#endif
             return cards;
         }
         if (!enforcePoolConstraints)
         {
-            var previewGenerator = new RandomCardGenerator(character, random.Next(), ultimateChaos,
-                AncientFuelActive, balancedValues: balancedValues,
-                randomizeNumericValues: randomizeNumericValues,
+            var previewGenerator = new RandomCardGenerator(character, random.Next(), options.UltimateChaos,
+                options.AncientFuel, balancedValues: options.NumericBalanceOptimization,
+                randomizeNumericValues: options.NumericRandomMode,
                 suppressDerivativeReferences: suppressDerivativeReferences);
             generatedCards = GenerateCandidate(previewGenerator);
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
             attemptsUsed = 1;
+#endif
         }
         else
         {
             generatedCards = null;
             for (var attempt = 0; attempt < PoolGenerationAttemptLimit; attempt++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                 attemptsUsed = attempt + 1;
-                var generator = new RandomCardGenerator(character, random.Next(), ultimateChaos,
-                    AncientFuelActive,
+#endif
+                var generator = new RandomCardGenerator(character, random.Next(), options.UltimateChaos,
+                    options.AncientFuel,
                     suppressDerivativeReferences: attempt == PoolGenerationAttemptLimit - 1,
-                    balancedValues: balancedValues, randomizeNumericValues: randomizeNumericValues);
+                    balancedValues: options.NumericBalanceOptimization, randomizeNumericValues: options.NumericRandomMode);
                 GeneratedCard[] candidateCards;
                 try
                 {
                     candidateCards = GenerateCandidate(generator);
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                     var repairStopwatch = Stopwatch.StartNew();
+#endif
+                    cancellationToken.ThrowIfCancellationRequested();
                     EnsureXCostDistribution(candidateCards, generatedRarities, generator, random, poolPolicy);
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (!TryResolvePoolSupportConstraints(candidateCards, generatedRarities, generator, random,
                             poolPolicy,
-                            checkStartingDeck: _activeReplaceStartingCards
+                            checkStartingDeck: options.ReplaceStartingCards
                                                && character != GeneratedCharacter.Colorless,
                             out poolConstraintFailure))
                     {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                         repairStopwatch.Stop();
                         poolRepairMilliseconds += repairStopwatch.ElapsedMilliseconds;
+#endif
                         continue;
                     }
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                     repairStopwatch.Stop();
                     poolRepairMilliseconds += repairStopwatch.ElapsedMilliseconds;
+#endif
                 }
                 catch (Exception exception)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     // Coverage/X-quota repair is part of speculative whole-pool assembly. A failed candidate must
                     // consume one bounded attempt, not escape after every card slot was already reported complete.
                     poolConstraintFailure = exception.Message;
@@ -788,25 +730,30 @@ public static class ChaosRunDefinitions
 
         if (omitGeneratedAncients)
         {
-            var placeholders = ancientPlaceholders ?? CaptureAncientPlaceholders(character, enforcePoolConstraints);
+            var placeholders = ancientPlaceholders ?? CaptureAncientPlaceholders(character, options.PreserveOriginalCards, enforcePoolConstraints);
             generatedCards = generatedCards.Concat(placeholders).ToArray();
         }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         stopwatch.Stop();
         return new GeneratedPoolCandidate(generatedCards, random, rarities, attemptsUsed,
             stopwatch.ElapsedMilliseconds, cardAssemblyMilliseconds, poolRepairMilliseconds);
+#else
+        return new GeneratedPoolCandidate(generatedCards, random, rarities);
+#endif
     }
 
-    private static GeneratedCard[] CaptureAncientPlaceholders(GeneratedCharacter character, bool enforcePoolConstraints)
+    private static GeneratedCard[] CaptureAncientPlaceholders(GeneratedCharacter character, bool preserveOriginalCards,
+        bool enforcePoolConstraints)
     {
-        if (!enforcePoolConstraints || !_activePreserveOriginalCards || character == GeneratedCharacter.Colorless)
+        if (!enforcePoolConstraints || !preserveOriginalCards || character == GeneratedCharacter.Colorless)
             return [];
         lock (Gate)
         {
-            if (!Definitions.TryGetValue(character, out var existing) || existing.Count != CountFor(character))
+            if (!InstalledPools.TryGetValue(character, out var existing) || existing.Cards.Count != CountFor(character))
                 throw new InvalidOperationException(
                     $"The {character} library preview did not provide fixed Ancient slot placeholders.");
-            return existing.TakeLast(AncientCount).Select(definition => definition.Card).ToArray();
+            return existing.Cards.TakeLast(AncientCount).Select(definition => definition.Card).ToArray();
         }
     }
 
@@ -871,9 +818,11 @@ public static class ChaosRunDefinitions
     }
 
     private static IReadOnlyList<ChaosCardDefinition> BuildDefinitions(GeneratedCharacter character,
-        bool ultimateChaos, bool enforcePoolConstraints, GeneratedPoolCandidate candidate)
+        ChaosPoolSnapshot.LiveRunOptions options, bool enforcePoolConstraints, GeneratedPoolCandidate candidate)
     {
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         var assemblyStopwatch = Stopwatch.StartNew();
+#endif
         var expected = CountFor(character);
         var random = candidate.Random;
         var rarities = candidate.Rarities;
@@ -903,8 +852,8 @@ public static class ChaosRunDefinitions
             var rarity = rarities[slot];
             var card = generatedCards[slot];
             var art = rarity == GeneratedRarity.Ancient
-                ? SelectArtVariant(ancientAssignments[slot], _activeRandomCardArt, random)
-                : SelectRelatedArt(character, card, normalArt, usedPortraits, _activeRandomCardArt, random);
+                ? SelectArtVariant(ancientAssignments[slot], options.RandomCardArt, random)
+                : SelectRelatedArt(character, card, normalArt, usedPortraits, options.RandomCardArt, random);
             usedPortraits.Add(ArtCandidateKey(art));
             var powerIcon = powerIcons[random.Next(powerIcons.Length)] + "_power";
             built.Add(new ChaosCardDefinition(
@@ -921,16 +870,19 @@ public static class ChaosRunDefinitions
                 art.VariantId,
                 art.VariantPath));
         }
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         assemblyStopwatch.Stop();
         Log.Info($"[AutoAnthony.Perf] Generated {character} {(enforcePoolConstraints ? "run" : "preview")} pool "
-            + $"({built.Count} cards, attempts={candidate.AttemptsUsed}, ultimate={ultimateChaos}) in "
+            + $"({built.Count} cards, attempts={candidate.AttemptsUsed}, ultimate={options.UltimateChaos}) in "
             + $"{candidate.GenerationMilliseconds} ms (card assembly={candidate.CardAssemblyMilliseconds} ms, "
             + $"pool repair={candidate.PoolRepairMilliseconds} ms); "
             + $"art/definition assembly={assemblyStopwatch.ElapsedMilliseconds} ms.");
+#endif
         return built;
     }
 
-    internal static AutoAnthonyEditorIdentity RerollEditorIdentity(GeneratedCard current, int seed)
+    internal static AutoAnthonyEditorIdentity RerollEditorIdentity(GeneratedCard current, int seed,
+        bool includePortraitVariants = true)
     {
         if (!SupportedPools.Contains(current.Character))
             throw new ArgumentOutOfRangeException(nameof(current),
@@ -962,7 +914,7 @@ public static class ChaosRunDefinitions
         }
 
         var sources = OriginalArtSources();
-        var randomPortraits = _runActive ? _activeRandomCardArt : ChaosModSettings.RandomCardArt;
+        var randomPortraits = includePortraitVariants && (_runActive ? _activeRandomCardArt : ChaosModSettings.RandomCardArt);
         ArtCandidate art;
         if (current.Rarity == GeneratedRarity.Ancient)
         {
@@ -1035,18 +987,7 @@ public static class ChaosRunDefinitions
         return new Random(BinaryPrimitives.ReadInt32LittleEndian(hash) & int.MaxValue);
     }
 
-    internal static GeneratedRarity[] ExpectedRarities(GeneratedCharacter character)
-    {
-        if (character == GeneratedCharacter.Colorless)
-            return Enumerable.Repeat(GeneratedRarity.Uncommon, ColorlessUncommonCount)
-                .Concat(Enumerable.Repeat(GeneratedRarity.Rare, ColorlessRareCount)).ToArray();
-        return Enumerable.Repeat(GeneratedRarity.Basic, BasicCountFor(character))
-            .Concat(Enumerable.Repeat(GeneratedRarity.Common, CommonCount))
-            .Concat(Enumerable.Repeat(GeneratedRarity.Uncommon, UncommonCount))
-            .Concat(Enumerable.Repeat(GeneratedRarity.Rare, character == GeneratedCharacter.Fool ? FoolRareCount : RareCount))
-            .Concat(Enumerable.Repeat(GeneratedRarity.Ancient, AncientCount))
-            .ToArray();
-    }
+    internal static GeneratedRarity[] ExpectedRarities(GeneratedCharacter character) => BuiltInPoolLayout.Rarities(character);
 
     private static ArtSource[] OriginalArtSources()
     {
@@ -1054,12 +995,7 @@ public static class ChaosRunDefinitions
         {
             if (_originalArtSources is not null) return _originalArtSources;
             _originalArtSources = ResolveOriginalArtSources(owner => OriginalPool(owner));
-            var ancientCounts = SupportedPools.Where(owner => owner != GeneratedCharacter.Colorless)
-                .ToDictionary(owner => owner,
-                    owner => _originalArtSources.Count(source => source.Owner == owner
-                        && source.Card.Rarity == CardRarity.Ancient));
-            Log.Info($"[AutoAnthony] Resolved immutable native portrait catalog: total={_originalArtSources.Length}, "
-                     + $"ancients={string.Join(",", ancientCounts.Select(pair => $"{pair.Key}:{pair.Value}"))}.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Resolved immutable native portrait catalog with {_originalArtSources.Length} entries.");
             return _originalArtSources;
         }
     }
@@ -1288,6 +1224,7 @@ public static class ChaosRunDefinitions
     private static string PortraitPath(ArtSource source) =>
         $"res://images/atlases/card_atlas.sprites/{source.Owner.ToString().ToLowerInvariant()}/{source.Card.Id.Entry.ToLowerInvariant()}.tres";
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void AuditPortraitSelections(GeneratedCharacter character,
         IReadOnlyList<ChaosCardDefinition> definitions)
     {
@@ -1355,11 +1292,13 @@ public static class ChaosRunDefinitions
         if (actual.CompareTo(swapped) < 0)
             throw new InvalidOperationException($"{character} Ancient portrait pair used the less similar mapping.");
     }
+#endif
 
     private static string DefinitionPortraitKey(ChaosCardDefinition definition) => definition.PortraitPath
         + "|" + (definition.PortraitVariantId ?? "$winning")
         + "|" + (definition.PortraitVariantPath ?? string.Empty);
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void AuditPortraitSourceCompatibility()
     {
         // Exercise the exact recovery route used when another mod has emptied/replaced every visible character
@@ -1431,26 +1370,13 @@ public static class ChaosRunDefinitions
             throw new InvalidOperationException(
                 $"{character} slot {definition.Slot} could not recover its portrait source from a legacy path.");
     }
+#endif
 
-    private static void SetDefinitions(
-        GeneratedCharacter character,
-        string seed,
-        IReadOnlyList<ChaosCardDefinition> definitions,
-        bool ultimateChaos,
-        bool balancedValues,
-        bool randomizeNumericValues,
-        bool replaceStartingCards,
-        bool preserveOriginalCards)
+    private static void SetDefinitions(GeneratedCharacter character, InstalledPool pool)
     {
-        Definitions[character] = definitions;
-        Seeds[character] = seed;
-        DefinitionUltimateModes[character] = ultimateChaos;
-        DefinitionBalancedValueModes[character] = balancedValues;
-        DefinitionNumericRandomModes[character] = randomizeNumericValues;
-        DefinitionReplaceStartingCardsModes[character] = replaceStartingCards;
-        DefinitionPreserveOriginalCardsModes[character] = preserveOriginalCards;
+        InstalledPools[character] = pool;
         ResetCanonicalCardCaches(character);
-        InstallLocalizedTitles(character, definitions);
+        InstallLocalizedTitles(character, pool.Cards);
     }
 
     private static void InstallLocalizedTitles(GeneratedCharacter character,
@@ -1628,47 +1554,44 @@ public static class ChaosRunDefinitions
         _ => TotalCount
     };
     internal static int GenerationCountFor(GeneratedCharacter character) =>
-        CountFor(character) - (_activePreserveOriginalCards && character != GeneratedCharacter.Colorless
-            ? AncientCount : 0);
-    public static int BasicCountFor(GeneratedCharacter character) => character switch
-    {
-        GeneratedCharacter.Silent => SilentBasicCount,
-        GeneratedCharacter.Colorless => 0,
-        _ => BasicCount
-    };
+        GenerationCountFor(character, _activePreserveOriginalCards);
+
+    private static int GenerationCountFor(GeneratedCharacter character, bool preserveOriginalCards) =>
+        CountFor(character) - (preserveOriginalCards && character != GeneratedCharacter.Colorless ? AncientCount : 0);
+    public static int BasicCountFor(GeneratedCharacter character) => BuiltInPoolLayout.BasicCountFor(character);
 
     public static IReadOnlyList<ChaosCardDefinition> GetCards(GeneratedCharacter character)
     {
-        var desiredMode = IsRunActive ? ActiveUltimateChaos : false;
-        var desiredBalancedValues = IsRunActive ? ActiveNumericBalanceOptimization : true;
-        var desiredNumericRandomMode = IsRunActive && ActiveNumericRandomMode;
-        if (!Definitions.TryGetValue(character, out var cards)
-            || DefinitionUltimateModes.GetValueOrDefault(character) != desiredMode
-            || DefinitionBalancedValueModes.GetValueOrDefault(character) != desiredBalancedValues
-            || DefinitionNumericRandomModes.GetValueOrDefault(character) != desiredNumericRandomMode)
+        lock (Gate)
         {
-            lock (Gate)
-            {
-                CaptureOriginalColorlessCards();
-                var seed = IsRunActive
-                    ? ActiveSeed
-                    : $"{character.ToString().ToUpperInvariant()}_CHAOS_LIBRARY_PREVIEW";
-                Build(character, seed, desiredMode, desiredBalancedValues, desiredNumericRandomMode);
-            }
-            cards = Definitions[character];
+            var desiredMode = IsRunActive && ActiveUltimateChaos;
+            var desiredBalancedValues = !IsRunActive || ActiveNumericBalanceOptimization;
+            var desiredNumericRandomMode = IsRunActive && ActiveNumericRandomMode;
+            if (InstalledPools.TryGetValue(character, out var pool)
+                && pool.Options.UltimateChaos == desiredMode
+                && pool.Options.NumericBalanceOptimization == desiredBalancedValues
+                && pool.Options.NumericRandomMode == desiredNumericRandomMode)
+                return pool.Cards;
+
+            CaptureOriginalColorlessCards();
+            var previewSeed = $"{character.ToString().ToUpperInvariant()}_CHAOS_LIBRARY_PREVIEW";
+            if (IsRunActive)
+                Build(character, ActiveSeed, desiredMode, desiredBalancedValues, desiredNumericRandomMode);
+            else
+                BuildPreview(character, previewSeed, desiredMode, desiredBalancedValues);
+            return InstalledPools[character].Cards;
         }
-        return cards;
     }
 
-    public static IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> GetAllCards() =>
-        SupportedPools.ToDictionary(character => character, GetCards);
+    public static IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> GetAllCards()
+    {
+        lock (Gate) return SupportedPools.ToDictionary(character => character, GetCards);
+    }
 
     internal static bool UsesNumericRandomValues(GeneratedCharacter character)
     {
         lock (Gate)
-            return DefinitionNumericRandomModes.TryGetValue(character, out var enabled)
-                ? enabled
-                : ActiveNumericRandomMode;
+            return InstalledPools.GetValueOrDefault(character)?.Options.NumericRandomMode ?? ActiveNumericRandomMode;
     }
 
     public static ChaosCardDefinition ForSlot(int slot) => ForSlot(GeneratedCharacter.Ironclad, slot);
@@ -1690,11 +1613,11 @@ public static class ChaosRunDefinitions
         card = OperationRuntimeSpecCompiler.Attach(card);
         lock (Gate)
         {
-            if (!Definitions.TryGetValue(character, out var definitions)
-                || (uint)slot >= (uint)definitions.Count)
+            if (!InstalledPools.TryGetValue(character, out var pool)
+                || (uint)slot >= (uint)pool.Cards.Count)
                 throw new ArgumentOutOfRangeException(nameof(slot),
                     $"No active {character} generated-card slot {slot} is available.");
-            var updated = definitions.ToArray();
+            var updated = pool.Cards.ToArray();
             var current = updated[slot];
             updated[slot] = current with
             {
@@ -1702,9 +1625,7 @@ public static class ChaosRunDefinitions
                 RuntimeSpecs = card.Operations.Select(OperationRuntimeSpecCompiler.RequireStructured).ToArray(),
                 UpgradeValueSlots = card.Upgrade?.Effects.Select(effect => effect.ValueSlotId).ToArray() ?? []
             };
-            Definitions[character] = Array.AsReadOnly(updated);
-            ResetCanonicalCardCaches(character);
-            InstallLocalizedTitles(character, updated);
+            SetDefinitions(character, pool with { Cards = Array.AsReadOnly(updated) });
         }
         // A new list reference invalidates the ordinary snapshot cache check as well, but clear explicitly so a
         // save immediately following an adjustment cannot reuse a payload captured before this mutation.
@@ -1720,9 +1641,9 @@ public static class ChaosRunDefinitions
         return BitConverter.ToUInt32(hash, 0) % 10u == 0u;
     }
 
-    internal static string ReplaceFuelDisplay(string text, bool chinese)
+    internal static string ReplaceFuelDisplay(string text, bool chinese, bool ancientFuel)
     {
-        if (!AncientFuelActive) return text;
+        if (!ancientFuel) return text;
         if (chinese)
             return text.Contains("先古燃料", StringComparison.Ordinal)
                 ? text

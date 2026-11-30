@@ -8,13 +8,12 @@ using System.Text.Json.Serialization;
 namespace ChaosCardGenerator;
 
 /// <summary>
-/// Produces a deterministic, display-independent projection of the current generator and its semantic classifiers.
-/// The projection intentionally excludes future runtime metadata so that adding structured operation specs does not
-/// itself invalidate the legacy-behaviour baseline.
+/// Captures both the generated presentation and the production component contracts for a deterministic corpus.
+/// Schema 2 follows the structured runtime; schema 1 captured the earlier text-based implementation.
 /// </summary>
 internal static class RefactorBaselineAudit
 {
-    internal const int SchemaVersion = 1;
+    internal const int SchemaVersion = 2;
     private const int CorpusSeed = 20260829;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -87,31 +86,25 @@ internal static class RefactorBaselineAudit
 
     private static RefactorBaselineDocument Build(string modVersion)
     {
-        OperationRuntimeSpecCompiler.EnableLegacyEquivalenceAssertions = true;
-        try
+        // Capture the production path. Legacy equivalence has its own audit and intentionally diverges for
+        // components such as the 99-turn status variants, which have a separate structured field identity.
+        var catalogs = Enum.GetValues<GeneratedCharacter>()
+            .Select(character => BuildCatalog(character, ultimateChaos: false))
+            .Append(BuildCatalog(GeneratedCharacter.Ironclad, ultimateChaos: true))
+            .ToArray();
+        var corpora = new List<BaselineCorpus>();
+        foreach (var character in Enum.GetValues<GeneratedCharacter>())
         {
-            var catalogs = Enum.GetValues<GeneratedCharacter>()
-                .Select(character => BuildCatalog(character, ultimateChaos: false))
-                .Append(BuildCatalog(GeneratedCharacter.Ironclad, ultimateChaos: true))
-                .ToArray();
-            var corpora = new List<BaselineCorpus>();
-            foreach (var character in Enum.GetValues<GeneratedCharacter>())
-            {
-                corpora.Add(BuildFullPool(character, ultimateChaos: false, balancedValues: true,
-                    CorpusSeed + (int)character * 1009));
-                corpora.Add(BuildSpotCorpus(character, ultimateChaos: false, balancedValues: false,
-                    CorpusSeed + 100_000 + (int)character * 1009));
-                corpora.Add(BuildSpotCorpus(character, ultimateChaos: true, balancedValues: true,
-                    CorpusSeed + 200_000 + (int)character * 1009));
-                corpora.Add(BuildSpotCorpus(character, ultimateChaos: true, balancedValues: false,
-                    CorpusSeed + 300_000 + (int)character * 1009));
-            }
-            return new(SchemaVersion, modVersion, CorpusSeed, catalogs, corpora);
+            corpora.Add(BuildFullPool(character, ultimateChaos: false, balancedValues: true,
+                CorpusSeed + (int)character * 1009));
+            corpora.Add(BuildSpotCorpus(character, ultimateChaos: false, balancedValues: false,
+                CorpusSeed + 100_000 + (int)character * 1009));
+            corpora.Add(BuildSpotCorpus(character, ultimateChaos: true, balancedValues: true,
+                CorpusSeed + 200_000 + (int)character * 1009));
+            corpora.Add(BuildSpotCorpus(character, ultimateChaos: true, balancedValues: false,
+                CorpusSeed + 300_000 + (int)character * 1009));
         }
-        finally
-        {
-            OperationRuntimeSpecCompiler.EnableLegacyEquivalenceAssertions = false;
-        }
+        return new(SchemaVersion, modVersion, CorpusSeed, catalogs, corpora);
     }
 
     private static BaselineCatalog BuildCatalog(GeneratedCharacter character, bool ultimateChaos)
@@ -124,7 +117,8 @@ internal static class RefactorBaselineAudit
                     index < recipe.TriggerOwners.Count && recipe.TriggerOwners[index] >= 0
                         ? new Dictionary<string, int> { ["triggerIndex"] = recipe.TriggerOwners[index] }
                         : new Dictionary<string, int>(),
-                    RequiresSingleTarget: atom.RequiresSingleTarget)).ToArray();
+                    RequiresSingleTarget: atom.RequiresSingleTarget,
+                    RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(atom), LocalizedText: atom.LocalizedText)).ToArray();
             var operations = sourceOperations.Select((operation, index) =>
                 ProjectOperation(operation, index, sourceOperations)).ToArray();
             return new BaselineRecipe(recipe.Id, recipe.ChineseTitle, recipe.EnglishTitle, recipe.Cost,
@@ -137,7 +131,7 @@ internal static class RefactorBaselineAudit
     private static BaselineCorpus BuildFullPool(GeneratedCharacter character, bool ultimateChaos,
         bool balancedValues, int seed)
     {
-        var rarities = PoolRarities(character);
+        var rarities = BuiltInPoolLayout.Rarities(character);
         var generator = new RandomCardGenerator(character, seed, ultimateChaos, balancedValues: balancedValues);
         var cards = rarities.Select(generator.Generate).ToArray();
         var repairRandom = new Random(seed ^ 0x5A17C0DE);
@@ -149,7 +143,7 @@ internal static class RefactorBaselineAudit
             throw new InvalidOperationException($"Baseline pool repair failed for {character}: {failure}");
         if (character != GeneratedCharacter.Colorless)
         {
-            var starting = cards.Take(character == GeneratedCharacter.Silent ? 12 : 10).ToArray();
+            var starting = cards.Take(BuiltInPoolLayout.BasicCountFor(character)).ToArray();
             if (!StartingPoolConstraintResolver.TryRepair(starting, generator, repairRandom, 0, 0, 20_000,
                     out failure))
                 throw new InvalidOperationException($"Baseline starter repair failed for {character}: {failure}");
@@ -174,20 +168,8 @@ internal static class RefactorBaselineAudit
             cards.Select((card, index) => ProjectCard(index, card)).ToArray());
     }
 
-    private static GeneratedRarity[] PoolRarities(GeneratedCharacter character) =>
-        character == GeneratedCharacter.Colorless
-            ? Enumerable.Repeat(GeneratedRarity.Uncommon, 31)
-                .Concat(Enumerable.Repeat(GeneratedRarity.Rare, 21)).ToArray()
-            : Enumerable.Repeat(GeneratedRarity.Basic, character == GeneratedCharacter.Silent ? 12 : 10)
-                .Concat(Enumerable.Repeat(GeneratedRarity.Common, 20))
-                .Concat(Enumerable.Repeat(GeneratedRarity.Uncommon, 35))
-                .Concat(Enumerable.Repeat(GeneratedRarity.Rare, 25))
-                .Concat(Enumerable.Repeat(GeneratedRarity.Ancient, 2)).ToArray();
-
     private static BaselineCard ProjectCard(int index, GeneratedCard card)
     {
-        CardNameGenerator.ValidateLegacyRelationEquivalence(
-            CharacterComponentCatalogs.Get(card.Character, card.UnifiedChaos), card.Operations);
         var budgetCost = card.Tags.Contains(CardTag.Sly)
             ? SlyKeywordTuning.ValidationTemplateCost(card.Cost, card.StarCost, card.HasStarCostX,
                 card.Rarity, card.Type, card.Tags, card.Operations)
@@ -215,16 +197,12 @@ internal static class RefactorBaselineAudit
     private static BaselineOperation ProjectOperation(GeneratorOperation operation, int index,
         IReadOnlyList<GeneratorOperation> operations)
     {
-        var atom = new ComponentAtom(operation.Template, operation.Scope, operation.ChineseText,
-            operation.RequiresSingleTarget, CardReferenceRequirement.None);
+        var spec = OperationRuntimeSpecCompiler.GetOrCompile(operation);
+        var atom = new ComponentAtom(operation.Template, operation.Scope, string.Empty,
+            operation.RequiresSingleTarget, CardReferenceRequirement.None) { RuntimeSpec = spec };
         var condition = EffectBalanceModel.IsCondition(atom);
-        // The frozen 0.2.118 artifact intentionally records its historical text-shaped field key. Production
-        // generation now uses RuntimeSpec structural keys; retaining this projection keeps the comparison file
-        // byte-for-byte comparable instead of turning an audit-format migration into a gameplay difference.
-        var baselineFieldKey = $"{NumericTextSchema.Family(operation.Template)}|"
-            + NumericTextSchema.Fields(operation.ChineseText);
         return new(index, operation.Template, NumericTextSchema.Family(operation.Template),
-            baselineFieldKey, operation.Scope, operation.ChineseText,
+            CardEffectRules.FieldKey(operation), operation.Scope, operation.ChineseText,
             EnglishCardDescriptionRenderer.OperationText(operation),
             operation.Parameters.OrderBy(entry => entry.Key, StringComparer.Ordinal)
                 .Select(entry => new BaselineParameter(entry.Key, entry.Value)).ToArray(),

@@ -34,8 +34,16 @@ foreach(var template in new[]{"R:PlaySelectedSkillMultipleTimes","D:AutoPlayRand
         throw new Exception($"{template}: higher budget does not increase play counts");
 }
 Console.WriteLine("Numeric center regressions passed: no double cadence/host division; intrinsic high counts remain priced; autoplay counts scale with budget.");
-var thresholdAtom=CharacterComponentCatalogs.Get(GeneratedCharacter.Ironclad).Atoms.First(atom =>
-    OperationRuntimeSpecCompiler.GetOrCompile(atom) is {Opcode:"modify_block", Variant:"strength_scaled"});
+// The native source was reworked in v0.114. This semantic shape still exists in older saved cards and
+// must not use a reward coefficient as its strength threshold.
+var thresholdAtom = new ComponentAtom("M:base", OperationScope.Modifier,
+    "", false, CardReferenceRequirement.None)
+{
+    RuntimeSpec = new OperationRuntimeSpec(OperationRuntimeSpec.CurrentSchemaVersion, "modify_block",
+        "strength_scaled", "self", "none", "none", "any", [],
+        [new RuntimeValueSlot("strength_interval", 1, Upgradable: false),
+            new RuntimeValueSlot("block_per_interval", 5)])
+};
 object[] thresholdArguments=[thresholdAtom,new[]{host},1900d,0];
 if((bool)centerMethod.Invoke(null,thresholdArguments)!)
     throw new Exception("A reward coefficient was substituted into a threshold slot");
@@ -66,6 +74,29 @@ if(!(bool)scaleMethod.Invoke(null,[bonusPackage,0.96d,false,GeneratedCharacter.R
     || OperationRuntimeSpecCompiler.PrimaryStaticLiteralValue(bonusPackage[0],0)!=9)
     throw new Exception("Stalled rounding did not choose the single closest-valued step");
 Console.WriteLine("Discrete fitting regressions passed: two free plays survive mild correction; stalled fit adjusts one cheapest step rather than every coefficient.");
+var curseCost = typeof(ComponentAssemblyGenerator).GetMethod("TryApplyCurseCosts",
+    BindingFlags.NonPublic | BindingFlags.Static)!;
+var retainFixture = new GeneratedCard(0, GeneratedCardType.Attack, TargetMode.SingleEnemy, GeneratedRarity.Uncommon,
+    host.ChineseText, [], [host with { RequiresSingleTarget = true }],
+    EnglishDescription: EnglishCardDescriptionRenderer.Render([host]), Character: GeneratedCharacter.Regent,
+    StarCost: 1, UnifiedChaos: true,
+    Upgrade: new CardUpgradePlan(0, [new(CardUpgradeKind.GrantRetain)], "", [CardTag.Retain], ""));
+CardTemplateValidator.Validate(retainFixture);
+if ((bool)curseCost.Invoke(null, [retainFixture, false, true, false, null])!
+    || !(bool)curseCost.Invoke(null, [retainFixture, false, false, false, null])!)
+    throw new InvalidOperationException("A curse discount cannot make a Retain upgrade free.");
+var retainEnergyFixture = retainFixture with
+{
+    Cost = 1, StarCost = -1, Upgrade = retainFixture.Upgrade! with { UpgradedCost = 1 }
+};
+if ((bool)curseCost.Invoke(null, [retainEnergyFixture, true, false, false, null])!
+    || !(bool)curseCost.Invoke(null, [retainEnergyFixture, false, false, false, null])!)
+    throw new InvalidOperationException("The original Energy-only shell must also keep its Retain upgrade legal.");
+var damageUpgrade = new CardUpgradePlan(0, [new(CardUpgradeKind.IncreaseNumber, 0, 1)], "", [], "");
+object[] starDiscountArgs = [retainFixture with { Upgrade = damageUpgrade }, false, true, false, null!];
+if (!(bool)curseCost.Invoke(null, starDiscountArgs)! || starDiscountArgs[4] is not GeneratedCard { StarCost: -1 })
+    throw new InvalidOperationException("A legal last-Star discount should remove the printed Star cost.");
+Console.WriteLine("Curse discount regressions passed: Energy/Star Retain constraints and legal last-Star removal.");
 if(args.Contains("--regression")) return;
 var samples = args.Length > 0 ? int.Parse(args[0]) : 400;
 var watched = new HashSet<string>(StringComparer.Ordinal) {

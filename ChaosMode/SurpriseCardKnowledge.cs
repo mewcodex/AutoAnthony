@@ -4,7 +4,6 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
-using MegaCrit.Sts2.Core.Logging;
 
 namespace AutoAnthony;
 
@@ -122,7 +121,7 @@ internal static class SurpriseCardKnowledge
         if (envelope.OwnerNetId.HasValue && LocalContext.NetId.HasValue
                                              && envelope.OwnerNetId != LocalContext.NetId)
         {
-            Log.Info("[AutoAnthony] Ignored another multiplayer participant's Surprise knowledge payload.");
+            ChaosDiagnostics.Trace("[AutoAnthony] Ignored another multiplayer participant's Surprise knowledge payload.");
             return new HashSet<string>(StringComparer.Ordinal);
         }
         return new HashSet<string>(envelope.Cards ?? [], StringComparer.Ordinal);
@@ -134,16 +133,13 @@ internal static class SurpriseCardKnowledge
             || SaveManager.Instance?.Progress.DiscoveredCards is not ISet<ModelId> discovered)
             return;
 
-        var removed = 0;
         foreach (var type in ChaosRunDefinitions.SupportedPools
                      .SelectMany(ChaosCardRegistry.TypesFor)
                      .Distinct())
         {
             var id = ModelDb.GetId(type);
-            if (!known.Contains(id.Entry) && discovered.Remove(id)) removed++;
+            if (!known.Contains(id.Entry)) discovered.Remove(id);
         }
-        if (removed > 0)
-            Log.Info($"[AutoAnthony] Removed {removed} generated card-library discoveries that came only from concealed acquisition candidates.");
     }
 
     internal static void RecordSuccessfulAdds(IReadOnlyList<CardPileAddResult> results)

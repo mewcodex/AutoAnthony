@@ -21,6 +21,19 @@ public sealed record OperationLocalizedText(string ChineseTemplate, string? Engl
     IReadOnlyList<OperationTextSlot>? TextSlots = null)
 {
     public static OperationLocalizedText ScaledSummonX { get; } = new("召唤[[amount:scaled_x]]。", "Summon [[amount:scaled_x]].");
+    internal static OperationLocalizedText HandCardSelection { get; } =
+        new("选择手牌中的一张牌。", "Choose a card in your hand.");
+    internal static OperationLocalizedText HandAttackSelection { get; } =
+        new("选择手牌中的一张攻击牌。", "Choose an Attack in your hand.");
+    internal const string MultiDrawSkillConditionZh = "如果抽到的牌中有技能牌";
+    internal const string MultiDrawSkillConditionEn = "If you drew a Skill";
+    internal static OperationLocalizedText DrawAndBlockIfAnySkill { get; } =
+        new($"抽[[draw]]张牌。{MultiDrawSkillConditionZh}，则获得[[block]]点格挡。",
+            $"Draw [[draw]] cards. {MultiDrawSkillConditionEn}, gain [[block]] Block.");
+
+    internal static bool DrawCanBeMultiple(OperationRuntimeSpec spec) =>
+        spec.Values.FirstOrDefault(value => value.Id == "draw") is { } draw
+        && (draw.Source != "fixed" || draw.BaseValue + draw.Offset > 1);
     private static readonly Regex Placeholder = new(@"\[\[(?<id>[a-z0-9_]+)(?::(?<format>[a-z_]+))?\]\]",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -373,6 +386,7 @@ public static class ComponentLocalizationApi
         ArgumentNullException.ThrowIfNull(localizedText);
         ArgumentNullException.ThrowIfNull(runtimeSpec);
         localizedText.Validate(runtimeSpec);
+        lock (ComponentApi.RegistrationGate)
         lock (Sync)
         {
             if (ComponentApi.RegistrationsFrozen)
@@ -396,7 +410,7 @@ public static class ComponentLocalizationApi
             {
                 ValidateId(value.Id);
                 value.Text.Validate(value.RuntimeSpec);
-                if (Values.TryGetValue(value.Id, out var existing) && existing != value.Text)
+                if (Values.TryGetValue(value.Id, out var existing) && !SameContent(existing, value.Text))
                     throw new InvalidOperationException(
                         $"Localization '{value.Id}' is already registered with different templates.");
             }
@@ -437,13 +451,17 @@ public static class ComponentLocalizationApi
     {
         if (Values.TryGetValue(localizationId, out var existing))
         {
-            if (existing != localizedText)
+            if (!SameContent(existing, localizedText))
                 throw new InvalidOperationException(
                     $"Localization '{localizationId}' is already registered with different templates.");
             return;
         }
         Values.Add(localizationId, localizedText);
     }
+
+    private static bool SameContent(OperationLocalizedText left, OperationLocalizedText right) =>
+        left.ChineseTemplate == right.ChineseTemplate && left.EnglishTemplate == right.EnglishTemplate
+        && (left.TextSlots ?? []).SequenceEqual(right.TextSlots ?? []);
 
     private static void EnsureBuiltInCatalogLoaded(string localizationId)
     {

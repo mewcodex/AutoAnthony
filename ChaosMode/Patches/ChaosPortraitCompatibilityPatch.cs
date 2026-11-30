@@ -39,6 +39,7 @@ internal static class ChaosDirectPortraitCompatibilityPatch
     private static void Postfix(NCard __instance)
     {
         if (__instance.Model is not ChaosCardModel card
+            || !ChaosPortraitCompatibility.HasDirectTextureAdapters
             || !ChaosPortraitCompatibility.TryResolveDirectTexture(card.EffectivePortraitDefinition, out var texture))
             return;
 

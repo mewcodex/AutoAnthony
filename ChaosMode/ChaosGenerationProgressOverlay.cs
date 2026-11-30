@@ -40,7 +40,7 @@ internal sealed class ChaosGenerationProgressOverlay : IDisposable
                 _host = CreateHost();
                 transition.AddChild(_host);
                 transition.MoveChild(_host, transition.GetChildCount() - 1);
-                Log.Info($"[AutoAnthony] Card-pool generation progress attached to GameTransitionRect ({_total} cards).");
+                ChaosDiagnostics.Trace($"[AutoAnthony] Card-pool generation progress attached to GameTransitionRect ({_total} cards).");
             }
             else
             {
@@ -52,7 +52,7 @@ internal sealed class ChaosGenerationProgressOverlay : IDisposable
                 _host = CreateHost();
                 _layer.AddChild(_host);
                 root.AddChild(_layer);
-                Log.Info($"[AutoAnthony] Card-pool generation progress attached to the root viewport ({_total} cards).");
+                ChaosDiagnostics.Trace($"[AutoAnthony] Card-pool generation progress attached to the root viewport ({_total} cards).");
             }
 
             var backdrop = new ColorRect

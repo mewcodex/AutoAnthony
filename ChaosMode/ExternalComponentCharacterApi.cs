@@ -23,6 +23,7 @@ public sealed record ExternalComponentCharacterRegistration(
 /// registration deliberately remains unchanged for binary compatibility. Registering this companion object lets
 /// AutoAnthony reconstruct the owning mod's concrete card type when a persistent Power fires later, and exposes
 /// the active generated pool to vanilla events without either mod patching AutoAnthony's private methods.
+/// Slot types are captured at registration and must have distinct native card IDs. Run and pool callbacks stay live.
 /// </summary>
 public sealed record ExternalComponentCharacterRuntimeRegistration(
     string ProfileId,
@@ -50,13 +51,19 @@ public interface IExternalAncientRelicAdapter
 public static class ExternalComponentCharacterApi
 {
     public const int ApiVersion = 4;
+    private sealed record RuntimeHost(
+        ExternalComponentCharacterRuntimeRegistration Registration,
+        ModelId[] SlotIds,
+        Dictionary<ModelId, int> SlotsById);
+
     private static readonly object Sync = new();
     private static readonly Dictionary<string, ExternalComponentCharacterRegistration> Registrations =
         new(StringComparer.Ordinal);
     private static readonly Dictionary<string, IReadOnlyList<ChaosCardDefinition>> Definitions =
         new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, ExternalComponentCharacterRuntimeRegistration> RuntimeHosts =
+    private static readonly Dictionary<string, RuntimeHost> RuntimeHosts =
         new(StringComparer.Ordinal);
+    private static IReadOnlyList<ExternalComponentCharacterRuntimeRegistration> _registeredRuntimeHosts = [];
     private static bool _registrationsFrozen;
 
     public static void Register(ExternalComponentCharacterRegistration registration)
@@ -100,18 +107,27 @@ public static class ExternalComponentCharacterApi
             throw new ArgumentOutOfRangeException(nameof(registration.CardCount),
                 "An external character runtime host must expose at least one card slot.");
 
-        // Resolve the types during initialization, before mutating the registry. This catches incomplete slot
-        // tables atomically while avoiding ModelDb/card construction before the database is ready.
-        for (var slot = 0; slot < registration.CardCount; slot++)
+        // Capture native identities before publishing the host. Computing an ID does not construct a model.
+        var slotTypes = new Type[registration.CardCount];
+        var slotIds = new ModelId[slotTypes.Length];
+        var slotsById = new Dictionary<ModelId, int>(slotTypes.Length);
+        for (var slot = 0; slot < slotTypes.Length; slot++)
         {
             var cardType = registration.CardTypeForSlot(slot)
                            ?? throw new ArgumentException($"External slot {slot} returned no card type.",
                                nameof(registration));
-            if (!typeof(ExternalChaosCardModel).IsAssignableFrom(cardType) || cardType.IsAbstract)
+            if (!typeof(ExternalChaosCardModel).IsAssignableFrom(cardType) || cardType.IsAbstract
+                || cardType.ContainsGenericParameters)
                 throw new ArgumentException(
                     $"External slot {slot} type '{cardType.FullName}' must be a concrete ExternalChaosCardModel.",
                     nameof(registration));
+            var id = ModelDb.GetId(cardType);
+            if (!slotsById.TryAdd(id, slot))
+                throw new ArgumentException($"External slot {slot} reuses native card ID '{id}'.", nameof(registration));
+            slotTypes[slot] = cardType;
+            slotIds[slot] = id;
         }
+        var host = new RuntimeHost(registration with { CardTypeForSlot = slot => slotTypes[slot] }, slotIds, slotsById);
 
         lock (Sync)
         {
@@ -119,9 +135,11 @@ public static class ExternalComponentCharacterApi
             if (_registrationsFrozen)
                 throw new InvalidOperationException(
                     "External runtime registration must finish before definitions are installed or read.");
-            if (!RuntimeHosts.TryAdd(registration.ProfileId, registration))
+            if (!RuntimeHosts.TryAdd(registration.ProfileId, host))
                 throw new InvalidOperationException(
                     $"External component runtime host '{registration.ProfileId}' is already registered.");
+            _registeredRuntimeHosts = Array.AsReadOnly(RuntimeHosts.Values.Select(value => value.Registration)
+                .OrderBy(value => value.ProfileId, StringComparer.Ordinal).ToArray());
         }
     }
 
@@ -130,7 +148,7 @@ public static class ExternalComponentCharacterApi
         get
         {
             lock (Sync)
-                return RuntimeHosts.Values.OrderBy(value => value.ProfileId, StringComparer.Ordinal).ToArray();
+                return _registeredRuntimeHosts;
         }
     }
 
@@ -154,9 +172,7 @@ public static class ExternalComponentCharacterApi
     public static bool TryGetActiveProfile(Player player, out string profileId)
     {
         ArgumentNullException.ThrowIfNull(player);
-        ExternalComponentCharacterRuntimeRegistration[] hosts;
-        lock (Sync) hosts = RuntimeHosts.Values.ToArray();
-        foreach (var host in hosts.OrderBy(value => value.ProfileId, StringComparer.Ordinal))
+        foreach (var host in RegisteredRuntimeHosts)
         {
             try
             {
@@ -183,9 +199,9 @@ public static class ExternalComponentCharacterApi
     /// <summary>Returns active external generated pools in stable profile-ID order.</summary>
     public static IReadOnlyList<CardPoolModel> GetActiveCardPools()
     {
-        ExternalComponentCharacterRuntimeRegistration[] hosts;
-        lock (Sync) hosts = RuntimeHosts.Values.OrderBy(value => value.ProfileId, StringComparer.Ordinal).ToArray();
-        var pools = new List<CardPoolModel>(hosts.Length);
+        var hosts = RegisteredRuntimeHosts;
+        if (hosts.Count == 0) return [];
+        var pools = new List<CardPoolModel>(hosts.Count);
         foreach (var host in hosts)
         {
             // Do not execute another mod's delegates while holding the registry lock.
@@ -210,10 +226,10 @@ public static class ExternalComponentCharacterApi
         {
             var registration = GetRegistrationLocked(profileId);
             if (RuntimeHosts.TryGetValue(profileId, out var runtimeHost)
-                && materialized.Length != runtimeHost.CardCount)
+                && materialized.Length != runtimeHost.SlotIds.Length)
                 throw new ArgumentException(
                     $"External definitions for '{profileId}' contain {materialized.Length} slots; "
-                    + $"the runtime host declared {runtimeHost.CardCount}.", nameof(definitions));
+                    + $"the runtime host declared {runtimeHost.SlotIds.Length}.", nameof(definitions));
             if (materialized.Length == 0)
                 throw new ArgumentException("At least one external generated-card definition is required.",
                     nameof(definitions));
@@ -235,7 +251,7 @@ public static class ExternalComponentCharacterApi
                 foreach (var spec in definition.RuntimeSpecs) spec.Validate();
             }
             _registrationsFrozen = true;
-            Definitions[profileId] = materialized;
+            Definitions[profileId] = Array.AsReadOnly(materialized);
         }
     }
 
@@ -278,16 +294,12 @@ public static class ExternalComponentCharacterApi
     {
         if (source is not ExternalChaosCardModel external) return false;
         card = OperationRuntimeSpecCompiler.Attach(card);
-        ExternalComponentCharacterRuntimeRegistration host;
-        int slot;
         lock (Sync)
         {
-            if (!RuntimeHosts.TryGetValue(external.ExternalProfileId, out host!)
-                || !Definitions.TryGetValue(external.ExternalProfileId, out var definitions))
+            if (!RuntimeHosts.TryGetValue(external.ExternalProfileId, out var host)
+                || !Definitions.TryGetValue(external.ExternalProfileId, out var definitions)
+                || !host.SlotsById.TryGetValue(source.Id, out var slot))
                 return false;
-            slot = Enumerable.Range(0, host.CardCount).FirstOrDefault(index =>
-                ModelDb.GetId(host.CardTypeForSlot(index)) == source.Id, -1);
-            if (slot < 0 || (uint)slot >= (uint)definitions.Count) return false;
             var updated = definitions.ToArray();
             updated[slot] = updated[slot] with
             {
@@ -297,8 +309,7 @@ public static class ExternalComponentCharacterApi
             };
             Definitions[external.ExternalProfileId] = Array.AsReadOnly(updated);
         }
-        ChaosRunDefinitions.ResetCanonicalCardCaches(
-            Enumerable.Range(0, host.CardCount).Select(host.CardTypeForSlot));
+        ChaosRunDefinitions.ResetCanonicalCardCaches([source.GetType()]);
         ChaosPoolSnapshot.ClearRunPayloadCache();
         return true;
     }
@@ -321,9 +332,9 @@ public static class ExternalComponentCharacterApi
     internal static bool TryCreateTriggeredCard(string profileId, int slot, ICombatState combatState, Player owner,
         out ChaosCardModel? card)
     {
-        ExternalComponentCharacterRuntimeRegistration? host;
+        RuntimeHost? host;
         lock (Sync) RuntimeHosts.TryGetValue(profileId, out host);
-        if (host is null || (uint)slot >= (uint)host.CardCount)
+        if (host is null || (uint)slot >= (uint)host.SlotIds.Length)
         {
             card = null;
             return false;
@@ -331,9 +342,8 @@ public static class ExternalComponentCharacterApi
 
         try
         {
-            var cardType = host.CardTypeForSlot(slot);
-            var canonical = ModelDb.GetById<CardModel>(ModelDb.GetId(cardType));
-            card = combatState.CreateCard(canonical, owner) as ChaosCardModel;
+            var canonical = ModelDb.GetById<ExternalChaosCardModel>(host.SlotIds[slot]);
+            card = (ChaosCardModel)ChaosCardMaterializer.Create(canonical, owner, combat: combatState);
             return card is not null;
         }
         catch (Exception exception)
@@ -344,11 +354,10 @@ public static class ExternalComponentCharacterApi
         }
     }
 
-    internal static ChaosCardModel CreateCardHost(string profileId, Player owner, bool forCombat)
+    internal static ExternalChaosCardModel GetCanonicalCardHost(string profileId)
     {
         ValidateId(profileId, nameof(profileId));
-        ArgumentNullException.ThrowIfNull(owner);
-        ExternalComponentCharacterRuntimeRegistration host;
+        RuntimeHost host;
         lock (Sync)
         {
             _ = GetRegistrationLocked(profileId);
@@ -357,22 +366,14 @@ public static class ExternalComponentCharacterApi
                 : throw new InvalidOperationException(
                     $"External component profile '{profileId}' has no runtime card host.");
         }
-        var cardType = host.CardTypeForSlot(0);
-        var canonical = ModelDb.GetById<CardModel>(ModelDb.GetId(cardType));
-        var card = forCombat
-            ? (owner.Creature?.CombatState
-               ?? throw new InvalidOperationException("The player is not in an active combat."))
-                .CreateCard(canonical, owner) as ChaosCardModel
-            : owner.RunState.CreateCard(canonical, owner) as ChaosCardModel;
-        return card ?? throw new InvalidOperationException(
-            $"External component profile '{profileId}' did not create a ChaosCardModel host.");
+        return ModelDb.GetById<ExternalChaosCardModel>(host.SlotIds[0]);
     }
 
     internal static bool IsExternalRunActive(CardModel? card)
     {
         if (card is not ExternalChaosCardModel external) return false;
         ExternalComponentCharacterRuntimeRegistration? host;
-        lock (Sync) RuntimeHosts.TryGetValue(external.ExternalProfileId, out host);
+        lock (Sync) host = RuntimeHosts.GetValueOrDefault(external.ExternalProfileId)?.Registration;
         if (host is null) return false;
         try
         {

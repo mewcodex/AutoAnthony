@@ -67,7 +67,12 @@ AbstractModel Canonical(Type type)
 foreach (var type in native.GetTypes().Concat(aa.GetTypes()).Where(type => !type.IsAbstract && !type.ContainsGenericParameters
     && (type.IsSubclassOf(typeof(CardModel)) || type.IsSubclassOf(typeof(CardPoolModel)) || type.IsSubclassOf(typeof(CharacterModel)))))
     Canonical(type);
-var defs = (IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "Definitions").GetValue(null)!;
+var defs = (IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "InstalledPools").GetValue(null)!;
+var installedPoolType = AccessTools.Inner(typeof(ChaosRunDefinitions), "InstalledPool");
+var liveOptionsType = AccessTools.Inner(typeof(ChaosPoolSnapshot), "LiveRunOptions");
+var liveOptions = Activator.CreateInstance(liveOptionsType, [false, false, true, true, false, false, false])!;
+object Pool(IReadOnlyList<ChaosCardDefinition> cards) =>
+    Activator.CreateInstance(installedPoolType, [string.Empty, liveOptions, cards])!;
 foreach (var character in Enum.GetValues<GeneratedCharacter>())
 {
     var count = ChaosRunDefinitions.CountFor(character);
@@ -77,11 +82,7 @@ foreach (var character in Enum.GetValues<GeneratedCharacter>())
             slot < basic ? GeneratedRarity.Basic : slot >= count - 2 && character != GeneratedCharacter.Colorless
                 ? GeneratedRarity.Ancient : GeneratedRarity.Common,
             "", [], [], Character: character), "", "", "", "", "")).ToArray();
-    defs[character] = cards;
-    foreach (var (field, value) in new[] { ("DefinitionUltimateModes", false), ("DefinitionBalancedValueModes", true),
-                 ("DefinitionNumericRandomModes", false), ("DefinitionReplaceStartingCardsModes", true),
-                 ("DefinitionPreserveOriginalCardsModes", false) })
-        ((IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), field).GetValue(null)!)[character] = value;
+    defs[character] = Pool(cards);
 }
 void Check(bool result, string message)
 {
@@ -155,19 +156,19 @@ if (args.Contains("--generate"))
     if (ritsu is not null)
         AccessTools.Property(ritsu.GetType("STS2RitsuLib.Content.ModContentRegistry", true)!, "IsFrozen").SetValue(null, true);
     var actual = new List<ChaosCardDefinition>();
+    var currentPools = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
     foreach (var character in Enum.GetValues<GeneratedCharacter>())
     {
         var generated = (IReadOnlyList<ChaosCardDefinition>)AccessTools.Method(typeof(ChaosRunDefinitions), "GenerateDefinitions")
             .Invoke(null, [character, "LIBRARY_COMPATIBILITY_20261030", false, true, false, true, null])!;
         Check(generated.Count == ChaosRunDefinitions.CountFor(character), $"{character} actually generates a complete balanced pool");
         actual.AddRange(generated);
-        defs[character] = generated;
+        defs[character] = Pool(generated);
+        currentPools.Add(character, generated);
     }
     Console.WriteLine("GENERATION_DIGEST " + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(actual)))));
     // v0.113 adds one Colorless Rare at the end. Reproduce the previous complete snapshot shape and verify
     // selective recovery preserves every old card rather than silently replacing its saved gameplay definition.
-    var currentPools = Enum.GetValues<GeneratedCharacter>().ToDictionary(character => character,
-        character => (IReadOnlyList<ChaosCardDefinition>)defs[character]!);
     var previousPools = currentPools.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<ChaosCardDefinition>)
         (pair.Key == GeneratedCharacter.Colorless ? pair.Value.Take(52).ToArray() : pair.Value.ToArray()));
     GeneratorOperation Legacy(string template, OperationScope scope, string chinese, string english)

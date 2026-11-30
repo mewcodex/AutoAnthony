@@ -40,8 +40,8 @@ internal static class PercentageValueTuning
             // Lethality: 50% of an ordinary 10-Damage first Attack, repeated for about three active turns.
             // The linked trigger supplies the 3x cadence, so this atomic modifier is 500 before linkage.
             ("modify_damage", "triggered_attack_percentage", _) => 10,
-            ("apply_power", "honing", _) => 150,
-            ("apply_power", "serrated_arrows", _) => 55,
+            ("apply_power", "honing", _) => 115,
+            ("apply_power", "serrated_arrows", _) => 50,
             ("apply_power", "dislike_you", _) => 12,
             _ => 0
         };

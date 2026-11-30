@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -11,8 +12,13 @@ internal enum NativeComponentRole { Unlinked, AbilityFoundation, AbilityPayoff, 
 /// Assembles cards from a character's complete component catalog. Native card rows provide component and legality
 /// samples only; this class never selects or returns a native-card preset.
 /// </summary>
-public sealed class ComponentAssemblyGenerator
+public sealed partial class ComponentAssemblyGenerator
 {
+    // The standalone generator implements these hooks. Game builds omit the calls and their arguments.
+    static partial void AuditAssembly(IReadOnlyList<GeneratorOperation> operations, string stage);
+    static partial void AuditFallback(GeneratedCard card, Func<GeneratedCard, bool>? accept);
+    static partial void AuditAssemblyValidationFailure(IReadOnlyList<GeneratorOperation> operations, Exception error);
+
     private const int AssemblyAttemptsPerShell = 64;
     private const int ShellRerollLimit = 4;
     // Pool repair predicates commonly constrain card type, resource class and one combat role at once. Repeating
@@ -26,8 +32,24 @@ public sealed class ComponentAssemblyGenerator
     internal const double BalancedUpperBoundMultiplier = 1.15d;
     private sealed record ShellFrequencyIndex(
         IReadOnlyDictionary<GeneratedRarity, int> RecipeCountsByRarity,
+        IReadOnlyDictionary<GeneratedRarity, int> MinimumEffectCountsByRarity,
         IReadOnlyDictionary<(GeneratedRarity Rarity, CardTag Tag), int> TagCountsByRarity,
-        IReadOnlyDictionary<(GeneratedRarity Rarity, string KeywordId), int> CustomKeywordCountsByRarity);
+        IReadOnlyDictionary<(GeneratedRarity Rarity, string KeywordId), int> CustomKeywordCountsByRarity,
+        IReadOnlyDictionary<GeneratedRarity, ShellSampleTable> SampleTables);
+
+    private sealed record ShellSampleTable(int RarityCount, int EnergyXCount,
+        WeightedShells FixedEnergy, WeightedShells EnergyX);
+
+    private sealed class WeightedShells(IroncladCardRecipe[] recipes, long[] cumulativeWeights)
+    {
+        internal IroncladCardRecipe Sample(Random random)
+        {
+            if (cumulativeWeights.Length == 0)
+                throw new InvalidOperationException("随机权重总和必须为正数。");
+            var index = Array.BinarySearch(cumulativeWeights, random.NextInt64(cumulativeWeights[^1]) + 1);
+            return recipes[index < 0 ? ~index : index];
+        }
+    }
     private sealed class ReusableFamilyGroup(string key) : List<ComponentAtom>, IGrouping<string, ComponentAtom>
     {
         public string Key { get; } = key;
@@ -38,8 +60,9 @@ public sealed class ComponentAssemblyGenerator
         int? DerivativeEnchantmentAmount,
         string? OrbSourceId,
         string? OrbOutputId);
-    private static readonly Dictionary<string, ShellFrequencyIndex> ShellFrequencyIndexes = new(StringComparer.Ordinal);
-    private static readonly object ShellFrequencyIndexLock = new();
+    private static readonly ConditionalWeakTable<IComponentCatalog, ShellFrequencyIndex> ShellFrequencyIndexes = new();
+    private static readonly ConditionalWeakTable<IComponentCatalog, ShootSamplingIndex> ShootSamplingIndexes = new();
+    private sealed record ShootSamplingIndex(ComponentAtom? Modifier, IReadOnlyDictionary<GeneratedRarity, double> Chance);
     private readonly Random _random;
     private readonly IComponentCatalog _catalog;
     private readonly IComponentCatalog _componentCatalog;
@@ -56,6 +79,8 @@ public sealed class ComponentAssemblyGenerator
     private readonly IReadOnlyDictionary<GeneratedRarity, int> _minimumEffectCountsByRarity;
     private readonly IReadOnlyDictionary<(GeneratedRarity Rarity, CardTag Tag), int> _tagCountsByRarity;
     private readonly IReadOnlyDictionary<(GeneratedRarity Rarity, string KeywordId), int> _customKeywordCountsByRarity;
+    private readonly IReadOnlyDictionary<GeneratedRarity, ShellSampleTable> _shellSampleTables;
+    private readonly ShootSamplingIndex _shootSampling;
     private readonly Dictionary<string, ReusableFamilyGroup> _familyGroupsByKey = new(StringComparer.Ordinal);
     private readonly List<ReusableFamilyGroup> _activeFamilyGroups = [];
     private readonly List<ComponentAtom> _compatibleCandidates = [];
@@ -101,13 +126,13 @@ public sealed class ComponentAssemblyGenerator
         _valuePolicy = profile.ValuePolicy;
         _keywordPolicy = profile.KeywordPolicy;
         _profileId = profileRegistrationId ?? profile.Id;
-        var index = GetShellFrequencyIndex(profile.Id, _catalog);
+        var index = ShellFrequencyIndexes.GetValue(_catalog, CreateShellFrequencyIndex);
         _recipeCountsByRarity = index.RecipeCountsByRarity;
-        _minimumEffectCountsByRarity = _catalog.Recipes
-            .GroupBy(recipe => recipe.OriginalRarity)
-            .ToDictionary(group => group.Key, group => group.Min(recipe => recipe.Atoms.Count));
+        _minimumEffectCountsByRarity = index.MinimumEffectCountsByRarity;
         _tagCountsByRarity = index.TagCountsByRarity;
         _customKeywordCountsByRarity = index.CustomKeywordCountsByRarity;
+        _shellSampleTables = index.SampleTables;
+        _shootSampling = ShootSamplingIndexes.GetValue(_componentCatalog, CreateShootSamplingIndex);
         _frequencyTracker = frequencyTracker
             ?? profile.CreateOccurrencePolicy();
         _usedChineseNames = usedChineseNames;
@@ -117,25 +142,58 @@ public sealed class ComponentAssemblyGenerator
         _specialXMode = specialXMode;
     }
 
-    private static ShellFrequencyIndex GetShellFrequencyIndex(string profileId, IComponentCatalog catalog)
+    private static ShellFrequencyIndex CreateShellFrequencyIndex(IComponentCatalog catalog)
     {
-        lock (ShellFrequencyIndexLock)
+        var byRarity = catalog.Recipes.ToLookup(recipe => recipe.OriginalRarity);
+        var fixedEnergy = catalog.Recipes.Where(recipe => recipe.Cost != -1).ToArray();
+        var energyX = catalog.Recipes.Where(recipe => recipe.Cost == -1).ToArray();
+        return new ShellFrequencyIndex(
+            byRarity.ToDictionary(group => group.Key, group => group.Count()),
+            byRarity.ToDictionary(group => group.Key, group => group.Min(recipe => recipe.Atoms.Count)),
+            catalog.Recipes.SelectMany(recipe => recipe.Tags.Select(tag => (recipe.OriginalRarity, Tag: tag)))
+                .GroupBy(item => item).ToDictionary(group => group.Key, group => group.Count()),
+            catalog.Recipes.SelectMany(recipe => (recipe.CustomKeywords ?? []).Select(keywordId =>
+                    (recipe.OriginalRarity, KeywordId: keywordId)))
+                .GroupBy(item => item).ToDictionary(group => group.Key, group => group.Count()),
+            Enum.GetValues<GeneratedRarity>().ToDictionary(rarity => rarity, BuildSampleTable));
+
+        ShellSampleTable BuildSampleTable(GeneratedRarity rarity)
         {
-            if (ShellFrequencyIndexes.TryGetValue(profileId, out var existing)) return existing;
-            var created = new ShellFrequencyIndex(
-                catalog.Recipes.GroupBy(recipe => recipe.OriginalRarity)
-                    .ToDictionary(group => group.Key, group => group.Count()),
-                catalog.Recipes.SelectMany(recipe => recipe.Tags.Select(tag =>
-                        (recipe.OriginalRarity, Tag: tag)))
-                    .GroupBy(item => item)
-                    .ToDictionary(group => group.Key, group => group.Count()),
-                catalog.Recipes.SelectMany(recipe => (recipe.CustomKeywords ?? []).Select(keywordId =>
-                        (recipe.OriginalRarity, KeywordId: keywordId)))
-                    .GroupBy(item => item)
-                    .ToDictionary(group => group.Key, group => group.Count()));
-            ShellFrequencyIndexes[profileId] = created;
-            return created;
+            bool SameRarity(IroncladCardRecipe recipe) => recipe.OriginalRarity == rarity
+                || rarity == GeneratedRarity.Ancient && recipe.OriginalRarity == GeneratedRarity.Rare;
+            var fixedCount = fixedEnergy.Count(SameRarity);
+            var xCount = energyX.Count(SameRarity);
+            return new(fixedCount + xCount, xCount, Weigh(fixedEnergy, fixedCount), Weigh(energyX, xCount));
+
+            WeightedShells Weigh(IroncladCardRecipe[] recipes, int sameRarityCount)
+            {
+                // About 90% of shells come from the same native rarity. Keep every cross-rarity shell reachable.
+                var sameRarityWeight = sameRarityCount == 0 ? 1
+                    : Math.Max(1, (int)Math.Ceiling(9d * (recipes.Length - sameRarityCount) / sameRarityCount));
+                var cumulative = 0L;
+                var weights = recipes.Select(recipe => cumulative +=
+                    (SameRarity(recipe) ? sameRarityWeight : 1)
+                    * (rarity == GeneratedRarity.Basic && recipe.Type == GeneratedCardType.Power ? 25 : 100)).ToArray();
+                return new WeightedShells(recipes, weights);
+            }
         }
+    }
+
+    private static ShootSamplingIndex CreateShootSamplingIndex(IComponentCatalog catalog)
+    {
+        var modifier = catalog.Atoms.FirstOrDefault(FoolComponentRules.IsShootModifier);
+        var chances = new Dictionary<GeneratedRarity, double>();
+        if (modifier is not null)
+            foreach (var recipes in catalog.Recipes.GroupBy(recipe => CharacterComponentCatalogs.ComponentRarity(recipe.OriginalRarity)))
+            {
+                var eligible = recipes.Where(recipe => recipe.Type == GeneratedCardType.Attack
+                    && recipe.Target == TargetMode.SingleEnemy).Sum(CharacterComponentCatalogs.NativeOccurrenceWeight);
+                if (eligible == 0) continue;
+                var withShoot = recipes.Where(recipe => recipe.Atoms.Any(FoolComponentRules.IsShootModifier))
+                    .Sum(CharacterComponentCatalogs.NativeOccurrenceWeight);
+                chances.Add(recipes.Key, Math.Min(1d, withShoot / (double)eligible));
+            }
+        return new(modifier, chances);
     }
 
     public GeneratedCard Generate()
@@ -218,7 +276,7 @@ public sealed class ComponentAssemblyGenerator
                 lastFallbackFailure = error.Message;
                 continue;
             }
-            AssemblySurvivalAudit.RecordFallback(fallback, accept is null || accept(fallback));
+            AuditFallback(fallback, accept);
             if (TryFinalizeUniqueCard(fallback, ref duplicateFailures, accept, out var finalized)) return finalized;
         }
         throw new InvalidOperationException($"Could not produce a unique emergency fallback for {_character}/{rarity}. "
@@ -230,20 +288,13 @@ public sealed class ComponentAssemblyGenerator
         bool wantsNonBasicStarPayment, Func<GeneratedCard, bool>? accept,
         int assemblyAttemptLimit)
     {
-        var shoot = _componentCatalog.Atoms.FirstOrDefault(FoolComponentRules.IsShootModifier);
+        var shoot = _shootSampling.Modifier;
         // Select this exclusive shape once per shell, using native rarity/type coverage. Sampling the modifier
         // only after ordinary component selection made Rare Shoot cards vanish behind multi-effect assemblies.
-        var shootRecipes = _componentCatalog.Recipes.Where(recipe =>
-            CharacterComponentCatalogs.ComponentRarity(recipe.OriginalRarity)
-                == CharacterComponentCatalogs.ComponentRarity(rarity)).ToArray();
-        var eligibleShootShells = shootRecipes.Where(recipe => recipe.Type == GeneratedCardType.Attack
-            && recipe.Target == TargetMode.SingleEnemy).Sum(CharacterComponentCatalogs.NativeOccurrenceWeight);
         var wantsShoot = shoot is not null && shell.Type == GeneratedCardType.Attack
-            && shell.Target == TargetMode.SingleEnemy && eligibleShootShells > 0
-            && _random.NextDouble() < Math.Min(1d,
-                shootRecipes.Where(recipe => recipe.Atoms.Any(FoolComponentRules.IsShootModifier))
-                    .Sum(CharacterComponentCatalogs.NativeOccurrenceWeight)
-                / (double)eligibleShootShells);
+            && shell.Target == TargetMode.SingleEnemy
+            && _shootSampling.Chance.TryGetValue(CharacterComponentCatalogs.ComponentRarity(rarity), out var shootChance)
+            && _random.NextDouble() < shootChance;
         // Rejected assemblies are expected. Keep them in an iterative loop: rare shells with a very low legal
         // acceptance rate must not accumulate one stack frame per retry or keep the worker alive forever.
         for (var assemblyAttempt = 0; assemblyAttempt < assemblyAttemptLimit; assemblyAttempt++)
@@ -445,7 +496,7 @@ public sealed class ComponentAssemblyGenerator
         }
 
         // Always emit at least one operation, and always give a trigger an executable payoff.
-        AssemblySurvivalAudit.Record(operations, "01_assembled");
+        AuditAssembly(operations, "01_assembled");
         if (operations.LastOrDefault() is { } unfinishedDependency
             && CardEffectRules.IsDependencyPrefix(unfinishedDependency))
             continue;
@@ -469,7 +520,7 @@ public sealed class ComponentAssemblyGenerator
             ApplyOrbBudgetCompensation(operations, rarity, effectiveBudget);
 
         var hasExtremeLifecycleDownside = operations.Any(CardEffectRules.IsExtremeLifecycleDownside);
-        AssemblySurvivalAudit.Record(operations, "02_legal");
+        AuditAssembly(operations, "02_legal");
         if (!_unlockComponentRoles && hasExtremeLifecycleDownside && shell.Type == GeneratedCardType.Power
             && _character is GeneratedCharacter.Ironclad or GeneratedCharacter.Silent)
             continue;
@@ -503,7 +554,7 @@ public sealed class ComponentAssemblyGenerator
         if (!operations.Any(CardEffectRules.IsBeneficialEffect))
             continue;
         var hasVitalityEffect = operations.Any(CardEffectRules.IsHealingOrMaxHp);
-        AssemblySurvivalAudit.Record(operations, "03_shape");
+        AuditAssembly(operations, "03_shape");
         var hasRestrictedEffect = operations.Any(CardEffectRules.IsRestrictedEffect);
         if (!CardEffectRules.HasNoRestrictedSelfCopyAssembly(operations))
             continue;
@@ -583,7 +634,7 @@ public sealed class ComponentAssemblyGenerator
         EnforceBasicDelayedPayoffFloor(operations, rarity, finalEffectiveCostTier);
         if (!RaisePurePositiveCostDrawFloor(operations, finalEffectiveCostForFloor))
             continue;
-        AssemblySurvivalAudit.Record(operations, "04_pre_floor");
+        AuditAssembly(operations, "04_pre_floor");
         if (!exactNativeAssembly
             && !RaiseNumericRewardsToTopRarityFloor(operations, rarity, finalEffectiveCostForFloor,
                 _character, _unlockComponentRoles, finalType, tags))
@@ -594,14 +645,14 @@ public sealed class ComponentAssemblyGenerator
             && !ApplySingleEffectAncientBonus(operations))
             continue;
         var hasFinalPrintedResourceCost = templateFinalCost != 0 || finalStarCost > 0 || hasStarCostX;
-        AssemblySurvivalAudit.Record(operations, "05_pre_envelope");
+        AuditAssembly(operations, "05_pre_envelope");
         if (!exactNativeEffectAssembly
             && !ApplyWholeCardBudgetEnvelope(operations, rarity, finalEffectiveCostForFloor,
                 finalType, tags, hasFinalPrintedResourceCost, _balancedValues, _character,
                 _unlockComponentRoles, baseEnergyCost: printedFinalCost))
             continue;
         var preSynergyOperations = operations.ToArray();
-        AssemblySurvivalAudit.Record(operations, "06_post_envelope");
+        AuditAssembly(operations, "06_post_envelope");
         if (!exactNativeAssembly && !ApplyWholeCardSynergyPenalties(operations))
             continue;
         if (!exactNativeEffectAssembly
@@ -649,7 +700,7 @@ public sealed class ComponentAssemblyGenerator
             || !CardEffectRules.HasValidEnergyXDoubleThreshold(operations))
             continue;
         ApplyUnconditionalStarGainSoftCap(operations, tags);
-        AssemblySurvivalAudit.Record(operations, "07_post_synergy");
+        AuditAssembly(operations, "07_post_synergy");
         // Whole-card envelopes and synergy passes may rescale every numeric reward after the current-Block
         // modifier initially normalized its hidden T:D anchor. Reassert the interpreter invariant at the very end;
         // the anchor is scaffolding, never a separately budgeted/printed damage value.
@@ -680,7 +731,7 @@ public sealed class ComponentAssemblyGenerator
         if (hasSly)
             tags = tags.Append(CardTag.Sly).ToArray();
         var renderedChineseDescription = CardDescriptionRenderer.Render(operations);
-        AssemblySurvivalAudit.Record(operations, "08_final_envelope");
+        AuditAssembly(operations, "08_final_envelope");
         // Planned component weights alone cannot fully control visible density: a trigger selected in the last
         // slot must gain its payoff, while resource debt and meaningful downsides may reserve compensation lines.
         // Apply a soft final-distribution correction to Basic cards only.  Dense legal cards retain a clear 70%
@@ -714,12 +765,12 @@ public sealed class ComponentAssemblyGenerator
         if (!_randomizeNumericValues && accept is not null && !accept(baseCard)) continue;
         var upgrade = CardUpgradeGenerator.Generate(baseCard, _random, _unlockComponentRoles, _profileId,
             _keywordPolicy);
-        AssemblySurvivalAudit.Record(operations, upgrade.Effects.Count == 0
+        AuditAssembly(operations, upgrade.Effects.Count == 0
             ? $"upgrade_empty_cost_{baseCard.Cost}" : "upgrade_available");
         // Reject artificial assemblies for which none of the four supported upgrade families is legal.
         if (upgrade.Effects.Count == 0) continue;
         var card = baseCard with { Upgrade = upgrade };
-        AssemblySurvivalAudit.Record(operations, "09_upgraded");
+        AuditAssembly(operations, "09_upgraded");
         // Recheck the completed non-native card after special-X conversion and upgrade planning. This is a final
         // invariant, not another balancing pass: no fixed-cost Rare/Ancient card may escape with less positive
         // value than the floor merely because an earlier mechanic was irreducible or a speculative path changed.
@@ -736,11 +787,10 @@ public sealed class ComponentAssemblyGenerator
         }
         catch (InvalidOperationException error)
         {
-            AssemblySurvivalAudit.Record(operations, "10_validator_rejected");
-            AssemblySurvivalAudit.RecordFailure(operations, error);
+            AuditAssemblyValidationFailure(operations, error);
             continue;
         }
-        AssemblySurvivalAudit.Record(operations, "11_validated");
+        AuditAssembly(operations, "11_validated");
         if (TryFinalizeUniqueCard(card, ref duplicateFailures, accept, out var finalized,
                 skipVariableXBudget: exactNativeEffectAssembly && !SpecialXCardConverter.IsSpecial(card)))
             return finalized;
@@ -805,11 +855,10 @@ public sealed class ComponentAssemblyGenerator
             finalized = null!;
             return false;
         }
-        var ordinarySignature = GeneratedCardEffectIdentity.Signature(completed);
-        var ordinaryExactPoolKey = "exact::" + ordinarySignature;
-        var ordinaryTemplatePoolKey = "template::" + GeneratedCardEffectIdentity.TemplateSignature(completed);
-        if (_usedEffectSignatures?.Contains(ordinaryExactPoolKey) == true
-            || _usedEffectSignatures?.Contains(ordinaryTemplatePoolKey) == true)
+        var signature = GeneratedCardEffectIdentity.Signature(completed);
+        var exactPoolKey = "exact::" + signature;
+        var templatePoolKey = "template::" + GeneratedCardEffectIdentity.TemplateSignature(completed);
+        if (HasPoolIdentity(exactPoolKey, templatePoolKey))
         {
             duplicateFailures++;
             finalized = null!;
@@ -820,20 +869,21 @@ public sealed class ComponentAssemblyGenerator
         // and duplicate precheck. Rolling it while components were still speculative made curse candidates almost
         // three times as likely to survive because their unusually large compensation bypassed upper envelopes.
         // Each finalized status producer now receives exactly one independent 1% roll.
-        var ordinaryCompleted = completed;
-        completed = ApplyFinalizedStatusCurseEasterEgg(completed);
-        var signature = GeneratedCardEffectIdentity.Signature(completed);
-        var exactPoolKey = "exact::" + signature;
-        var templatePoolKey = "template::" + GeneratedCardEffectIdentity.TemplateSignature(completed);
-        if (_usedEffectSignatures?.Contains(exactPoolKey) == true
-            || _usedEffectSignatures?.Contains(templatePoolKey) == true)
+        var withCurse = ApplyFinalizedStatusCurseEasterEgg(completed);
+        if (!ReferenceEquals(withCurse, completed) && (accept is null || accept(withCurse)))
         {
             // A rare curse identity/cost collision must not turn the post-validation roll into another rejection
             // filter. The already-approved ordinary identity is guaranteed free by the precheck above.
-            completed = ordinaryCompleted;
-            signature = ordinarySignature;
-            exactPoolKey = ordinaryExactPoolKey;
-            templatePoolKey = ordinaryTemplatePoolKey;
+            var curseSignature = GeneratedCardEffectIdentity.Signature(withCurse);
+            var curseExactKey = "exact::" + curseSignature;
+            var curseTemplateKey = "template::" + GeneratedCardEffectIdentity.TemplateSignature(withCurse);
+            if (!HasPoolIdentity(curseExactKey, curseTemplateKey))
+            {
+                completed = withCurse;
+                signature = curseSignature;
+                exactPoolKey = curseExactKey;
+                templatePoolKey = curseTemplateKey;
+            }
         }
 
         // Naming reserves a unique pair only after every speculative assembly, upgrade, numeric-random and pool
@@ -847,22 +897,26 @@ public sealed class ComponentAssemblyGenerator
         var nameRandom = new Random(BitConverter.ToInt32(nameHash, 0) & int.MaxValue);
         completed = completed with
         {
-            Name = CardNameGenerator.Generate(_nameCatalog,
+            Name = CardNameGenerator.FindAvailableName(_nameCatalog,
                 completed, nameRandom,
                 _usedChineseNames, _usedEnglishNames)
         };
-        completed = FoolMelodyNames.ApplyNameTags(completed);
         // Melody fragments are gameplay tags. Recompute identity after their typed provenance is attached.
-        exactPoolKey = "exact::" + GeneratedCardEffectIdentity.Signature(completed);
-        templatePoolKey = "template::" + GeneratedCardEffectIdentity.TemplateSignature(completed);
-        if (_usedEffectSignatures is not null
-            && (!_usedEffectSignatures.Add(exactPoolKey)
-                || !_usedEffectSignatures.Add(templatePoolKey)))
+        var withMelodies = FoolMelodyNames.ApplyNameTags(completed);
+        if (!ReferenceEquals(withMelodies, completed))
+        {
+            completed = withMelodies;
+            exactPoolKey = "exact::" + GeneratedCardEffectIdentity.Signature(completed);
+            templatePoolKey = "template::" + GeneratedCardEffectIdentity.TemplateSignature(completed);
+        }
+        if (!TryReservePoolIdentity(exactPoolKey, templatePoolKey))
         {
             duplicateFailures++;
             finalized = null!;
             return false;
         }
+        _usedChineseNames?.Add(completed.Name!.Chinese);
+        _usedEnglishNames?.Add(completed.Name!.English);
         _frequencyTracker.Observe(completed);
         if (_usedPoolUniqueComponents is not null)
             foreach (var uniqueKey in completed.Operations.Select(ComponentPolicy.PoolUniqueKey)
@@ -872,8 +926,21 @@ public sealed class ComponentAssemblyGenerator
         return true;
     }
 
+    private bool HasPoolIdentity(string exactKey, string templateKey) =>
+        _usedEffectSignatures is { } signatures && (signatures.Contains(exactKey) || signatures.Contains(templateKey));
+
+    private bool TryReservePoolIdentity(string exactKey, string templateKey)
+    {
+        if (_usedEffectSignatures is not { } signatures) return true;
+        if (signatures.Contains(templateKey) || !signatures.Add(exactKey)) return false;
+        if (signatures.Add(templateKey)) return true;
+        signatures.Remove(exactKey);
+        return false;
+    }
+
     private GeneratedCard ApplyFinalizedStatusCurseEasterEgg(GeneratedCard card)
     {
+        var original = card;
         var baselineOperations = card.Operations.ToArray();
         var replacedAny = false;
         for (var operationIndex = 0; operationIndex < baselineOperations.Length; operationIndex++)
@@ -908,6 +975,24 @@ public sealed class ComponentAssemblyGenerator
                 card.Upgrade.UpgradedCost - 1,
                 CardUpgradeGenerator.ApplyEffectsToOperations(operations, card.Upgrade.Effects)));
         var discountStars = !card.HasStarCostX && card.StarCost > 0;
+        var boosted = card with { Operations = operations };
+        // Finalization happens after the ordinary card was validated. A discount may invalidate the already
+        // selected upgrade or a component's cost requirement. Keep the curse and its numeric compensation even
+        // when the printed cost must stay unchanged.
+        if ((discountEnergy || discountStars)
+            && TryApplyCurseCosts(boosted, discountEnergy, discountStars, _randomizeNumericValues, out var discounted))
+            return discounted;
+        if (discountEnergy && discountStars
+            && (TryApplyCurseCosts(boosted, true, false, _randomizeNumericValues, out discounted)
+                || TryApplyCurseCosts(boosted, false, true, _randomizeNumericValues, out discounted)))
+            return discounted;
+        return TryApplyCurseCosts(boosted, false, false, _randomizeNumericValues, out var fullCost)
+            ? fullCost : original;
+    }
+
+    internal static bool TryApplyCurseCosts(GeneratedCard card, bool discountEnergy, bool discountStars,
+        bool allowRandomizedNumericValues, out GeneratedCard result)
+    {
         var upgrade = card.Upgrade;
         if (upgrade is not null)
             upgrade = upgrade with
@@ -919,14 +1004,24 @@ public sealed class ComponentAssemblyGenerator
                     ? upgrade.UpgradedStarCost - 1
                     : upgrade.UpgradedStarCost
             };
-        card = card with
+        var starCost = card.StarCost;
+        if (discountStars) starCost = starCost > 1 ? starCost - 1 : -1;
+        result = card with
         {
             Cost = discountEnergy ? card.Cost - 1 : card.Cost,
-            StarCost = discountStars ? card.StarCost - 1 : card.StarCost,
-            Operations = operations,
+            StarCost = starCost,
             Upgrade = upgrade
         };
-        return DerivativePoolConstraintResolver.RefreshDescriptions(card);
+        try
+        {
+            CardTemplateValidator.Validate(result, allowRandomizedNumericValues);
+            result = DerivativePoolConstraintResolver.RefreshDescriptions(result);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -3091,8 +3186,8 @@ public sealed class ComponentAssemblyGenerator
         if (atom.Template is "CL:IfHandEmpty" or "CL:IfNoAttacksInHand" or "C:ifTargetPoisoned"
             && previous.Count > 0)
             return false;
-        // The just-drawn-card-is-a-Skill condition reads local state saved by the immediately preceding draw. It may
-        // not stand alone, cross another effect, or run inside a Power/delayed trigger. It currently applies to one draw.
+        // The Skill condition reads the immediately preceding draw. The ordinary generator uses the native Draw 1
+        // shell. Numeric randomization can increase that draw after assembly.
         if (atom.Template == "C:ifLastDrawnSkill"
             && (type == GeneratedCardType.Power
                 || previous.LastOrDefault() is not { Template: "N:Draw" } draw
@@ -3235,12 +3330,13 @@ public sealed class ComponentAssemblyGenerator
         if (atom.Template == "NCR:DoubleHangDamage" && !previous.Any(CardEffectRules.IsEnemyDamage))
             return false;
         // Flat extra-hit text is a modifier payoff, not a complete unconditional damage line. Native cards whose
-        // hit count is unconditional are authored as intrinsic multi-hit Damage; retain this atom only behind a
-        // condition which genuinely changes how often the host Damage resolves.
+        // hit count is unconditional are authored as intrinsic multi-hit Damage. A condition or count prefix can
+        // own an additional-hit modifier when the live trigger determines how often it resolves.
         if (atom.Template == "M:repeat"
             && OperationRuntimeSpecCompiler.GetOrCompile(atom).Variant == "flat_extra"
             && (previous.LastOrDefault() is not { } repeatTrigger
-                || !CardEffectRules.TriggerNeedsLinkedEffect(repeatTrigger)))
+                || !(CardEffectRules.TriggerNeedsLinkedEffect(repeatTrigger)
+                    || CardEffectRules.IsMultiplicativeDependencyPrefix(repeatTrigger))))
             return false;
         if (atom.Template is "CL:GainBlockEqualDamage" or "CL:DamageOtherEnemiesEqual"
             && !previous.Any(CardEffectRules.IsEnemyDamage))
@@ -4271,24 +4367,9 @@ public sealed class ComponentAssemblyGenerator
     {
         // X-energy is character-local. Derive its chance from that character's original cards so the
         // Regent's Star-X card cannot accidentally create an Energy-X shell, and no X mechanic leaks roles.
-        bool SameShellRarity(IroncladCardRecipe recipe) =>
-            rarity == GeneratedRarity.Ancient
-                ? recipe.OriginalRarity is GeneratedRarity.Rare or GeneratedRarity.Ancient
-                : recipe.OriginalRarity == rarity;
-        var rarityRecipes = _catalog.Recipes.Where(SameShellRarity).ToArray();
-        var xNumerator = rarityRecipes.Count(recipe => recipe.Cost == -1);
-        var denominator = Math.Max(1, rarityRecipes.Length);
-        var useX = xNumerator > 0 && _random.Next(denominator) < xNumerator;
-        var shells = _catalog.Recipes.Where(recipe => (recipe.Cost == -1) == useX).ToArray();
-        var sameRarityCount = shells.Count(SameShellRarity);
-        var otherRarityCount = shells.Length - sameRarityCount;
-        // About 90% of type/target shells come from the same native rarity; smoothing keeps every cross-rarity shell reachable.
-        var sameRarityWeight = sameRarityCount == 0
-            ? 1
-            : Math.Max(1, (int)Math.Ceiling(9d * otherRarityCount / sameRarityCount));
-        return PickWeighted(shells, recipe =>
-            (SameShellRarity(recipe) ? sameRarityWeight : 1)
-            * (rarity == GeneratedRarity.Basic && recipe.Type == GeneratedCardType.Power ? 25 : 100));
+        var table = _shellSampleTables[rarity];
+        var useX = table.EnergyXCount > 0 && _random.Next(table.RarityCount) < table.EnergyXCount;
+        return (useX ? table.EnergyX : table.FixedEnergy).Sample(_random);
     }
 
     /// <summary>
@@ -7387,51 +7468,61 @@ public interface IComponentCatalog
 /// <summary>Registers reviewed character catalogs after ModelDb becomes available in the game layer.</summary>
 public static class ExternalOperationUpgradeRegistry
 {
+    private static readonly object Sync = new();
     private static readonly Dictionary<(GeneratedCharacter Character, string Template),
         (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed)> Values = new();
     private static readonly Dictionary<(string ProfileId, string Template),
         (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed)> ProfileValues = new();
 
     public static void Register(GeneratedCharacter character, string template,
-        IReadOnlyList<CardTag> added, IReadOnlyList<CardTag> removed)
-    {
-        var key = (character, template);
-        if (Values.TryGetValue(key, out var current))
-        {
-            added = current.Added.Concat(added).Distinct().ToArray();
-            removed = current.Removed.Concat(removed).Distinct().ToArray();
-        }
-        Values[key] = (added, removed);
-    }
+        IReadOnlyList<CardTag> added, IReadOnlyList<CardTag> removed) =>
+        RegisterCore(Values, (character, template), added, removed);
 
     public static void Register(string profileId, string template,
         IReadOnlyList<CardTag> added, IReadOnlyList<CardTag> removed)
     {
         if (string.IsNullOrWhiteSpace(profileId) || profileId.Any(character => character > 0x7f))
             throw new ArgumentException("Profile IDs must be non-empty ASCII strings.", nameof(profileId));
-        var key = (profileId, template);
-        if (ProfileValues.TryGetValue(key, out var current))
+        RegisterCore(ProfileValues, (profileId, template), added, removed);
+    }
+
+    private static void RegisterCore<TKey>(Dictionary<TKey, (IReadOnlyList<CardTag> Added,
+        IReadOnlyList<CardTag> Removed)> routes, TKey key, IReadOnlyList<CardTag> added,
+        IReadOnlyList<CardTag> removed) where TKey : notnull
+    {
+        added = Array.AsReadOnly(added.ToArray());
+        removed = Array.AsReadOnly(removed.ToArray());
+        lock (Sync)
         {
-            added = current.Added.Concat(added).Distinct().ToArray();
-            removed = current.Removed.Concat(removed).Distinct().ToArray();
+            if (routes.TryGetValue(key, out var current))
+            {
+                added = Array.AsReadOnly(current.Added.Concat(added).Distinct().ToArray());
+                removed = Array.AsReadOnly(current.Removed.Concat(removed).Distinct().ToArray());
+            }
+            routes[key] = (added, removed);
         }
-        ProfileValues[key] = (added, removed);
     }
 
     public static bool TryGet(string profileId, string template,
-        out (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed) value) =>
-        ProfileValues.TryGetValue((profileId, template), out value);
+        out (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed) value)
+    {
+        lock (Sync) return ProfileValues.TryGetValue((profileId, template), out value);
+    }
 
     public static bool TryGet(GeneratedCharacter character, string template,
-        out (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed) value) =>
-        Values.TryGetValue((character, template), out value);
+        out (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed) value)
+    {
+        lock (Sync) return Values.TryGetValue((character, template), out value);
+    }
 
     public static bool TryGetUnified(string template,
         out (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed) value)
     {
-        var matches = Values.Where(entry => entry.Key.Template == template).Select(entry => entry.Value)
-            .Concat(ProfileValues.Where(entry => entry.Key.Template == template).Select(entry => entry.Value))
-            .ToArray();
+        (IReadOnlyList<CardTag> Added, IReadOnlyList<CardTag> Removed)[] matches;
+        lock (Sync)
+            matches = Values.Where(entry => entry.Key.Template == template).Select(entry => entry.Value)
+                .Concat(ProfileValues.Where(entry => entry.Key.Template == template).Select(entry => entry.Value))
+                .ToArray();
         if (matches.Length == 0)
         {
             value = default;
@@ -7447,6 +7538,7 @@ public static class ExternalOperationUpgradeRegistry
 /// <summary>Upgrade routes for external keyword IDs; kept separate from the legacy CardTag wire enum.</summary>
 public static class ExternalCustomKeywordUpgradeRegistry
 {
+    private static readonly object Sync = new();
     private sealed record Route(IReadOnlyList<string> Added, IReadOnlyList<string> Removed);
     private static readonly Dictionary<(string ProfileId, string Template), Route> Values = new();
 
@@ -7455,25 +7547,31 @@ public static class ExternalCustomKeywordUpgradeRegistry
     {
         if (string.IsNullOrWhiteSpace(profileId) || profileId.Any(character => character > 0x7f))
             throw new ArgumentException("Profile IDs must be non-empty ASCII strings.", nameof(profileId));
+        added = Array.AsReadOnly(added.ToArray());
+        removed = Array.AsReadOnly(removed.ToArray());
         ComponentKeywordApi.ValidateIds(added, nameof(added));
         ComponentKeywordApi.ValidateIds(removed, nameof(removed));
         var key = (profileId, template);
-        if (Values.TryGetValue(key, out var current))
+        lock (Sync)
         {
-            added = current.Added.Concat(added).Distinct(StringComparer.Ordinal).ToArray();
-            removed = current.Removed.Concat(removed).Distinct(StringComparer.Ordinal).ToArray();
+            if (Values.TryGetValue(key, out var current))
+            {
+                added = Array.AsReadOnly(current.Added.Concat(added).Distinct(StringComparer.Ordinal).ToArray());
+                removed = Array.AsReadOnly(current.Removed.Concat(removed).Distinct(StringComparer.Ordinal).ToArray());
+            }
+            Values[key] = new Route(added, removed);
         }
-        Values[key] = new Route(added, removed);
     }
 
     public static bool TryGet(string profileId, string template,
         out (IReadOnlyList<string> Added, IReadOnlyList<string> Removed) value)
     {
-        if (Values.TryGetValue((profileId, template), out var route))
-        {
-            value = (route.Added, route.Removed);
-            return true;
-        }
+        lock (Sync)
+            if (Values.TryGetValue((profileId, template), out var route))
+            {
+                value = (route.Added, route.Removed);
+                return true;
+            }
         value = default;
         return false;
     }
@@ -7481,7 +7579,9 @@ public static class ExternalCustomKeywordUpgradeRegistry
     public static bool TryGetUnified(string template,
         out (IReadOnlyList<string> Added, IReadOnlyList<string> Removed) value)
     {
-        var matches = Values.Where(entry => entry.Key.Template == template).Select(entry => entry.Value).ToArray();
+        Route[] matches;
+        lock (Sync)
+            matches = Values.Where(entry => entry.Key.Template == template).Select(entry => entry.Value).ToArray();
         if (matches.Length == 0)
         {
             value = default;
@@ -7520,12 +7620,14 @@ internal sealed class CardSlotContext
 
         var slot = $"card{++_nextSlot}";
         var attackOnly = requirement == CardReferenceRequirement.HandAttack;
+        var localized = attackOnly ? OperationLocalizedText.HandAttackSelection : OperationLocalizedText.HandCardSelection;
         operations.Add(new GeneratorOperation(
             attackOnly ? "N_SELECT_HAND_ATTACK" : "N_SELECT_HAND_CARD",
             OperationScope.NonTargeted,
-            attackOnly ? "选择手牌中的一张攻击牌。" : "选择手牌中的一张牌。",
+            localized.ChineseTemplate,
             new Dictionary<string, int> { ["slotIndex"] = _nextSlot },
-            RuntimeSpec: OperationRuntimeSpecCompiler.GeneratedHandSelection(attackOnly)));
+            RuntimeSpec: OperationRuntimeSpecCompiler.GeneratedHandSelection(attackOnly),
+            LocalizedText: localized));
         _selectedKind = requirement;
         _selectedSlot = slot;
         return slot;

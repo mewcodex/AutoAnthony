@@ -33,6 +33,37 @@ GeneratorOperation Op(string template)
         RequiresSingleTarget: atom.RequiresSingleTarget, RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(atom),
         LocalizedText: atom.LocalizedText);
 }
+if (args.Contains("--benchmark-pools"))
+{
+    var characters = Enum.GetValues<GeneratedCharacter>().Where(character => character != GeneratedCharacter.Fool);
+    foreach (var character in characters)
+    foreach (var ultimate in new[] { false, true })
+        _ = new RandomCardGenerator(character, 84, ultimate).Generate(GeneratedRarity.Uncommon);
+
+    for (var sample = 0; sample < 3; sample++)
+    {
+        var generated = new List<GeneratedCard>(288);
+        var timer = Stopwatch.StartNew();
+        var bytes = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var character in characters)
+        foreach (var ultimate in new[] { false, true })
+        {
+            var generator = new RandomCardGenerator(character, 20261201 + (int)character, ultimate);
+            var rarities = character == GeneratedCharacter.Colorless
+                ? new[] { GeneratedRarity.Uncommon, GeneratedRarity.Rare }
+                : new[] { GeneratedRarity.Common, GeneratedRarity.Uncommon, GeneratedRarity.Rare };
+            for (var index = 0; index < 24; index++)
+                generated.Add(generator.Generate(rarities[index % rarities.Length]));
+        }
+        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        timer.Stop();
+        var serialized = string.Join('\n', generated.Select(CardTinkeringApi.SerializeCard));
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(serialized)));
+        Console.WriteLine(FormattableString.Invariant(
+            $"POOL_GENERATION sample={sample + 1} cards={generated.Count} ms={timer.Elapsed.TotalMilliseconds:F1} bytes={bytes} digest={digest}"));
+    }
+    return;
+}
 var baseline = args.Contains("--baseline");
 var extensions = args.Contains("--extensions");
 // The native deduplicator's static Summon locale IDs require a running localization manager. None of this
@@ -104,8 +135,36 @@ Check(replacementTable.GetRawText("description") == "unchanged", "fresh language
 
 var art = new ChaosCardDefinition(0, definition, "res://original.png", "", "", "", "",
     PortraitSourceId: "CARD.PERF", PortraitVariantId: "$original");
-var visualKey = AccessTools.Method(typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosPortraitCompatibility", true)!,
-    "VisualKey").CreateDelegate<Func<ChaosCardDefinition, string>>();
+var portraitCompatibility = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosPortraitCompatibility", true)!;
+var resolveSource = AccessTools.Method(portraitCompatibility, "TryResolveSource")
+    .CreateDelegate<ResolvePortraitSource>();
+var registerSource = AccessTools.Method(portraitCompatibility, "RegisterStableSource")
+    .CreateDelegate<Action<string, CardModel>>();
+registerSource(art.PortraitPath, card);
+Check(resolveSource(art, out var portraitSource) && ReferenceEquals(portraitSource, card),
+    "a cached portrait identity resolves to its registered source model");
+Measure("portrait_source_hit", () => { if (resolveSource(art, out _)) consumed++; });
+var poolType = AccessTools.Inner(typeof(ChaosRunDefinitions), "InstalledPool");
+var optionsType = AccessTools.Inner(typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosPoolSnapshot", true)!,
+    "LiveRunOptions");
+var options = optionsType.GetConstructors().Single().GetParameters()
+    .Select(parameter => (object)(parameter.Name == "NumericBalanceOptimization" || parameter.Name == "ReplaceStartingCards"))
+    .ToArray();
+var installed = (System.Collections.IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "InstalledPools").GetValue(null)!;
+var cardsInPool = new[] { art };
+installed.Add(GeneratedCharacter.Defect, Activator.CreateInstance(poolType,
+    "HOT_PATH", Activator.CreateInstance(optionsType, options), cardsInPool));
+Check(ReferenceEquals(ChaosRunDefinitions.GetCards(GeneratedCharacter.Defect), cardsInPool),
+    "built-in definition reads reuse the published card pool");
+Measure("installed_definition", () => consumed += ChaosRunDefinitions.ForSlot(GeneratedCharacter.Defect, 0).Card.Cost);
+var freeformArt = AccessTools.Field(typeof(ChaosCardModel), "_freeformPortraitPath");
+freeformArt.SetValue(card, "res://edited.png");
+var effectiveArt = AccessTools.PropertyGetter(typeof(ChaosCardModel), "EffectivePortraitDefinition")
+    .CreateDelegate<Func<ChaosCardModel, ChaosCardDefinition>>();
+Measure("edited_portrait_definition", () => consumed += effectiveArt(card).PortraitPath.Length);
+freeformArt.SetValue(card, "res://other.png");
+Check(effectiveArt(card).PortraitPath == "res://other.png", "changing the edited portrait immediately invalidates its projection");
+var visualKey = AccessTools.Method(portraitCompatibility, "VisualKey").CreateDelegate<Func<ChaosCardDefinition, string>>();
 Measure("portrait_identity", () => consumed += visualKey(art).Length);
 Check(visualKey(art) != visualKey(art with { PortraitVariantId = "$redirected", PortraitVariantPath = "res://other.png" }),
     "new portrait assignment has a different identity");
@@ -180,10 +239,10 @@ Check(tips(energyCard).Single().Id == "energy:second-character", "cached definit
 ModelDb.Inject(typeof(GiantRock));
 ModelDb.Inject(typeof(MegaCrit.Sts2.Core.Models.Enchantments.Instinct));
 var createPreview = AccessTools.Method(resolver, "CreatePreview")
-    .CreateDelegate<Func<GeneratorOperation, bool, CardModel>>();
+    .CreateDelegate<Func<GeneratorOperation, bool, bool, CardModel>>();
 var clonePreview = AccessTools.Method(resolver, "CloneDetachedPreview")
     .CreateDelegate<Func<CardModel, CardModel>>();
-var prototype = createPreview(Op("N:CreateShiv") with { DerivativeId = "rock", DerivativeEnchantmentId = "instinct" }, false);
+var prototype = createPreview(Op("N:CreateShiv") with { DerivativeId = "rock", DerivativeEnchantmentId = "instinct" }, false, false);
 var enchantedPreview = clonePreview(prototype);
 Check(isDetached(enchantedPreview) && !ReferenceEquals(prototype.Enchantment, enchantedPreview.Enchantment)
     && ReferenceEquals(enchantedPreview.Enchantment!.Card, enchantedPreview),
@@ -197,7 +256,7 @@ enchantedPreview.UpdateDynamicVarPreview(MegaCrit.Sts2.Core.Entities.Cards.CardP
     null, enchantedPreview.DynamicVars);
 Check(enchantedPreview.DynamicVars.Damage.PreviewValue == prototype.DynamicVars.Damage.BaseValue * 2,
     "Instinct Giant Rock still displays doubled damage after cloning and clearing its preview");
-var upgradedPreview = clonePreview(createPreview(Op("N:CreateShiv") with { DerivativeId = "rock" }, true));
+var upgradedPreview = clonePreview(createPreview(Op("N:CreateShiv") with { DerivativeId = "rock" }, true, false));
 Check(upgradedPreview.IsUpgraded && upgradedPreview.DynamicVars.Damage.BaseValue == 24,
     "upgraded derivative previews retain their upgraded values");
 ModelDb.Inject(typeof(Fuel));
@@ -270,6 +329,16 @@ if (args.FirstOrDefault(argument => argument.EndsWith(".json", StringComparison.
     File.WriteAllText(outputPath, JsonSerializer.Serialize(output, new JsonSerializerOptions { WriteIndented = true }));
 if (!baseline)
 {
+    foreach (var name in new[] { "portrait_source_hit", "edited_portrait_definition" })
+        Check(samples.Single(sample => sample.Name == name).BytesPerCall < 8, $"{name} has no per-refresh allocation");
+    var runtime = typeof(ChaosCardModel).Assembly;
+    foreach (var symbol in new[]
+    {
+        "Patches.StartupDevelopmentAudit", "Patches.CombatEndTiming", "ChaosRuntimeDiagnostics",
+        "Patches.DarvOptionGenerationAuditPatch", "Patches.OrobasOptionGenerationAuditPatch",
+        "Patches.AncientRelicOptionUiAuditPatch"
+    })
+        Check(runtime.GetType("AutoAnthony." + symbol) is null, $"{symbol} is excluded from Release");
     Check(samples.Single(sample => sample.Name == "install_unchanged").BytesPerCall < 8,
         "unchanged template refresh has no per-call collection allocation");
     Check(samples.Single(sample => sample.Name == "derivative_extra_tips").BytesPerCall < (extensions ? 3072 : 2048),
@@ -277,6 +346,8 @@ if (!baseline)
 }
 GC.KeepAlive(consumed);
 Console.WriteLine("Generated-card hot-path regression passed. No game or user files were modified.");
+
+delegate bool ResolvePortraitSource(ChaosCardDefinition definition, out CardModel source);
 
 static class ProbeHooks
 {

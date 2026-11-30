@@ -4,5 +4,7 @@
   "CHAOS_TEMPORARY_FOCUS_POWER.title": "Temporary Focus",
   "CHAOS_TEMPORARY_FOCUS_DOWN_POWER.title": "Temporary Focus Down",
   "CHAOS_NEXT_CARDS_FREE_POWER.title": "Free Cards",
-  "CHAOS_NEXT_CARDS_FREE_POWER.description": "The next {Amount} cards you play cost [blue]0[/blue] {energyPrefix:energyIcons(1)}."
+  "CHAOS_NEXT_CARDS_FREE_POWER.description": "The next {Amount} cards you play cost [blue]0[/blue] {energyPrefix:energyIcons(1)}.",
+  "CHAOS_MELODY_REPLAY_POWER.title": "Melody Replay",
+  "CHAOS_MELODY_REPLAY_POWER.description": "The next {Amount} {Melodies} cards you play this turn are played an additional time."
 }

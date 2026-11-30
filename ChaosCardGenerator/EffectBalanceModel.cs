@@ -40,7 +40,8 @@ internal static class EffectBalanceModel
     private const double MidTurnDrawFrequency = 3.2d;
     private const double MidTurnDrawLifetimeCap = 20d / 3d;
     // My Shinies: 200 carried Gold gives ten one-damage hits (including multi-hit adaptability).
-    private const double ExpectedCarriedGold = 200d;
+    // My Shinies, 1-Energy rare: 2 damage plus six expected extra hits at 25 gold per hit.
+    private const double ExpectedCarriedGold = 150d;
     private static readonly Regex Number = new(@"\d+", RegexOptions.Compiled);
     // Fatal normally succeeds only on the finishing hit of one combat. Treat it as a rarer one-shot gate than
     // poison/vulnerable checks so its linked payoff receives a visibly larger budget without changing occurrence.
@@ -722,15 +723,17 @@ internal static class EffectBalanceModel
             "next_non_minion_enemy_death_this_turn" => 0.10d,
             "arrow_available" or "this_card_shot_arrow" => 0.7d,
             "target_impaled" or "target_own_arrow" => FoolComponentDefinitions.ImpaledFrequency,
+            "melody_subset" => FoolComponentDefinitions.MelodyConditionFrequency(FoolMelodySubset.Mask(spec)),
             "melody_wah_or_ki" or "melody_wah_or_cho" or "melody_cho_or_ki" => 0.6d,
             "melody_ki" => 0.5d,
             "melody_types" => 1.5d,
             "melody_gained" => 2d,
             "wah_melody_gained" or "cho_melody_gained" or "ki_melody_gained" => 0.6d,
-            "all_melodies_gained" => 0.2d,
-            "arrow_impaled" => 0.9d,
+            "all_melodies_gained" => 0.4d,
+            "arrow_impaled" => 0.6d,
             "first_arrow_dislodged_each_turn" => 0.5d,
-            "sadness_generated" or "sadness_exhausted_by_this_card" => 0.6d,
+            "sadness_generated" => 0.6d,
+            "sadness_exhausted_by_this_card" => 1.5d,
             "energy_x_count" => spec.Values.FirstOrDefault(value => value.Id == "count") is { Source: "fixed" } xCount
                 ? Math.Max(0, xCount.BaseValue + xCount.Offset) : 3d,
             "this_card_dislodges_arrow" => 0.5d,
@@ -1768,6 +1771,8 @@ internal static class EffectBalanceModel
                     * hosts.Sum(host => AddedHitValue(host)
                         + (shootsArrow ? FoolComponentDefinitions.AdditionalArrowHitScalingValue : 0d)) * arrowFactor;
                 case "F:DamagePerMelodyCard": return amount * 8d * 100d * hostGeometry * arrowFactor;
+                case "F:DamagePerChoKiCard": return amount * FoolComponentDefinitions.ExpectedMatchingMelodyCards(operation)
+                    * 100d * hostGeometry * arrowFactor;
                 case "F:DamagePerSadnessCreated": return amount * 3d * 100d * hostGeometry * arrowFactor;
                 case "F:DoubleAgainstImpaled": return hosts.Sum(host => EstimatedEffectValue(host))
                     * FoolComponentDefinitions.ImpaledFrequency * arrowFactor;
@@ -2405,6 +2410,7 @@ internal static class EffectBalanceModel
         // These native Powers resolve far more than 4.5 times during an ordinary three-turn active lifetime.
         if (kind == "card_played") return 10d;
         if (kind == "card_drawn_during_turn") return MidTurnDrawLifetimeCap;
+        if (kind == "melody_gained") return 6d;
         if (kind is "attack_dealt_damage" or "attack_damaged_enemy") return 6d;
         // End-of-turn Powers are normally drawn after combat begins and average fewer than three live ticks.
         if (kind == "turn_end") return 2.5d;
@@ -2511,7 +2517,7 @@ internal static class EffectBalanceModel
 
     private static bool HasContextualModifierValuation(GeneratorOperation operation)
     {
-        if (operation.Template is "F:ShootArrow" or "F:ExtraHitsPerMelody" or "F:DamagePerMelodyCard"
+        if (operation.Template is "F:ShootArrow" or "F:ExtraHitsPerMelody" or "F:DamagePerMelodyCard" or "F:DamagePerChoKiCard"
             or "F:DamagePerSadnessCreated" or "F:DoubleAgainstImpaled" or "F:AimMultiplier"
             or "F:RefundStretch") return true;
         if (CardEffectRules.IsDependencyPrefix(operation) || CardEffectRules.IsNegativeEffect(operation)) return true;
@@ -2678,10 +2684,10 @@ internal static class EffectBalanceModel
             || RelativeTriggerFrequency(midTurnDraw) != MidTurnDrawFrequency)
             throw new InvalidOperationException("v113 Speedster must value its three-damage payoff against its own native cadence.");
         var goldThreshold = CatalogOperation(regressionAtoms.First(atom => atom.Template == "CL:ForEachGoldThreshold"));
-        if (RelativeTriggerFrequency(goldThreshold) != 10d
+        if (RelativeTriggerFrequency(goldThreshold) != 6d
             || EstimatedEffectValue(CatalogOperation(regressionAtoms.First(atom =>
                 atom.Template == "N:ReduceHandAttackCostUntilPlayed"))) != 2_800d)
-            throw new InvalidOperationException("v113 Gold-count and hand-Attack discount anchors drifted.");
+            throw new InvalidOperationException("Gold-count and hand-Attack discount anchors drifted.");
         var twoDamage = WithAmount("T:D", "damage", 2);
         var twoBlock = WithAmount("N:B", "block", 2);
         var twoPoison = WithAmount("T:Poison", "amount", 2);
@@ -3225,7 +3231,7 @@ internal static class EffectBalanceModel
             (GeneratedCharacter.Ironclad, "ExpectAFight", 4_600d),
             (GeneratedCharacter.Silent, "Speedster", 3_100d),
             (GeneratedCharacter.Silent, "PhantomBlades", 1_900d),
-            (GeneratedCharacter.Colorless, "MyShinies", 1_900d),
+            (GeneratedCharacter.Colorless, "MyShinies", 2_000d),
             (GeneratedCharacter.Colorless, "Rend", 2_000d),
             (GeneratedCharacter.Silent, "EchoingSlash", 2_317.25d),
             (GeneratedCharacter.Regent, "CrescentSpear", 1_800d),

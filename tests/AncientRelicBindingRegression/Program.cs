@@ -25,7 +25,12 @@ var binding = assembly.GetType("AutoAnthony.Patches.ChaosAncientRelics", true)!;
 object? Call(string name, params object?[] args) => AccessTools.Method(binding, name).Invoke(null, args);
 void Set(object value, Type owner, string field, object? contents) => AccessTools.Field(owner, field).SetValue(value, contents);
 var models = (Dictionary<ModelId, AbstractModel>)AccessTools.Field(typeof(ModelDb), "_contentById").GetValue(null)!;
-var definitions = (IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "Definitions").GetValue(null)!;
+var definitions = (IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "InstalledPools").GetValue(null)!;
+var installedPoolType = AccessTools.Inner(typeof(ChaosRunDefinitions), "InstalledPool");
+var liveOptionsType = AccessTools.Inner(typeof(ChaosPoolSnapshot), "LiveRunOptions");
+var liveOptions = Activator.CreateInstance(liveOptionsType, [false, false, true, true, false, false, false])!;
+object Pool(IReadOnlyList<ChaosCardDefinition> cards) =>
+    Activator.CreateInstance(installedPoolType, [string.Empty, liveOptions, cards])!;
 AccessTools.Field(typeof(ChaosRunDefinitions), "_originalColorlessCards").SetValue(null, Array.Empty<CardModel>());
 AccessTools.Field(typeof(ModelIdSerializationCache), "_initialized").SetValue(null, true);
 void CacheProperties(Type type) => ModelIdSerializationCache.CacheSavedPropertiesForTypeDebug(type);
@@ -90,8 +95,7 @@ foreach (var character in new[] { GeneratedCharacter.Ironclad, GeneratedCharacte
         Upgrade: new CardUpgradePlan(0, [], "", [], ""));
     var pool = Enumerable.Range(0, count).Select(slot => new ChaosCardDefinition(slot, initial,
         "res://ancient-test.png", "", "", "", "")).ToArray();
-    definitions[character] = pool;
-    ((IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "DefinitionBalancedValueModes").GetValue(null)!)[character] = true;
+    definitions[character] = Pool(pool);
     for (var index = 0; index < 2; index++)
     {
         var prefix = character == GeneratedCharacter.Ironclad ? "ChaosCard" : $"Chaos{character}Card";

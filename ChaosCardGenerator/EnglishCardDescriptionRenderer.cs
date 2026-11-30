@@ -126,7 +126,8 @@ public static class EnglishCardDescriptionRenderer
                         MustRenderLast(operation) || effects.Any(MustRenderLast)));
                     continue;
                 }
-                var trigger = OperationText(operation).TrimEnd('.');
+                var trigger = (CardDescriptionRenderer.MultiDrawSkillCondition(operations, index, chinese: false)
+                    ?? OperationText(operation)).TrimEnd('.');
                 if (effects.Length == 0)
                 {
                     lines.Add(new RenderedLine(trigger + ".", MustRenderLast(operation)));
@@ -161,6 +162,10 @@ public static class EnglishCardDescriptionRenderer
 
     public static string OperationText(GeneratorOperation operation)
     {
+        if (operation.Template == "I:DrawAndBlockIfSkill"
+            && OperationRuntimeSpecCompiler.GetOrCompile(operation) is { } drawSpec
+            && OperationLocalizedText.DrawCanBeMultiple(drawSpec))
+            return OperationLocalizedText.DrawAndBlockIfAnySkill.RenderEnglish(drawSpec)!;
         if ((operation.DerivativeId == "debris"
                 || operation.Template is "R:AddDebrisToHand" or "R:FillHandWithDebris")
             && operation.ChineseText.Contains("残骸", StringComparison.Ordinal))
@@ -219,6 +224,7 @@ public static class EnglishCardDescriptionRenderer
         var runtimeSpec = OperationRuntimeSpecCompiler.GetOrCompile(operation);
         text = operation.Template switch
         {
+            "F:Quietus" => text.Replace(", but the Arrow is destroyed", "", StringComparison.Ordinal),
             _ when runtimeSpec.Trigger?.Kind == "nth_attack_played_this_turn"
                 && TrySpecValue(runtimeSpec, "threshold", out var attackOrdinal)
                 => $"Whenever you play your {OrdinalWord(attackOrdinal)} Attack each turn.",
@@ -508,20 +514,46 @@ public static class EnglishCardDescriptionRenderer
 
 public static class ExternalOperationTextRegistry
 {
+    private static readonly object Sync = new();
     private static readonly Dictionary<string, string> TextByTemplate = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, string> TextByExactOperation = new(StringComparer.Ordinal);
-    public static void Register(string template, string englishText) => TextByTemplate[template] = englishText;
-    public static void Register(string template, string chineseText, string englishText) =>
-        TextByExactOperation[$"{template}|{chineseText}"] = englishText;
-    internal static void EnsureCanRegister(IEnumerable<ComponentLocalizedText> registrations)
+    private static readonly Dictionary<(string Template, string Chinese), string> TextByExactOperation = new();
+    private static readonly Dictionary<(string Template, string Schema), string> FirstSourceBySchema = new();
+
+    public static void Register(string template, string englishText)
     {
-        foreach (var registration in registrations)
+        lock (Sync) TextByTemplate[template] = englishText;
+    }
+
+    public static void Register(string template, string chineseText, string englishText)
+    {
+        lock (Sync) RegisterExact(template, chineseText, englishText);
+    }
+
+    private static void RegisterExact(string template, string chineseText, string englishText)
+    {
+        var key = (template, chineseText);
+        if (TextByExactOperation.TryAdd(key, englishText))
+            FirstSourceBySchema.TryAdd((template, NumericSchema(chineseText)), chineseText);
+        else
+            TextByExactOperation[key] = englishText;
+    }
+
+    internal static void RegisterPackageTexts(IReadOnlyList<ComponentLocalizedText> registrations)
+    {
+        // Legacy numeric variants may be written during rendering even after profile registration has frozen.
+        // Check and add these literal projections under the same local lock rather than overwriting a racing value.
+        lock (Sync)
         {
-            var key = $"{registration.Template}|{registration.ChineseText}";
-            if (TextByExactOperation.TryGetValue(key, out var existing)
-                && !string.Equals(existing, registration.EnglishText, StringComparison.Ordinal))
-                throw new InvalidOperationException(
-                    $"Operation text '{registration.Template}'/'{registration.ChineseText}' is already registered with different English text.");
+            foreach (var registration in registrations)
+            {
+                var key = (registration.Template, registration.ChineseText);
+                if (TextByExactOperation.TryGetValue(key, out var existing)
+                    && !string.Equals(existing, registration.EnglishText, StringComparison.Ordinal))
+                    throw new InvalidOperationException(
+                        $"Operation text '{registration.Template}'/'{registration.ChineseText}' is already registered with different English text.");
+            }
+            foreach (var registration in registrations)
+                RegisterExact(registration.Template, registration.ChineseText, registration.EnglishText);
         }
     }
     public static void RegisterNumericVariant(string template, string sourceChinese, string newChinese)
@@ -567,9 +599,17 @@ public static class ExternalOperationTextRegistry
     }
     public static bool TryGet(string template, string chineseText, out string text)
     {
-        if (!TryGetExactOrNumericSchema(template, chineseText, out text!)
-            && !TextByTemplate.TryGetValue(template, out text!))
-            return false;
+        string? sourceChinese = null;
+        lock (Sync)
+        {
+            if (!TextByExactOperation.TryGetValue((template, chineseText), out text!)
+                && !(FirstSourceBySchema.TryGetValue((template, NumericSchema(chineseText)), out sourceChinese)
+                     && TextByExactOperation.TryGetValue((template, sourceChinese), out text!))
+                && !TextByTemplate.TryGetValue(template, out text!))
+                return false;
+        }
+        if (sourceChinese is not null)
+            text = RenderNumericSchema(chineseText, sourceChinese, text);
         // The offline recipes occasionally preserve an upgraded English value beside a base Chinese
         // value (and multiple source cards can register the same template/text pair).  ChineseText is
         // the executor-facing canonical operation, so keep every printed numeric slot aligned with it.
@@ -577,24 +617,16 @@ public static class ExternalOperationTextRegistry
         text = NormalizeNumberAgreement(text);
         return true;
     }
-    public static bool TryGet(string template, out string text) => TextByTemplate.TryGetValue(template, out text!);
-
-    private static bool TryGetExactOrNumericSchema(string template, string chineseText, out string text)
+    public static bool TryGet(string template, out string text)
     {
-        if (TextByExactOperation.TryGetValue($"{template}|{chineseText}", out text!)) return true;
-        var schema = NumericSchema(chineseText);
-        var prefix = template + "|";
-        var source = TextByExactOperation.FirstOrDefault(entry =>
-            entry.Key.StartsWith(prefix, StringComparison.Ordinal)
-            && NumericSchema(entry.Key[prefix.Length..]) == schema);
-        if (source.Key is null)
-        {
-            text = string.Empty;
-            return false;
-        }
+        lock (Sync) return TextByTemplate.TryGetValue(template, out text!);
+    }
+
+    private static string RenderNumericSchema(string chineseText, string sourceChinese, string englishText)
+    {
         var values = Regex.Matches(chineseText, @"\d+").Cast<Match>().Select(match => match.Value).ToArray();
         var index = 0;
-        text = Regex.Replace(source.Value, @"\d+", match => index < values.Length ? values[index++] : match.Value);
+        var text = Regex.Replace(englishText, @"\d+", match => index < values.Length ? values[index++] : match.Value);
         text = text
             .Replace("Draw 1 cards", "Draw 1 card", StringComparison.Ordinal)
             .Replace("draw 1 cards", "draw 1 card", StringComparison.Ordinal)
@@ -602,9 +634,9 @@ public static class ExternalOperationTextRegistry
             .Replace("Add 1 Shivs", "Add 1 Shiv", StringComparison.Ordinal)
             .Replace("Add 1 Ink Shivs", "Add 1 Ink Shiv", StringComparison.Ordinal);
         if (chineseText.Contains("X+1", StringComparison.Ordinal)
-            && !source.Key[prefix.Length..].Contains("X+1", StringComparison.Ordinal))
+            && !sourceChinese.Contains("X+1", StringComparison.Ordinal))
             text = text.Replace("X", "X+1", StringComparison.Ordinal);
-        return true;
+        return text;
     }
 
     private static string NumericSchema(string text) => Regex.Replace(

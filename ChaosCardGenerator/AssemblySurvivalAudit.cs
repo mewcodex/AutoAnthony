@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace ChaosCardGenerator;
 
 /// <summary>Authoring-only assembly funnel. Calls are omitted entirely from the game assembly.</summary>
@@ -8,7 +6,6 @@ public static class AssemblySurvivalAudit
     public static bool Enabled { get; set; }
     private static readonly Dictionary<(string Family, string Stage), int> Counts = new();
 
-    [Conditional("AUTHORING_CATALOGS")]
     internal static void Record(IReadOnlyList<GeneratorOperation> operations, string stage)
     {
         if (!Enabled) return;
@@ -24,19 +21,33 @@ public static class AssemblySurvivalAudit
     }
 
     public static void Reset() => Counts.Clear();
-    [Conditional("AUTHORING_CATALOGS")]
-    internal static void RecordFallback(GeneratedCard card, bool accepted)
+    internal static void RecordFallback(GeneratedCard card, Func<GeneratedCard, bool>? accept)
     {
-        if (Enabled) Record(card.Operations, "fallback:" + accepted + ":" + string.Join("|", card.Operations.Select(op =>
+        if (!Enabled) return;
+        var accepted = accept is null || accept(card);
+        Record(card.Operations, "fallback:" + accepted + ":" + string.Join("|", card.Operations.Select(op =>
             op.Template + ":" + string.Join(",", OperationRuntimeSpecCompiler.GetOrCompile(op).Values.Select(v => v.Id + "=" + v.BaseValue)))));
     }
-    [Conditional("AUTHORING_CATALOGS")]
     internal static void RecordFailure(IReadOnlyList<GeneratorOperation> operations, Exception error)
     {
-        if (Enabled) Record(operations, "validation: " + error.Message);
+        if (!Enabled) return;
+        Record(operations, "10_validator_rejected");
+        Record(operations, "validation: " + error.Message);
     }
     public static string Report() => string.Join(Environment.NewLine, Counts
         .OrderBy(pair => pair.Key.Family, StringComparer.Ordinal)
         .ThenBy(pair => pair.Key.Stage, StringComparer.Ordinal)
         .Select(pair => $"{pair.Key.Family}\t{pair.Key.Stage}\t{pair.Value}"));
+}
+
+public sealed partial class ComponentAssemblyGenerator
+{
+    static partial void AuditAssembly(IReadOnlyList<GeneratorOperation> operations, string stage) =>
+        AssemblySurvivalAudit.Record(operations, stage);
+
+    static partial void AuditFallback(GeneratedCard card, Func<GeneratedCard, bool>? accept) =>
+        AssemblySurvivalAudit.RecordFallback(card, accept);
+
+    static partial void AuditAssemblyValidationFailure(IReadOnlyList<GeneratorOperation> operations, Exception error) =>
+        AssemblySurvivalAudit.RecordFailure(operations, error);
 }

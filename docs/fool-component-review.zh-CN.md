@@ -1,12 +1,12 @@
 # 愚者组件拆解审阅清单（v0.114.0）
 
 85 张非多人角色牌采用逐张离线拆解，复用既有伤害、格挡、抽牌、能量、状态与回合触发器。
-下表列出 65 个愚者契约；数值均为命名槽位，并非把每个数值作为一个组件。完整原卡组合见 [拆解表](../fool_unit_operations.md)。
+下表列出 57 个仍有原卡来源的愚者组件；数值是可填的槽位。完整原卡组合见 [拆解表](../fool_unit_operations.md)。
 
 ## 组合规则
 
 - 射击是赋予 Shoot 标签的伤害 modifier。随机牌只允许射击加一条对单伤害句，关键字不计入句数；原卡精确重建保留原卡的额外效果。
-- 旋律是显式 Wah/Cho/Ki 标签，名称与标签共同保存；打出手牌中的旋律牌支持三种旋律的七个非空子集。
+- 旋律是显式 Wah/Cho/Ki 标签，名称与标签共同保存。持有条件、重放、按旋律牌增伤和打出手牌均支持七个非空子集。单、双、三旋律的相对触发频率为 1、1.5、2。
 - 炫技拆成瞄准、限本回合的下一次非爪牙死亡触发、永久瞄准成长。永久奖励沿用消耗／能力要求，禁止重复触发祖先和本牌复制循环。
 - 新版怒放选择手牌变化为全力射击；旧版全力射击的消耗计数公式仍用于现有存档。
 - 悲伤变化在出牌结束后执行，按一次性使用加悲伤代价计价，不额外叠加消耗补偿。
@@ -24,12 +24,10 @@
 | `F:StretchFromDamage` | NonTargeted | 获得等同于所造成伤害量的拉伸。 | 无 | 绽放射击 |
 | `F:IfArrow` | ConditionalTrigger | 如果你拥有箭矢， | 无 | 啾 坚定 |
 | `F:IfImpaled` | ConditionalTrigger | 如果目标敌人处于扎穿状态， | 无 | 持弓猛击、叽 跳跃、钉住 |
-| `F:IfOwnImpaled` | ConditionalTrigger | 如果目标敌人被你的箭矢扎穿， | 无 | 连根拔起、拧下 |
+| `F:IfOwnImpaled` | ConditionalTrigger | 如果目标敌人被你的箭矢扎穿， | 无 | 召回、连根拔起、拧下 |
 | `F:IfShotSucceeded` | ConditionalTrigger | 如果这张牌发射了箭矢， | 无 | 绽放射击、蹒跚射击、散雨射击、花样射击 |
-| `F:IfWahKi` | ConditionalTrigger | 如果你拥有哇旋律或叽旋律， | 无 |  |
-| `F:IfWahCho` | ConditionalTrigger | 如果你拥有哇旋律或啾旋律， | 无 | 叽 休止符 |
-| `F:IfChoKi` | ConditionalTrigger | 如果你拥有啾旋律或叽旋律， | 无 | 哇 爆破 |
-| `F:IfKi` | ConditionalTrigger | 如果你拥有叽旋律， | 无 |  |
+| `F:IfWahCho` | ConditionalTrigger | 如果你拥有[[melodies]]， | melody_mask（结构选择） | 叽 休止符 |
+| `F:IfChoKi` | ConditionalTrigger | 如果你拥有[[melodies]]， | melody_mask（结构选择） | 哇 爆破 |
 | `F:ForEachMelody` | ConditionalTrigger | 你每拥有一种旋律， | 无 | 和声之盾、平稳韵律 |
 | `F:ForEachEnergyX` | ConditionalTrigger | 重复[[count]]次， | count | 绷紧 |
 | `F:ForEachSadnessExhausted` | ConditionalTrigger | 每消耗一张悲伤， | 无 | 乐观 |
@@ -52,36 +50,59 @@
 | `F:DoubleAgainstImpaled` | Modifier | 对处于扎穿状态的敌人造成双倍伤害。 | 无 | 哇 战锤 |
 | `F:ExtraHitsPerMelody` | Modifier | 你每拥有一种旋律，这张牌就额外造成[[hits]]次伤害。 | hits | 旋律射击、节奏打击 |
 | `F:DamagePerSadnessCreated` | Modifier | 本场战斗中，你每生成过一张悲伤，这张牌就额外造成[[amount]]点伤害。 | amount | 苦闷 |
-| `F:DamagePerMelodyCard` | Modifier | 你每有一张名字中含有“哇”、“啾”或“叽”的牌，这张牌就额外造成[[amount]]点伤害。 | amount | 哇 交响乐 |
+| `F:DamagePerChoKiCard` | Modifier | 你的所有牌中每有一张[[melodies]]牌，这张牌就额外造成[[amount]]点伤害。 | amount, melody_mask（结构选择） | 哇 交响乐 |
 | `F:CostPerMelody` | Independent | 你每拥有一种旋律，这张牌的耗能减少[[amount]][E]。 | amount | 终曲 |
-| `F:CostIfWahKi` | Independent | 如果你拥有哇旋律或叽旋律，这张牌的耗能减少[[amount]][E]。 | amount | 啾 四肢 |
+| `F:CostIfWahKi` | Independent | 如果你拥有[[melodies]]，这张牌的耗能减少[[amount]][E]。 | amount, melody_mask（结构选择） | 啾 四肢 |
 | `F:TransformThisToSadness` | Independent | 将这张牌变化为悲伤并返回你的手牌。 | 无 | 悲痛一击 |
 | `F:LookChooseDiscard` | NonTargeted | 查看你抽牌堆顶的[[amount]]张牌，选择1张放入你的手牌，丢弃其余牌。 | amount | 叽 唱诵 |
 | `F:RandomShootFree` | NonTargeted | 将[[amount]]张随机发射牌加入你的手牌。该牌在本回合内可以免费打出。 | amount | 遮天蔽日 |
-| `F:DiscardShootToHand` | NonTargeted | 将你弃牌堆中的[[amount]]张发射牌放入你的手牌。 | amount |  |
 | `F:DrawShootToHand` | NonTargeted | 将你抽牌堆中的[[amount]]张发射牌放入你的手牌。 | amount | 凝神 |
-| `F:DiscardToDrawTop` | NonTargeted | 选择你弃牌堆中的[[amount]]张牌，放到你的抽牌堆顶。 | amount |  |
-| `F:Dislodge` | SingleEnemyOnly | 使你扎穿目标敌人的所有箭矢松脱。 | 无 | 连根拔起、拧下 |
+| `F:Dislodge` | SingleEnemyOnly | 使你扎穿目标敌人的所有箭矢松脱。 | 无 | 召回、连根拔起、拧下 |
 | `F:OnlyCardsThisTurn` | NonTargeted | 你在本回合只能再打出[[amount]]张牌。 | amount | 安可 |
 | `F:ArrowSlots` | NonTargeted | 额外获得[[amount]]支箭矢。 | amount | 箭袋 |
-| `F:MelodyReplay` | NonTargeted | 本回合你打出的下[[amount]]张“哇”、“啾”或“叽”牌会被额外打出一次。 | amount | 叽 诗句 |
-| `F:Quietus` | NonTargeted | 本回合，你的下一次射击造成[[amount]]倍伤害，但箭矢会被摧毁。 | amount | 寂灭 |
+| `F:ReplayWahCho` | NonTargeted | 本回合你打出的下[[amount]]张[[melodies]]牌会被额外打出一次。 | amount, melody_mask（结构选择） | 叽 诗句 |
+| `F:Quietus` | NonTargeted | 本回合，你的下一次射击造成[[amount]]倍伤害。 | amount | 寂灭 |
 | `F:Honing` | NonTargeted | 箭矢造成[[amount]]%额外伤害。 | amount | 磨砺 |
 | `F:Serrated` | NonTargeted | 扎穿的敌人从你的攻击中受到的伤害增加[[amount]]%。 | amount | 锯齿箭矢 |
 | `F:ShotVulnerable` | SingleEnemyOnly | 这名敌人在本回合从射击中额外受到[[amount]]%伤害。 | amount | 不喜欢你 |
 | `F:PlayMelodyCards` | NonTargeted | 打出你手牌中的所有[[melodies]]牌。 | melody_mask（结构选择） | 啾 副歌 |
 | `F:RandomTarot` | NonTargeted | 将[[amount]]张随机塔罗牌加入你的手牌。 | amount | 神话形态 |
 | `F:PlayCheapest` | NonTargeted | 打出你手牌中耗能最低的[[amount]]张牌。 | amount | 傻瓜 |
-| `F:NextCardFree` | NonTargeted | 你接下来打出的[[amount]]张牌耗能为0[E]。 | amount |  |
 | `F:UpgradeRandomHand` | NonTargeted | 升级手牌中的[[amount]]张随机牌。 | amount | 调音 |
 | `F:TransformHandToTheShot` | NonTargeted | 将手牌中的[[amount]]张牌变化为[[shot]]。 | amount | 怒放 |
 | `F:TransformSadnessToCopy` | NonTargeted | 将手牌中的[[amount]]张随机悲伤变化为这张牌的复制品。 | amount | 生长 |
-| `F:DislodgeAll` | SingleEnemyOnly | 使目标敌人身上所有属于你的箭矢松脱。 | 无 | 召回 |
 | `F:SplashDamage` | NonTargeted | 对所有其他敌人造成等量于上次造成伤害的伤害。 | 无 | 散雨射击 |
-| `F:ExhaustShoot` | NonTargeted | 消耗本场战斗中所有尚未消耗的发射牌。 | 无 |  |
-| `F:CreateTheShot` | NonTargeted | 将一张[[shot]]加入手牌。其基础伤害为刚才消耗的牌数量的[[amount]]倍。 | amount |  |
 | `F:UntilNonMinionDies` | ConditionalTrigger | 在本回合中，下次有非爪牙敌人死亡时， | 无 | 炫技 |
 | `F:IncreaseAimRun` | NonTargeted | 这张牌的瞄准永久增加[[amount]]点。 | amount | 炫技 |
+
+## 本次校对
+
+- 寂灭只强化本回合的下一次射击，原版已移除摧毁箭矢。
+- 原版叽·诗句的子集为哇或啾，原版哇·交响乐的子集为啾或叽。重组时可换子集，有多个匹配旋律的牌只算一次。
+- 哇·叽使用与储君「宇宙冷漠」相同的弃牌堆选牌置顶组件。召回、拔除和拧下共用松脱组件。
+- 双重射击复用射击和多段伤害。乐观复用消耗所有悲伤与按消耗张数抽牌。
+- 遮天蔽日从愚者卡池选择发射牌，包含符合条件的生成牌。
+
+## 估值基准
+
+- 持有旋律条件按 40%／60%／80% 生效。按旋律牌增伤以 4／6／8 张匹配牌估算。
+- 旋律重放每层值 1200／1800／2400，打出手牌中的指定旋律牌值 2300／3450／4600。100 价值约等于 1 点单体伤害。
+- 使用摇篮曲、爆炸箭矢和乐观校准齐集旋律、扎穿和悲伤消耗频率，以磨砺和锯齿箭矢校准百分比价值。
+
+## 仅为已有卡牌保留的契约
+
+这些效果已经没有当前原卡来源，退出新卡组装和组件目录。旧存档仍可执行。
+
+- `F:IfWahKi`：如果你拥有哇旋律或叽旋律，
+- `F:IfKi`：如果你拥有叽旋律，
+- `F:DamagePerMelodyCard`：你每有一张名字中含有“哇”、“啾”或“叽”的牌，这张牌就额外造成[[amount]]点伤害。
+- `F:DiscardShootToHand`：将你弃牌堆中的[[amount]]张发射牌放入你的手牌。
+- `F:DiscardToDrawTop`：选择你弃牌堆中的[[amount]]张牌，放到你的抽牌堆顶。
+- `F:MelodyReplay`：本回合你打出的下[[amount]]张“哇”、“啾”或“叽”牌会被额外打出一次。
+- `F:NextCardFree`：你接下来打出的[[amount]]张牌耗能为0[E]。
+- `F:DislodgeAll`：使目标敌人身上所有属于你的箭矢松脱。
+- `F:ExhaustShoot`：消耗本场战斗中所有尚未消耗的发射牌。
+- `F:CreateTheShot`：将一张[[shot]]加入手牌。其基础伤害为刚才消耗的牌数量的[[amount]]倍。
 
 ## 实现位置
 

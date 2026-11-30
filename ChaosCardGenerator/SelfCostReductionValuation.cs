@@ -28,7 +28,7 @@ internal static class SelfCostReductionValuation
         var intrinsicCount = operation.Template switch
         {
             "F:CostPerMelody" => 1.5d,
-            "F:CostIfWahKi" => 0.6d,
+            "F:CostIfWahKi" => FoolComponentDefinitions.MelodyConditionFrequency(FoolMelodySubset.Mask(operation)),
             "NCR:SetCostZeroIfOstyAttacked" => 0.55d,
             "C:whileInCombat" or "C:whileInCombatSkillCostReduction" => 2d,
             _ => 1d

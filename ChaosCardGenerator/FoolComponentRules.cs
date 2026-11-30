@@ -44,7 +44,7 @@ public static class FoolComponentRules
                     OperationRuntimeSpecCompiler.GetOrCompile(candidate).Opcode == "gain_block")) return false;
             if (flags.Contains("requires_arrow_damage") && !operations.Any(IsShootModifier)) return false;
             if (operation.Template == "F:WhenThisDislodgesArrow" && !operations.Any(CardEffectRules.IsEnemyDamage)
-                && !operations.Any(candidate => candidate.Template == "F:Dislodge")) return false;
+                && !operations.Any(candidate => candidate.Template is "F:Dislodge" or "F:DislodgeAll")) return false;
         }
         return true;
     }
@@ -129,6 +129,22 @@ public static class FoolComponentRules
 /// <summary>Wah=1, Cho=2, Ki=4. The selector is structural metadata, never an upgradeable number in prose.</summary>
 public static class FoolMelodySubset
 {
+    public static int Mask(OperationRuntimeSpec spec, int fallback = 0) =>
+        spec.Values.FirstOrDefault(value => value.Id == "melody_mask")?.BaseValue ?? fallback;
+
+    public static int Mask(GeneratorOperation operation) => Mask(OperationRuntimeSpecCompiler.GetOrCompile(operation),
+        operation.Template switch
+        {
+            "F:IfWahCho" or "F:ReplayWahCho" => 3,
+            "F:IfWahKi" or "F:CostIfWahKi" or "F:PlayMelodyCards" => 5,
+            "F:IfChoKi" or "F:DamagePerChoKiCard" => 6,
+            "F:IfKi" => 4,
+            "F:MelodyReplay" or "F:DamagePerMelodyCard" => 7,
+            _ => 0
+        });
+
+    public static double FrequencyMultiplier(int mask) => (1d + System.Numerics.BitOperations.PopCount((uint)mask)) / 2d;
+
     public static IReadOnlyList<CardTag> Tags(int mask)
     {
         if (mask is < 1 or > 7) throw new ArgumentOutOfRangeException(nameof(mask));
@@ -138,17 +154,23 @@ public static class FoolMelodySubset
 
     public static ComponentAtom WithMask(ComponentAtom atom, int mask)
     {
-        var tags = Tags(mask);
         var spec = OperationRuntimeSpecCompiler.GetOrCompile(atom);
         if (!spec.Flags.Contains("melody_subset_slot")) throw new ArgumentException("Not a melody subset slot.", nameof(atom));
         var selected = spec with { CardFilter = $"melody_{mask}", Values = spec.Values.Select(value =>
             value.Id == "melody_mask" ? value with { BaseValue = mask, Upgradable = false, Explicit = false } : value).ToArray() };
-        var zh = string.Join("、", tags.Select(tag => tag switch { CardTag.Wah => "“哇”", CardTag.Cho => "“啾”", _ => "“叽”" }));
-        var en = string.Join(" or ", tags.Select(tag => tag.ToString()));
+        var (zh, en) = Labels(mask, spec.Condition is not null || spec.Flags.Contains("self_cost_reduction"));
         var text = (atom.LocalizedText ?? FoolComponentDefinitions.Localized(atom.Template)
             ?? throw new InvalidOperationException("Melody subset localization is missing."))
             .WithTextSlotValue("melodies", zh, en);
         text.Validate(selected);
         return atom with { RuntimeSpec = selected, LocalizedText = text, ChineseText = text.RenderChinese(selected) };
+    }
+
+    public static (string Chinese, string English) Labels(int mask, bool referenceMelodyStatus = false)
+    {
+        var tags = Tags(mask);
+        var chinese = tags.Select(tag => tag switch { CardTag.Wah => "哇", CardTag.Cho => "啾", _ => "叽" });
+        return (string.Join("或", chinese.Select(name => referenceMelodyStatus ? name + "旋律" : $"“{name}”")),
+            string.Join(" or ", tags));
     }
 }

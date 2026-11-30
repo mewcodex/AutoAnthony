@@ -19,8 +19,25 @@ static void MustReject(GeneratedCard card)
     throw new InvalidOperationException("A non-Exhaust Skill with a permanent reward was accepted.");
 }
 
+if (args.Contains("--external-registration"))
+{
+    ExternalRegistrationRegression.Run();
+    return;
+}
+
 var catalogs = Enum.GetValues<GeneratedCharacter>().Select(CharacterComponentCatalogs.Get).ToArray();
 var fool = catalogs.Single(catalog => catalog.Character == GeneratedCharacter.Fool);
+const string registryFixture = "Test:ConcurrentLegacyText";
+ExternalOperationTextRegistry.Register(registryFixture, "抽10张测试牌。", "Draw 10 test cards.");
+Parallel.For(0, 256, index =>
+{
+    ExternalOperationTextRegistry.Register(registryFixture, $"抽{index + 20}张测试牌。", $"Later {index + 20} test cards.");
+    Require(ExternalOperationTextRegistry.TryGet(registryFixture, $"抽{index + 1000}张测试牌。", out var projected)
+        && projected == $"Draw {index + 1000} test cards.", "Concurrent schema lookup lost its first registered source.");
+});
+ExternalOperationTextRegistry.Register(registryFixture, "抽10张测试牌。", "Find 10 test cards.");
+Require(ExternalOperationTextRegistry.TryGet(registryFixture, "抽1000张测试牌。", out var changed)
+    && changed == "Find 1000 test cards.", "Updating the first source did not update schema lookups.");
 if (args.FirstOrDefault() == "--native-upgrades")
 {
     foreach (var native in NativeCardDecompositionApi.Cards.Where(card => card.Pool == "Fool"))
@@ -29,6 +46,44 @@ if (args.FirstOrDefault() == "--native-upgrades")
     Console.WriteLine("PASS: all 85 native Fool definitions and their upgrades reconstruct exactly.");
     return;
 }
+
+// A name can add Melody tags after the ordinary effect identity passed its duplicate check. Deliberately
+// collide only on the resulting template and verify the losing candidate cannot reserve names or an exact key.
+var finishCard = typeof(ComponentAssemblyGenerator).GetMethod("TryFinalizeUniqueCard",
+    BindingFlags.Instance | BindingFlags.NonPublic)!;
+var melodyFixture = new GeneratedCard(1, GeneratedCardType.Skill, TargetMode.Other, GeneratedRarity.Common,
+    "", [], [Operation(fool.Atoms.First(atom => atom.Template == "N:B"))],
+    Character: GeneratedCharacter.Fool);
+bool TryFinish(int seed, HashSet<string> keys, HashSet<string> chinese, HashSet<string> english,
+    out GeneratedCard? completed, out int duplicateFailures)
+{
+    var generator = new ComponentAssemblyGenerator(new Random(seed), GeneratedCharacter.Fool, chinese, english,
+        usedEffectSignatures: keys);
+    object?[] arguments = [melodyFixture, 0, null, null, true];
+    var success = (bool)finishCard.Invoke(generator, arguments)!;
+    duplicateFailures = (int)arguments[1]!;
+    completed = arguments[3] as GeneratedCard;
+    return success;
+}
+
+var exercisedMelodyCollision = false;
+for (var seed = 0; seed < 32; seed++)
+{
+    HashSet<string> firstKeys = [];
+    Require(TryFinish(seed, firstKeys, [], [], out var first, out _), "Could not finalize the Melody fixture.");
+    if (first!.Name?.MelodyTags is not { Count: > 0 }) continue;
+    var blockedTemplate = "template::" + GeneratedCardEffectIdentity.TemplateSignature(first);
+    HashSet<string> keys = [blockedTemplate];
+    HashSet<string> chinese = [], english = [];
+    Require(!TryFinish(seed, keys, chinese, english, out _, out var duplicates) && duplicates == 1
+        && keys.SetEquals([blockedTemplate]) && chinese.Count == 0 && english.Count == 0,
+        "A rejected final Melody identity leaked an exact signature or name reservation.");
+    exercisedMelodyCollision = true;
+    break;
+}
+Require(exercisedMelodyCollision, "The duplicate fixture did not produce a Melody-tagged name.");
+Console.WriteLine("PASS: rejected Melody identities do not reserve names or exact signatures.");
+
 // Run before generation can populate process-local numeric text variants, just like a cold Continue action.
 foreach (var template in new[] { "I:ProxyAtomic_Begone", "I:ProxyAtomic_Seance" })
 foreach (var amount in new[] { 1, 2, 10 })
@@ -168,16 +223,31 @@ strongerTwinOperations[twinHost] = strongerTwin;
 Require(Math.Abs(WholeValue(strongerTwinOperations) - WholeValue(twinShot) - 110d) < 0.001d,
     "Multi-hit Arrow upgrades no longer price their actual two-hit marginal damage.");
 Console.WriteLine("PASS: native Foolish/Quick/Twin Shot budget anchors; ordinary damage unchanged; multi-hit upgrade marginal value.");
-var melody = fool.Atoms.Single(atom => atom.Template == "F:PlayMelodyCards");
+foreach (var melody in fool.Atoms.Where(atom => new[] { "F:PlayMelodyCards", "F:IfWahCho", "F:IfChoKi",
+    "F:CostIfWahKi", "F:ReplayWahCho", "F:DamagePerChoKiCard" }.Contains(atom.Template)).DistinctBy(atom => atom.Template))
 for (var mask = 1; mask <= 7; mask++)
 {
     var selected = FoolMelodySubset.WithMask(melody, mask);
+    var slot = selected.RuntimeSpec!.Values.Single(value => value.Id == "melody_mask");
     Require(selected.RuntimeSpec!.CardFilter == $"melody_{mask}"
-        && selected.RuntimeSpec.Values.Single().BaseValue == mask
-        && !selected.RuntimeSpec.Values.Single().Explicit && !selected.RuntimeSpec.Values.Single().Upgradable,
+        && slot.BaseValue == mask && !slot.Explicit && !slot.Upgradable,
         "A melody selector became a printed/upgradeable number.");
     selected.LocalizedText!.Validate(selected.RuntimeSpec);
+    Require(FoolMelodySubset.FrequencyMultiplier(mask) == (FoolMelodySubset.Tags(mask).Count switch
+        { 1 => 1d, 2 => 1.5d, _ => 2d }), "Melody subset frequency did not use half-weight for subsequent melodies.");
 }
+var shinies = NativeCardDecompositionApi.Cards.Single(card => card.ClassName == "MyShinies");
+var shiniesRecipe = CharacterComponentCatalogs.Get(GeneratedCharacter.Colorless).Recipes
+    .Single(recipe => recipe.Id == "MyShinies");
+Require(new ComponentAssemblyGenerator(new Random(114), GeneratedCharacter.Colorless).CanAssemble(shiniesRecipe),
+    "My Shinies cannot be assembled by the generator with its count-prefixed extra hits.");
+Require(NativeCardDecompositionApi.TryCreateDefinition(shinies.CatalogId, out var shiniesDefinition, out _),
+    "My Shinies could not reconstruct its native upgrade.");
+var shiniesOperations = shiniesDefinition!.Operations;
+Require(shiniesOperations.Select(operation => operation.Template).SequenceEqual(["T:D", "CL:ForEachGoldThreshold", "M:repeat"])
+    && CardEffectRules.IsLegalDependencyPayoff(shiniesOperations[1], shiniesOperations[2])
+    && Math.Abs(WholeValue(shiniesOperations) - 2000d) < 0.001d,
+    "My Shinies lost its base hit or the independent count/extra-hit budget.");
 var generatedCount = 0;
 var tune = fool.Recipes.Single(recipe => recipe.Id == "Tune");
 var tuneOperations = tune.Atoms.Select((atom, index) => Operation(atom,

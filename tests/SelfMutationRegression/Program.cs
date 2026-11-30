@@ -5,6 +5,8 @@ using AutoAnthony;
 using ChaosCardGenerator;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Combat.History;
+using MegaCrit.Sts2.Core.Combat.History.Entries;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -17,6 +19,12 @@ using MegaCrit.Sts2.Core.Saves.Runs;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using CardTag = ChaosCardGenerator.CardTag;
 
+if (args.Contains("--external-runtime-hosts"))
+{
+    ExternalRuntimeHostRegression.Run();
+    return;
+}
+
 static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
@@ -28,6 +36,10 @@ var assembly = typeof(ChaosCardModel).Assembly;
 var executor = assembly.GetType("AutoAnthony.ChaosOperationExecutor", true)!;
 var playMethod = AccessTools.Method(executor, "Play");
 var harmony = new Harmony("autoanthony.tests.self-mutation");
+harmony.Patch(AccessTools.Method(typeof(MegaCrit.Sts2.Core.Logging.Logger), "GetIsRunningFromGodotEditor"),
+    prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.Skip)));
+harmony.Patch(AccessTools.Method(typeof(MegaCrit.Sts2.Core.Logging.ConsoleLogPrinter), "Print"),
+    prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.Skip)));
 var settings = assembly.GetType("AutoAnthony.ChaosModSettings", true)!;
 harmony.Patch(settings.TypeInitializer!, prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.Skip)));
 AccessTools.Field(settings, "_loaded").SetValue(null, true);
@@ -60,9 +72,12 @@ foreach (var (name, pile) in new[] { ("Hand", PileType.Hand), ("DrawPile", PileT
              ("DiscardPile", PileType.Discard), ("ExhaustPile", PileType.Exhaust), ("PlayPile", PileType.Play) })
     Field(state, typeof(PlayerCombatState), $"<{name}>k__BackingField", new CardPile(pile));
 Field(player, typeof(Player), "<PlayerCombatState>k__BackingField", state);
-var definitions = (IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "Definitions").GetValue(null)!;
-((Dictionary<GeneratedCharacter, bool>)AccessTools.Field(typeof(ChaosRunDefinitions), "DefinitionBalancedValueModes")
-    .GetValue(null)!)[GeneratedCharacter.Defect] = true;
+var definitions = (IDictionary)AccessTools.Field(typeof(ChaosRunDefinitions), "InstalledPools").GetValue(null)!;
+var installedPoolType = AccessTools.Inner(typeof(ChaosRunDefinitions), "InstalledPool");
+var liveOptionsType = AccessTools.Inner(typeof(ChaosPoolSnapshot), "LiveRunOptions");
+var liveOptions = Activator.CreateInstance(liveOptionsType, [false, false, true, true, false, false, false])!;
+object Pool(IReadOnlyList<ChaosCardDefinition> cards) =>
+    Activator.CreateInstance(installedPoolType, [string.Empty, liveOptions, cards])!;
 var prototypes = Enum.GetValues<GeneratedCharacter>().SelectMany(character => CharacterComponentCatalogs.Get(character).Atoms).ToArray();
 GeneratorOperation Op(string template, int? value = null, int trigger = -1)
 {
@@ -88,7 +103,7 @@ GeneratedCard Definition(IReadOnlyList<GeneratorOperation> operations, Generated
         Character: GeneratedCharacter.Defect);
 ChaosCardModel Card(GeneratedCard definition)
 {
-    definitions[GeneratedCharacter.Defect] = new[] { new ChaosCardDefinition(0, definition, "", "", "", "", "") };
+    definitions[GeneratedCharacter.Defect] = Pool(new[] { new ChaosCardDefinition(0, definition, "", "", "", "", "") });
     ModelDb.Inject(typeof(ChaosDefectCard000));
     var card = (ChaosCardModel)ModelDb.Card<ChaosDefectCard000>().ToMutable();
     AccessTools.Method(typeof(ChaosCardModel), "ApplyCapturedDefinition").Invoke(card, [definition]);
@@ -107,6 +122,12 @@ async Task Play(ChaosCardModel card)
         Resources = new ResourceInfo { EnergySpent = 2, EnergyValue = 2, StarsSpent = 0, StarValue = 0 },
         ResultPile = PileType.Exhaust, PlayCount = 1 };
     await ((Task)playMethod.Invoke(null, [card, new ThrowingPlayerChoiceContext(), play])!);
+}
+
+if (args.Contains("--component-routes"))
+{
+    await ComponentRoutesRegression.Run(Card, Play);
+    return;
 }
 
 // Exercise the real direct-play loop. Only rendering, damage delivery and Power UI installation are stubbed.
@@ -196,11 +217,103 @@ var ongoing = Card(Definition([Op("A:turnStart"), Op("N:AllD", 5, 0),
 await Play(ongoing);
 var ongoingPower = Hooks.Powers.Last();
 var fire = AccessTools.Method(typeof(ChaosCompositePower), "FireExternalTriggerAsync");
+if (args.Contains("--benchmark-effect-sources"))
+{
+    var execute = AccessTools.Method(executor, "ExecuteTriggered", [typeof(ChaosCompositePower), typeof(int),
+        typeof(PlayerChoiceContext), typeof(CardPlay), typeof(CardModel), typeof(Creature), typeof(decimal)])
+        .CreateDelegate<Func<ChaosCompositePower, int, PlayerChoiceContext, CardPlay?, CardModel?, Creature?, decimal, Task>>();
+    var context = new ThrowingPlayerChoiceContext();
+    var registry = (ICollection<CardModel>)AccessTools.Field(typeof(CombatState), "_allCards").GetValue(combat)!;
+    const int count = 1_000;
+    void Resolve()
+    {
+        execute(ongoingPower, 0, context, null, null, null, 0).GetAwaiter().GetResult();
+        Hooks.DamageSources.Clear();
+        Hooks.Damage.Clear();
+    }
+    for (var index = 0; index < 50; index++) Resolve();
+    var cardsBefore = registry.Count;
+    var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+    for (var index = 0; index < count; index++) Resolve();
+    Console.WriteLine($"EFFECT_SOURCES samples={count}, registered_delta={registry.Count - cardsBefore}, "
+        + $"bytes/call={(GC.GetAllocatedBytesForCurrentThread() - allocatedBefore) / (double)count:F2}");
+    return;
+}
+var beforeCreation = (ICollection<CardModel>)AccessTools.Field(typeof(CombatState), "_allCards").GetValue(combat)!;
+var initialCount = beforeCreation.Count;
+var afterCreated = AccessTools.Method(typeof(CardModel), nameof(CardModel.AfterCreated));
+var initialization = AccessTools.Method(typeof(Hooks), nameof(Hooks.InitializeSource));
+harmony.Patch(afterCreated, prefix: new HarmonyMethod(initialization));
+try
+{
+    Hooks.OnInitializeSource = () => throw new InvalidOperationException("test source initialization failure");
+    try
+    {
+        await ((Task)fire.Invoke(ongoingPower, ["turn_start", new ThrowingPlayerChoiceContext(), null, null, null, 0m])!);
+        throw new InvalidOperationException("The fixture did not interrupt card creation.");
+    }
+    catch (InvalidOperationException exception) when (exception.Message == "test source initialization failure")
+    {
+        Check(beforeCreation.Count == initialCount, "a failed native trigger initialization does not leak its registered source");
+    }
+
+    var nextCombat = new CombatState(runState: run);
+    Hooks.Damage.Clear();
+    Hooks.OnInitializeSource = () => creature.CombatState = nextCombat;
+    await ((Task)fire.Invoke(ongoingPower, ["turn_start", new ThrowingPlayerChoiceContext(), null, null, null, 0m])!);
+    Check(beforeCreation.Count == initialCount && Hooks.Damage.Count == 0,
+        "changing combats inside a source initializer releases the old proxy and skips its effect");
+}
+finally
+{
+    Hooks.OnInitializeSource = null;
+    creature.CombatState = combat;
+    harmony.Unpatch(afterCreated, initialization);
+}
 Hooks.Damage.Clear();
+Hooks.DamageSources.Clear();
+var completions = 0;
+Hooks.ObserveDamageSource = source => source.ExecutionFinished += _ =>
+{
+    if (!combat.ContainsCard(source)) throw new InvalidOperationException("The source was released before completion.");
+    completions++;
+};
 for (var turn = 0; turn < 3; turn++)
     await ((Task)fire.Invoke(ongoingPower, ["turn_start", new ThrowingPlayerChoiceContext(), null, null, null, 0m])!);
+Hooks.ObserveDamageSource = null;
 Check(Hooks.Damage.SequenceEqual(new[] { 5m, 8m, 11m }) && ongoing.OperationDamageGrowth.Length == 0,
     "persistent rolling growth remains owned by its Power and is not applied twice");
+Check(Hooks.DamageSources.Count == 3 && Hooks.DamageSources.All(source => !combat.ContainsCard(source)
+          && ReferenceEquals(source.Owner, player)) && combat.ContainsCard(ongoing),
+    "completed triggers release only their temporary cards and retain ownership for history and other references");
+Check(completions == 3 && Hooks.DamageSources.All(source => ReferenceEquals(source.Generated, ongoingPower.Definition.Card)),
+    "each temporary card completes before release and shares the decoded Power definition");
+
+Hooks.ObserveDamageSource = source =>
+{
+    source.ExecutionFinished += _ => completions++;
+    throw new InvalidOperationException("test trigger failure");
+};
+try
+{
+    await ((Task)fire.Invoke(ongoingPower, ["turn_start", new ThrowingPlayerChoiceContext(), null, null, null, 0m])!);
+    throw new InvalidOperationException("The fixture did not interrupt the effect.");
+}
+catch (InvalidOperationException exception) when (exception.Message == "test trigger failure")
+{
+    Check(completions == 4 && !combat.ContainsCard(Hooks.DamageSources.Last()),
+        "a failed trigger still completes and releases its temporary card");
+}
+finally { Hooks.ObserveDamageSource = null; }
+
+Hooks.ObserveDamageSource = source => Move(source, state.Hand);
+await ((Task)fire.Invoke(ongoingPower, ["turn_start", new ThrowingPlayerChoiceContext(), null, null, null, 0m])!);
+Hooks.ObserveDamageSource = null;
+var movedTriggerSource = Hooks.DamageSources.Last();
+Check(combat.ContainsCard(movedTriggerSource) && movedTriggerSource.Pile?.Type == PileType.Hand,
+    "cleanup preserves a temporary source explicitly moved into a live pile by an operation");
+state.Hand.RemoveInternal(movedTriggerSource, silent: true);
+combat.RemoveCard(movedTriggerSource);
 var multiRolling = Card(Definition([Op("A:turnStart"), Op("N:AllD", 5, 0),
     Op("CL:IncreaseRollingDamage", 3, 0), Op("N:AllD", 13, 0)], GeneratedCardType.Power));
 await Play(multiRolling);
@@ -422,6 +535,7 @@ var delayedDraw = Card(Definition([Op("C:NextTurnStart"), Op("C:untilTurnEndCard
     Op("N:B", 3, 1)], GeneratedCardType.Skill));
 await Play(delayedDraw);
 var pendingDraw = Hooks.Powers.Last();
+var savedPendingDraw = SavedProperties.From(pendingDraw)!;
 await pendingDraw.AfterCardDrawn(new ThrowingPlayerChoiceContext(), unrelated, fromHandDraw: false);
 Check(Hooks.Block.Count == 0, "a next-turn draw listener does not trigger on the turn it was played");
 await pendingDraw.AfterSideTurnEnd(new ThrowingPlayerChoiceContext(), creature.Side, [creature]);
@@ -454,6 +568,15 @@ Hooks.Block.Clear();
 await drawListener.AfterCardDrawn(new ThrowingPlayerChoiceContext(), unrelated, fromHandDraw: false);
 Check(Hooks.Removed.Contains(drawListener) && Hooks.Block.Count == 0,
     "the activated draw listener expires at the end of its actual active turn");
+
+var restoredPendingDraw = (ChaosCompositePower)ModelDb.Power<ChaosCompositePower>().ToMutable();
+savedPendingDraw.Fill(restoredPendingDraw);
+Field(restoredPendingDraw, typeof(PowerModel), "_owner", creature);
+await restoredPendingDraw.AfterSideTurnStart(creature.Side, [creature], combat);
+var restoredChild = Hooks.Powers.Last();
+Check(restoredChild.ActivationRootIndex == 1
+      && AccessTools.Property(typeof(ChaosCompositePower), "SourceCombatCard").GetValue(restoredChild) is null,
+    "a restored parent does not pass its temporary card off as the original source of its child Power");
 
 var delayedPlay = Card(Definition([Op("C:NextTurnStart"), Op("C:untilTurnEndCardPlayed", trigger: 0),
     Op("N:B", 3, 1)], GeneratedCardType.Skill));
@@ -512,6 +635,116 @@ Hooks.Block.Clear();
 await Hooks.Powers.Last().AfterCardDrawn(new ThrowingPlayerChoiceContext(), unrelated, fromHandDraw: false);
 Check(Hooks.Block.SequenceEqual(new[] { 4m }),
     "delayed activation preserves the upgraded captured Block without losing or applying the upgrade twice");
+
+foreach (var pile in new[] { state.DrawPile, state.DiscardPile, state.ExhaustPile })
+    foreach (var card in pile.Cards.ToArray())
+        pile.RemoveInternal(card, silent: true);
+var mixedStarts = Card(Definition([
+    Op("A:turnStart"), Op("N:B", 3, 0),
+    Op("A:turnStart"), Op("C:ifExhaustPileAtLeast", 1, 2), Op("I:PlayTopCardAndExhaust", trigger: 3), Op("N:B", 5, 2),
+    Op("A:turnStart"), Op("N:B", 7, 6), Op("CL:PlayTopDrawCard", trigger: 6)], GeneratedCardType.Power));
+await Play(mixedStarts);
+var mixedStartPower = Hooks.Powers.Last();
+Hooks.Block.Clear();
+await mixedStartPower.AfterPlayerTurnStart(new ThrowingPlayerChoiceContext(), player);
+Check(Hooks.Block.SequenceEqual(new[] { 5m }),
+    "player setup runs only the turn-start clause with a nested choice-capable effect");
+await mixedStartPower.AfterSideTurnStart(creature.Side, [creature], combat);
+Check(Hooks.Block.SequenceEqual(new[] { 5m, 3m }), "side start keeps its independent Block payoff");
+await mixedStartPower.AfterAutoPrePlayPhaseEntered(new ThrowingPlayerChoiceContext(), player);
+Check(Hooks.Block.SequenceEqual(new[] { 5m, 3m, 7m }), "Mayhem and its sibling payoff wait for AutoPrePlay");
+
+var phaseContext = new ThrowingPlayerChoiceContext();
+var firstStatus = Card(Definition([Op("A:whenFirstStatusDrawn"), Op("N:B", 4, 0)], GeneratedCardType.Power));
+await Play(firstStatus);
+var statusListener = Hooks.Powers.Last();
+ModelDb.Inject(typeof(MegaCrit.Sts2.Core.Models.Cards.Dazed));
+var status = combat.CreateCard<MegaCrit.Sts2.Core.Models.Cards.Dazed>(player);
+Hooks.Block.Clear();
+await statusListener.AfterCardDrawn(phaseContext, status, fromHandDraw: false);
+await statusListener.BeforeSideTurnStart(phaseContext, creature.Side, [creature], combat);
+await statusListener.AfterCardDrawn(phaseContext, status, fromHandDraw: true);
+await statusListener.AfterSideTurnStart(creature.Side, [creature], combat);
+await statusListener.AfterCardDrawn(phaseContext, status, fromHandDraw: false);
+Check(Hooks.Block.SequenceEqual(new[] { 4m, 4m }),
+    "the opening status counts as the first of its turn and side start cannot rearm it");
+
+var exhaustLifecycle = Card(Definition([Op("A:turnEnd"), Op("N:B", 2, 0),
+    Op("C:AtTurnEndIfInExhaust"), Op("N:B", 6, 2),
+    Op("R:AtTurnStartIfInExhaust"), Op("N:B", 8, 4)], GeneratedCardType.Power));
+await Play(exhaustLifecycle);
+var exhaustListener = Hooks.Powers.Last();
+Move(exhaustLifecycle, state.DiscardPile);
+Hooks.Block.Clear();
+await exhaustListener.AfterSideTurnStart(creature.Side, [creature], combat);
+await exhaustListener.AfterAutoPostPlayPhaseEntered(phaseContext, player);
+await exhaustLifecycle.AfterAutoPostPlayPhaseEntered(phaseContext, player);
+Check(Hooks.Block.SequenceEqual(new[] { 2m }), "a Power cannot fire its source card's Exhaust-pile triggers from Discard");
+Move(exhaustLifecycle, state.ExhaustPile);
+await exhaustLifecycle.AfterAutoPrePlayPhaseEnteredEarly(phaseContext, player);
+await exhaustListener.AfterSideTurnStart(creature.Side, [creature], combat);
+await exhaustLifecycle.AfterAutoPostPlayPhaseEntered(phaseContext, player);
+await exhaustListener.AfterAutoPostPlayPhaseEntered(phaseContext, player);
+Check(Hooks.Block.SequenceEqual(new[] { 2m, 8m, 6m, 2m }),
+    "each Exhaust-pile trigger resolves exactly once through its source card");
+
+CardPlay AttackPlay(bool nested = false) => new()
+{
+    Card = attack, Player = player, Target = null, ResultPile = PileType.Discard,
+    Resources = new ResourceInfo { EnergySpent = 1, EnergyValue = 1, StarsSpent = 0, StarValue = 0 },
+    IsAutoPlay = nested, PlayIndex = 0, PlayCount = 1
+};
+history.Clear();
+var historyEntries = (ICollection<CombatHistoryEntry>)history.Entries;
+void FinishAttack(CardPlay play, int round) => historyEntries.Add(new CardPlayFinishedEntry(play,
+    round, combat.CurrentSide, history, []));
+
+if (args.Contains("--benchmark-unrelated-play"))
+{
+    var quietSource = Card(Definition([Op("A:turnStart"), Op("N:B", 3, 0)], GeneratedCardType.Power));
+    await Play(quietSource);
+    var quietPower = Hooks.Powers.Last();
+    quietPower.IgnoreArmingCardPlay = false;
+    for (var index = 0; index < 1_000; index++) FinishAttack(AttackPlay(), combat.RoundNumber - 1);
+    var current = AttackPlay();
+    FinishAttack(current, combat.RoundNumber);
+    var choice = new ThrowingPlayerChoiceContext();
+    for (var index = 0; index < 2_000; index++)
+        quietPower.AfterCardPlayed(choice, current).GetAwaiter().GetResult();
+    var timer = System.Diagnostics.Stopwatch.StartNew();
+    var before = GC.GetAllocatedBytesForCurrentThread();
+    const int samples = 10_000;
+    for (var index = 0; index < samples; index++)
+        quietPower.AfterCardPlayed(choice, current).GetAwaiter().GetResult();
+    Console.WriteLine($"UNRELATED_PLAY samples={samples}, history=1001, "
+        + $"bytes/call={(GC.GetAllocatedBytesForCurrentThread() - before) / (double)samples:F2}, "
+        + $"us/call={timer.Elapsed.TotalMicroseconds / samples:F2}");
+    return;
+}
+
+var chronologySource = Card(Definition([Op("A:firstCardPlayedEachTurn"), Op("N:B", 3, 0),
+    Op("A:whenNthAttackPlayed", 3), Op("N:B", 5, 2)], GeneratedCardType.Power) with
+{
+    Upgrade = new CardUpgradePlan(2,
+        [new(CardUpgradeKind.ReduceThreshold, 2, -1, ValueSlotId: "threshold")], "", [], "")
+});
+chronologySource.UpgradeInternal();
+await Play(chronologySource);
+var chronologyListener = Hooks.Powers.Last();
+chronologyListener.IgnoreArmingCardPlay = false;
+var parentAttack = AttackPlay();
+var nestedAttackPlay = AttackPlay(nested: true);
+FinishAttack(AttackPlay(), combat.RoundNumber - 1);
+FinishAttack(parentAttack, combat.RoundNumber);
+FinishAttack(nestedAttackPlay, combat.RoundNumber);
+// A Power earlier in the native hook order can finish an additional Attack before this listener
+// receives the original event. Both events must use their own position in the finished-play history.
+Hooks.Block.Clear();
+await chronologyListener.AfterCardPlayed(new ThrowingPlayerChoiceContext(), nestedAttackPlay);
+await chronologyListener.AfterCardPlayed(new ThrowingPlayerChoiceContext(), parentAttack);
+Check(Hooks.Block.SequenceEqual(new[] { 5m, 3m }),
+    "nested Attack callbacks use their own finished-play ordinal and the upgraded threshold");
+history.Clear();
 Console.WriteLine("Self-mutation regression passed. No game or user saves were accessed.");
 
 public class RunProxy : DispatchProxy
@@ -527,6 +760,8 @@ public class RunProxy : DispatchProxy
 }
 static class Hooks
 {
+    public static Action? OnInitializeSource { get; set; }
+    public static void InitializeSource() => OnInitializeSource?.Invoke();
     public static List<decimal> Damage = [];
     public static List<ChaosCompositePower> Powers = [];
     public static List<decimal> Block = [];
@@ -554,9 +789,14 @@ static class Hooks
         var resolved = ((decimal Damage, int Hits))AccessTools.Method(executor, "DamageAndHits")
             .Invoke(null, [card, (decimal)amount, state, 1, operationIndex])!;
         Damage.Add(resolved.Damage);
+        DamageSources.Add(card);
+        ObserveDamageSource?.Invoke(card);
         __result = Task.FromResult(true);
         return false;
     }
+
+    public static List<ChaosCardModel> DamageSources { get; } = [];
+    public static Action<ChaosCardModel>? ObserveDamageSource { get; set; }
     public static bool CapturePower(PowerModel power, Creature target, CardModel? cardSource, ref Task __result)
     {
         AccessTools.Field(typeof(PowerModel), "_owner").SetValue(power, target);

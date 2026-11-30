@@ -11,7 +11,7 @@ with deterministic names, art, upgrades, targeting, effects, and runtime behavio
 The mod is in open beta and supports Ironclad, Silent, Defect, Necrobinder, Regent, Fool, and the two Colorless pools on
 Slay the Spire 2 `0.114.x`.
 
-Current development build: **0.3.170**. See the bilingual
+Current development build: **0.3.174**. See the bilingual
 [API and behavior changelog](https://github.com/mewcodex/AutoAnthony/wiki/API-Changelog) for integration updates.
 Download the [latest release](https://github.com/mewcodex/AutoAnthony/releases/latest), or read the
 [v114 migration notes](docs/game-v0.114-migration.md).
@@ -55,6 +55,11 @@ $env:STS2_GAME_DIR = "C:\path\to\Slay the Spire 2"
 
 The installable package is written to `ChaosMode/build/AutoAnthony`. The build verifies the structured catalog,
 runtime-spec registry, execution-route coverage, localization boundary, and an independently compiled API consumer.
+
+Run `.\deploy.ps1` to build and install the package into the game's `mods/AutoAnthony` directory. Pass
+`-UploaderRoot <directory>` to also stage it in `AutoAnthony/content` under that directory.
+`-PackagePath <directory>` deploys an existing build. Deployment prepares both destinations before replacing
+either package. The Workshop uploader is a separate step.
 
 Run the generator test directly with:
 

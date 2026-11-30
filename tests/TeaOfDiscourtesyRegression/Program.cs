@@ -140,7 +140,7 @@ foreach (var withAa in new[] { false, true })
         var statusOperation = new GeneratorOperation("D:CreateDazedInDiscard", OperationScope.NonTargeted,
             "", new Dictionary<string, int>(), DerivativeId: "dazed");
         var previews = Enumerable.Range(0, 2).Select(_ => ((IEnumerable<IHoverTip>)
-                AccessTools.Method(resolver, "HoverTips").Invoke(null, [statusOperation, false])!)
+                AccessTools.Method(resolver, "HoverTips").Invoke(null, [statusOperation, false, false])!)
             .OfType<CardHoverTip>().First().Card).ToArray();
         previews[0].RemoveKeyword(CardKeyword.Ethereal);
         Check(!ReferenceEquals(previews[0], previews[1]) && !ReferenceEquals(previews[0], canonicalDazed)

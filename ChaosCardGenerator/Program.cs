@@ -360,14 +360,8 @@ if (catalogOwnershipAudit)
 if (poolAuditSeed is { } exactPoolSeed)
 {
     var poolRandom = new Random(exactPoolSeed);
-    var poolRarities = character == GeneratedCharacter.Colorless
-        ? Enumerable.Repeat(GeneratedRarity.Uncommon, 31)
-            .Concat(Enumerable.Repeat(GeneratedRarity.Rare, 21)).ToArray()
-        : Enumerable.Repeat(GeneratedRarity.Basic, character == GeneratedCharacter.Silent ? 12 : 10)
-            .Concat(Enumerable.Repeat(GeneratedRarity.Common, 20))
-            .Concat(Enumerable.Repeat(GeneratedRarity.Uncommon, 35))
-            .Concat(Enumerable.Repeat(GeneratedRarity.Rare, 25))
-            .Concat(Enumerable.Repeat(GeneratedRarity.Ancient, 2)).ToArray();
+    var poolRarities = BuiltInPoolLayout.Rarities(character);
+    var startingCount = BuiltInPoolLayout.BasicCountFor(character);
     var stopwatch = Stopwatch.StartNew();
     var gcPauseStart = GC.GetTotalPauseDuration();
     var gcCountsStart = Enumerable.Range(0, GC.MaxGeneration + 1).Select(GC.CollectionCount).ToArray();
@@ -415,9 +409,9 @@ if (poolAuditSeed is { } exactPoolSeed)
                 mostAllocatedCardBytes = cardAllocated;
                 mostAllocatedCardIndex = index;
             }
-            if (index == 9 && character != GeneratedCharacter.Colorless)
+            if (index + 1 == startingCount)
             {
-                var startingCards = poolCards.Take(10).ToArray();
+                var startingCards = poolCards.Take(startingCount).ToArray();
                 var repairStarted = Stopwatch.GetTimestamp();
                 if (!StartingPoolConstraintResolver.TryRepair(startingCards, poolGenerator, poolRandom,
                         minimumDamage: 4, minimumDefense: 4, replacementAttemptLimit: 20_000, out failure))
@@ -442,7 +436,7 @@ if (poolAuditSeed is { } exactPoolSeed)
         supportRepairMs += (long)Stopwatch.GetElapsedTime(supportStarted).TotalMilliseconds;
         if (resolved && character != GeneratedCharacter.Colorless)
         {
-            var startingCards = poolCards.Take(10).ToArray();
+            var startingCards = poolCards.Take(startingCount).ToArray();
             var repairStarted = Stopwatch.GetTimestamp();
             resolved = StartingPoolConstraintResolver.TryRepair(startingCards, poolGenerator, poolRandom,
                 minimumDamage: 4, minimumDefense: 4, replacementAttemptLimit: 20_000, out failure);
@@ -462,11 +456,11 @@ if (poolAuditSeed is { } exactPoolSeed)
         + $"resolved={resolved}; attempts={attemptsUsed}; elapsedMs={stopwatch.ElapsedMilliseconds}; "
         + $"sly={completedPoolCards.Count(SlyPoolConstraintResolver.HasSly)}; "
         + $"discard={completedPoolCards.Count(SlyPoolConstraintResolver.HasDiscardEffect)}; "
-        + $"startingDamage={completedPoolCards.Take(10).Count(StartingPoolConstraintResolver.CountsAsDamage)}; "
-        + $"startingDefense={completedPoolCards.Take(10).Count(StartingPoolConstraintResolver.CountsAsDefense)}; "
-        + $"startingHighResource={completedPoolCards.Take(10).Count(StartingPoolConstraintResolver.IsHighResourceCard)}; "
-        + $"startingStarConsumers={completedPoolCards.Take(10).Count(StartingPoolConstraintResolver.ConsumesStars)}; "
-        + $"startingStarProducers={completedPoolCards.Take(10).Count(StartingPoolConstraintResolver.ProducesStars)}; "
+        + $"startingDamage={completedPoolCards.Take(startingCount).Count(StartingPoolConstraintResolver.CountsAsDamage)}; "
+        + $"startingDefense={completedPoolCards.Take(startingCount).Count(StartingPoolConstraintResolver.CountsAsDefense)}; "
+        + $"startingHighResource={completedPoolCards.Take(startingCount).Count(StartingPoolConstraintResolver.IsHighResourceCard)}; "
+        + $"startingStarConsumers={completedPoolCards.Take(startingCount).Count(StartingPoolConstraintResolver.ConsumesStars)}; "
+        + $"startingStarProducers={completedPoolCards.Take(startingCount).Count(StartingPoolConstraintResolver.ProducesStars)}; "
         + $"generatorConstructionMs={generatorConstructionMs}; cardGenerationMs={cardGenerationMs}; "
         + $"generationLoopWallMs={generationLoopWallMs}; "
         + $"startingRepairMs={startingRepairMs}({initialStartingRepairMs}+{finalStartingRepairMs}); "
@@ -495,11 +489,7 @@ var cards = runSeed is null
             ? generator.GenerateSpecialX(rarity)
             : generator.Generate(rarity)).ToArray()
         : Enumerable.Range(0, count).Select(_ => generator.Generate()).ToArray()
-    : Enumerable.Repeat(GeneratedRarity.Basic, character == GeneratedCharacter.Silent ? 12 : 10)
-        .Concat(Enumerable.Repeat(GeneratedRarity.Common, 20))
-        .Concat(Enumerable.Repeat(GeneratedRarity.Uncommon, 35))
-        .Concat(Enumerable.Repeat(GeneratedRarity.Rare, 25))
-        .Concat(Enumerable.Repeat(GeneratedRarity.Ancient, 2))
+    : BuiltInPoolLayout.Rarities(character)
         .Take(count)
         .Select(generator.Generate)
         .ToArray();

@@ -17,28 +17,25 @@ public abstract partial class ChaosCardModel
         if (templates.Contains("F:Stretch") || templates.Contains("F:RefundStretch") || templates.Contains("F:StretchFromDamage"))
             yield return HoverTipFactory.FromPower<StretchPower>();
         if (templates.Contains("F:IfImpaled") || templates.Contains("F:IfOwnImpaled") || templates.Contains("F:Dislodge")
+            || templates.Contains("F:DislodgeAll")
             || templates.Contains("F:DoubleAgainstImpaled") || templates.Contains("F:Serrated"))
             yield return HoverTipFactory.FromPower<ImpaledPower>();
         if (templates.Contains("F:ShootArrow") || templates.Contains("F:IfArrow") || templates.Contains("F:ArrowSlots")
             || templates.Contains("F:OnArrowImpaled") || templates.Contains("F:OnFirstArrowDislodged")
             || templates.Contains("F:WhenThisDislodgesArrow") || templates.Contains("F:Quietus")) yield return ArrowHoverTip;
-        var melodies = Tags.Where(tag => tag is CardTag.Wah or CardTag.Cho or CardTag.Ki).ToHashSet();
-        if (templates.Overlaps(["F:ForEachMelody", "F:OnMelodyGained", "F:OnAllMelodies", "F:MelodyReplay",
-                "F:CostPerMelody", "F:DamagePerMelodyCard", "F:ExtraHitsPerMelody"]))
-            melodies.UnionWith([CardTag.Wah, CardTag.Cho, CardTag.Ki]);
-        if (templates.Overlaps(["F:IfWahKi", "F:IfWahCho", "F:CostIfWahKi", "F:OnWahGained"])) melodies.Add(CardTag.Wah);
-        if (templates.Overlaps(["F:IfWahCho", "F:IfChoKi", "F:OnChoGained"])) melodies.Add(CardTag.Cho);
-        if (templates.Overlaps(["F:IfWahKi", "F:IfChoKi", "F:IfKi", "F:CostIfWahKi"])) melodies.Add(CardTag.Ki);
-        foreach (var operation in Generated.Operations.Where(operation => operation.Template == "F:PlayMelodyCards"))
-        {
-            var mask = OperationRuntimeSpecCompiler.RequireStructured(operation).Values.Single(value => value.Id == "melody_mask").BaseValue;
-            foreach (var tag in FoolMelodySubset.Tags(mask))
-                melodies.Add(tag switch { ChaosCardGenerator.CardTag.Wah => CardTag.Wah,
-                    ChaosCardGenerator.CardTag.Cho => CardTag.Cho, _ => CardTag.Ki });
-        }
-        if (melodies.Contains(CardTag.Wah)) yield return HoverTipFactory.Static(StaticHoverTip.WahMelody);
-        if (melodies.Contains(CardTag.Cho)) yield return HoverTipFactory.Static(StaticHoverTip.ChoMelody);
-        if (melodies.Contains(CardTag.Ki)) yield return HoverTipFactory.Static(StaticHoverTip.KiMelody);
+        var melodies = Tags.Aggregate(0, (mask, tag) => mask | ChaosFoolMelodies.Bit(tag));
+        if (templates.Overlaps(["F:ForEachMelody", "F:OnMelodyGained", "F:OnAllMelodies", "F:CostPerMelody", "F:ExtraHitsPerMelody"]))
+            melodies = 7;
+        else
+            foreach (var operation in Generated.Operations.Where(operation => operation.Template.StartsWith("F:", StringComparison.Ordinal)))
+                melodies |= operation.Template switch
+                {
+                    "F:OnWahGained" => 1, "F:OnChoGained" => 2, "F:OnKiGained" => 4,
+                    _ => FoolMelodySubset.Mask(operation)
+                };
+        if ((melodies & 1) != 0) yield return HoverTipFactory.Static(StaticHoverTip.WahMelody);
+        if ((melodies & 2) != 0) yield return HoverTipFactory.Static(StaticHoverTip.ChoMelody);
+        if ((melodies & 4) != 0) yield return HoverTipFactory.Static(StaticHoverTip.KiMelody);
         if (templates.Contains("F:RandomTarot")) yield return HoverTipFactory.Static(StaticHoverTip.Tarot);
         if (templates.Contains("F:TransformThisToSadness")
             || templates.Contains("F:ExhaustSadness") || templates.Contains("F:OnSadnessGenerated")

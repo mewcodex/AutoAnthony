@@ -59,6 +59,9 @@ public abstract partial class ChaosCardModel : CardModel
     private string _editorPortraitVariantId = string.Empty;
     private string _editorPortraitVariantPath = string.Empty;
     private string _balancePoolEntryId = string.Empty;
+    private Patches.HistoricalCardBinding? _history;
+    private PortraitProjection? _portraitProjection;
+    private sealed record PortraitProjection(ChaosCardDefinition Source, ChaosCardDefinition Effective);
     private sealed class HoverTipCacheEntry
     {
         internal GeneratedCard? Definition;
@@ -91,8 +94,18 @@ public abstract partial class ChaosCardModel : CardModel
     protected virtual ChaosCardDefinition ResolveDefinition() => DefinitionProfileId is { Length: > 0 } profileId
         ? ExternalComponentCharacterApi.ForSlot(profileId, Slot)
         : ChaosRunDefinitions.ForSlot(Character, Slot);
-    public ChaosCardDefinition Definition => ResolveDefinition();
+    public ChaosCardDefinition Definition => _history?.Definition ?? ResolveDefinition();
     public GeneratedCard Generated => _editorDefinition ?? _freeformDefinition ?? _tinkeredDefinition ?? Definition.Card;
+    internal bool IsHistoricalCard => _history is not null;
+    internal bool UsesAncientFuel => _history?.AncientFuel ?? ChaosRunDefinitions.AncientFuelActive;
+    internal bool UsesNumericRandomValues => _history?.NumericRandomMode
+        ?? ChaosRunDefinitions.UsesNumericRandomValues(Generated.Character);
+
+    internal void BindHistoryDefinition(Patches.HistoricalCardBinding binding)
+    {
+        AssertMutable();
+        _history = binding;
+    }
     /// <summary>
     /// Optional per-instance definition supplied by a card-editor companion. The base mod does not create these
     /// payloads, but retaining and executing one here keeps edited cards save-safe and multiplayer-serializable.
@@ -444,11 +457,17 @@ public abstract partial class ChaosCardModel : CardModel
     /// </summary>
     internal void ApplyCapturedDefinition(GeneratedCard definition)
     {
-        AssertMutable();
         definition = OperationRuntimeSpecCompiler.Attach(definition);
+        ApplyCapturedDefinitionSnapshot(definition, CardTinkeringApi.SerializeCard(definition));
+    }
+
+    // Composite Powers already decoded and validated their payload when it was assigned or restored.
+    internal void ApplyCapturedDefinitionSnapshot(GeneratedCard definition, string payload)
+    {
+        AssertMutable();
         EnsureFreeformCharacter(definition);
         _freeformDefinition = definition;
-        _freeformDefinitionPayload = CardTinkeringApi.SerializeCard(definition);
+        _freeformDefinitionPayload = payload;
         _tinkeredDefinition = null;
         _tinkeredDefinitionPayload = string.Empty;
         ClearEditorDefinition();
@@ -688,26 +707,38 @@ public abstract partial class ChaosCardModel : CardModel
     // prevention and snapshots. Resolve through the associated original CardModel at display time so resource
     // replacement and PortraitPath-based card-art mods can affect generated cards without exposing inactive
     // textures that some mods keep packaged behind their own UI-level selection logic.
-    internal ChaosCardDefinition EffectivePortraitDefinition => _editorDefinition is not null
-                                                                  && _editorPortraitPath.Length > 0
-        ? Definition with
+    internal ChaosCardDefinition EffectivePortraitDefinition
+    {
+        get
         {
-            Card = Generated,
-            PortraitPath = _editorPortraitPath,
-            PortraitSourceId = NullIfEmpty(_editorPortraitSourceId),
-            PortraitVariantId = NullIfEmpty(_editorPortraitVariantId),
-            PortraitVariantPath = NullIfEmpty(_editorPortraitVariantPath)
-        }
-        : HasFreeformDefinition && _freeformPortraitPath.Length > 0
-            ? Definition with
+            var source = Definition;
+            var editorPortrait = _editorDefinition is not null && _editorPortraitPath.Length > 0;
+            var path = editorPortrait ? _editorPortraitPath
+                : HasFreeformDefinition ? _freeformPortraitPath : null;
+            if (string.IsNullOrEmpty(path)) return source;
+
+            var generated = _editorDefinition ?? _freeformDefinition!;
+            var sourceId = editorPortrait ? NullIfEmpty(_editorPortraitSourceId) : null;
+            var variantId = editorPortrait ? NullIfEmpty(_editorPortraitVariantId) : null;
+            var variantPath = editorPortrait ? NullIfEmpty(_editorPortraitVariantPath) : null;
+            if (_portraitProjection is { } cached && ReferenceEquals(source, cached.Source)
+                && ReferenceEquals(generated, cached.Effective.Card) && path == cached.Effective.PortraitPath
+                && sourceId == cached.Effective.PortraitSourceId && variantId == cached.Effective.PortraitVariantId
+                && variantPath == cached.Effective.PortraitVariantPath)
+                return cached.Effective;
+
+            var effective = source with
             {
-                Card = Generated,
-                PortraitPath = _freeformPortraitPath,
-                PortraitSourceId = null,
-                PortraitVariantId = null,
-                PortraitVariantPath = null
-            }
-            : Definition;
+                Card = generated,
+                PortraitPath = path,
+                PortraitSourceId = sourceId,
+                PortraitVariantId = variantId,
+                PortraitVariantPath = variantPath
+            };
+            _portraitProjection = new PortraitProjection(source, effective);
+            return effective;
+        }
+    }
     internal string EffectiveDefinitionPayload => _editorDefinitionPayload.Length > 0
         ? _editorDefinitionPayload
         : _freeformDefinitionPayload.Length > 0 ? _freeformDefinitionPayload : _tinkeredDefinitionPayload;
@@ -732,7 +763,7 @@ public abstract partial class ChaosCardModel : CardModel
         var definition = Generated;
         var entry = BuiltInHoverTips.GetValue(this, static _ => new HoverTipCacheEntry());
         var upgraded = IsUpgraded;
-        var ancientFuel = ChaosRunDefinitions.AncientFuelActive;
+        var ancientFuel = UsesAncientFuel;
         var locale = LocManager.Instance;
         var language = locale?.Language;
         var tables = locale is null ? null : LocaleTables(locale);
@@ -835,7 +866,7 @@ public abstract partial class ChaosCardModel : CardModel
                 && (effect.Kind == CardUpgradeKind.UpgradeReferencedCards
                     || effect.Kind == CardUpgradeKind.UpgradeDerivative
                     && DerivativeSlotCatalog.SupportsUpgrade(operation.Template, operation.DerivativeId))) == true;
-            foreach (var tip in ChaosDerivativeResolver.HoverTips(operation, upgraded)) yield return tip;
+            foreach (var tip in ChaosDerivativeResolver.HoverTips(operation, upgraded, UsesAncientFuel)) yield return tip;
         }
 
         // Rules that alter a particular derivative remain indivisible and therefore retain their native tip.
@@ -845,7 +876,7 @@ public abstract partial class ChaosCardModel : CardModel
             yield return HoverTipFactory.FromCard<GiantRock>(AtomicDerivativeIsUpgraded("giant_rock_reference"));
         if (HasAtomicReference("soul_reference")) yield return HoverTipFactory.FromCard<Soul>();
         if (HasAtomicReference("fuel_reference"))
-            yield return ChaosRunDefinitions.AncientFuelActive
+            yield return UsesAncientFuel
                 ? HoverTipFactory.FromCard<AncientFuel>()
                 : HoverTipFactory.FromCard<Fuel>();
         if (HasAtomicReference("debris_reference")) yield return HoverTipFactory.FromCard<Debris>();
@@ -983,12 +1014,15 @@ public abstract partial class ChaosCardModel : CardModel
 
     protected override void AddExtraArgsToDescription(LocString description)
     {
-        var chinese = LocManager.Instance?.Language is "zhs" or "zht";
-        var rawTemplate = ChaosRuntimeDescriptionCache.GetFormatted(this, chinese);
-        // SmartFormat does not recursively evaluate replacement strings. Put the generated template directly into
-        // the active localization table so {EffectN:diff()} and energyIcons() are evaluated in the normal card pass.
-        ChaosRuntimeDescriptionCache.InstallIfChanged(
-            LocManager.Instance!.GetTable("cards"), Id.Entry + ".description", rawTemplate);
+        if (!IsHistoricalCard)
+        {
+            var chinese = LocManager.Instance?.Language is "zhs" or "zht";
+            var rawTemplate = ChaosRuntimeDescriptionCache.GetFormatted(this, chinese);
+            // Runtime cards retain the native localization key. Historical cards carry a template on their
+            // own LocString so a reused slot cannot replace the runtime card's description.
+            ChaosRuntimeDescriptionCache.InstallIfChanged(
+                LocManager.Instance!.GetTable("cards"), Id.Entry + ".description", rawTemplate);
+        }
         description.Add("singleStarIcon", "[img]res://images/packed/sprite_fonts/star_icon.png[/img]");
     }
 
@@ -1041,8 +1075,7 @@ public abstract partial class ChaosCardModel : CardModel
             // C:after is shared by two distinct card lifecycle events.  A turn-end trigger also targets this card,
             // but must not fire at the moment the card enters the Exhaust pile.
             if (!CardEffectRules.IsSelfExhaustEventTrigger(operation)) continue;
-            if (ChaosDiagnostics.VerboseRuntime)
-                ChaosRuntimeDiagnostics.TriggerFired("self-exhaust", Definition.Slot, operation);
+            ChaosDiagnostics.TraceTrigger("self-exhaust", Definition.Slot, operation);
             await ChaosOperationExecutor.ExecuteTriggered(this, index, choiceContext, eventCard: this);
         }
     }
@@ -1056,8 +1089,7 @@ public abstract partial class ChaosCardModel : CardModel
         for (var index = 0; index < Generated.Operations.Count; index++)
         {
             if (!CardEffectRules.IsExhaustPileTurnStartTrigger(Generated.Operations[index])) continue;
-            if (ChaosDiagnostics.VerboseRuntime)
-                MegaCrit.Sts2.Core.Logging.Log.Info($"[AutoAnthony] Fired Exhaust-pile turn-start trigger for slot {Definition.Slot}.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Fired Exhaust-pile turn-start trigger for slot {Definition.Slot}.");
             await ChaosOperationExecutor.ExecuteTriggered(this, index, choiceContext, eventCard: this);
         }
     }
@@ -1071,8 +1103,7 @@ public abstract partial class ChaosCardModel : CardModel
             {
                 var operation = Generated.Operations[index];
                 if (!CardEffectRules.IsExhaustPileTurnEndTrigger(operation)) continue;
-                if (ChaosDiagnostics.VerboseRuntime)
-                    MegaCrit.Sts2.Core.Logging.Log.Info($"[AutoAnthony] Fired Exhaust-pile turn-end trigger for slot {Definition.Slot}.");
+                ChaosDiagnostics.Trace($"[AutoAnthony] Fired Exhaust-pile turn-end trigger for slot {Definition.Slot}.");
                 await ChaosOperationExecutor.ExecuteTriggered(this, index, choiceContext, eventCard: this);
             }
         }
@@ -1518,7 +1549,7 @@ internal static class ChaosStatPreview
         kind = operation.Template switch
         {
             "F:ExtraHitsPerMelody" => ChaosStatPreviewKind.Hits,
-            "F:DamagePerMelodyCard" or "F:DamagePerSadnessCreated" or "F:DoubleAgainstImpaled" => ChaosStatPreviewKind.Damage,
+            "F:DamagePerMelodyCard" or "F:DamagePerChoKiCard" or "F:DamagePerSadnessCreated" or "F:DoubleAgainstImpaled" => ChaosStatPreviewKind.Damage,
             "N:BlockEqualAllPoison" or "CL:GainBlockEqualCurrent" or "CL:GainNextTurnBlockEqualCurrent"
                 or "NCR:BlockTripleOstyMaxHp" => ChaosStatPreviewKind.Block,
             "NCR:DoomScaledDamage" or "CL:DamageEqualCardsPlayedCombat" => ChaosStatPreviewKind.Damage,
@@ -1526,7 +1557,7 @@ internal static class ChaosStatPreview
             "I:ProxyAtomic_Voltaic" => ChaosStatPreviewKind.Channels,
             _ => default
         };
-        if (operation.Template is "F:ExtraHitsPerMelody" or "F:DamagePerMelodyCard" or "F:DamagePerSadnessCreated"
+        if (operation.Template is "F:ExtraHitsPerMelody" or "F:DamagePerMelodyCard" or "F:DamagePerChoKiCard" or "F:DamagePerSadnessCreated"
             or "F:DoubleAgainstImpaled" or "N:BlockEqualAllPoison" or "CL:GainBlockEqualCurrent"
             or "CL:GainNextTurnBlockEqualCurrent" or "NCR:BlockTripleOstyMaxHp" or "NCR:DoomScaledDamage"
             or "CL:DamageEqualCardsPlayedCombat"
@@ -1698,6 +1729,7 @@ internal static class ChaosStatPreview
         return kind == ChaosStatPreviewKind.Hits ? result.Hits : result.Damage;
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void Audit()
     {
         static GeneratorOperation Op(string template, OperationScope scope, string text)
@@ -1751,6 +1783,7 @@ internal static class ChaosStatPreview
             throw new InvalidOperationException(
                 "AutoAnthony repeated Damage dependency preview must display the live number of hits.");
     }
+#endif
 }
 
 internal sealed class ChaosCalculatedPreviewVar(string name, int operationIndex, ChaosStatPreviewKind kind)
@@ -2197,6 +2230,8 @@ internal static class ChaosRuntimeDescriptionRenderer
     private static string Text(ChaosCardModel card, IReadOnlyList<GeneratorOperation> effectiveOperations,
         int index, bool chinese)
     {
+        if (CardDescriptionRenderer.MultiDrawSkillCondition(effectiveOperations, index, chinese) is { } drawCondition)
+            return drawCondition;
         var operation = card.Generated.Operations[index];
         var text = RenderOperationVariant(card, index, chinese, effectiveOperations[index]);
         if (card.Generated.Upgrade?.Effects.Any(effect =>
@@ -2255,7 +2290,7 @@ internal static class ChaosRuntimeDescriptionRenderer
             ? CardTextStyle.Chinese(effective, effective.ChineseText)
             : EnglishCardDescriptionRenderer.OperationText(effective);
         if (DerivativeSlotCatalog.Resolve(effective.DerivativeId, effective.Template)?.Id == "fuel")
-            text = ChaosRunDefinitions.ReplaceFuelDisplay(text, chinese);
+            text = ChaosRunDefinitions.ReplaceFuelDisplay(text, chinese, card.UsesAncientFuel);
         text = ChaosDerivativeTextStyle.Apply(text, [effective], chinese);
         return ChaosOperationVariables.InsertToken(effective, index, text, chinese);
     }
@@ -2300,6 +2335,7 @@ internal static class ChaosRuntimeDescriptionCache
     }
 
     private static readonly ConditionalWeakTable<GeneratedCard, Entry> Entries = new();
+    private static readonly ConditionalWeakTable<GeneratedCard, Entry> AncientFuelEntries = new();
     private static readonly ConditionalWeakTable<LocTable, InstalledTemplates> InstalledByTable = new();
 
     private sealed class InstalledTemplates
@@ -2310,7 +2346,8 @@ internal static class ChaosRuntimeDescriptionCache
     internal static string GetFormatted(ChaosCardModel card, bool chinese)
     {
         var generated = card.Generated;
-        var entry = Entries.GetValue(generated, static _ => new Entry());
+        var entries = card.UsesAncientFuel ? AncientFuelEntries : Entries;
+        var entry = entries.GetValue(generated, static _ => new Entry());
         lock (entry)
         {
             var cached = (chinese, card.IsUpgraded) switch

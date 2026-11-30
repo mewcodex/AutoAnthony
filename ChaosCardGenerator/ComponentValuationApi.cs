@@ -34,7 +34,6 @@ public static class ComponentValuationApi
     public const int ApiVersion = 1;
     private static readonly object Sync = new();
     private static readonly Dictionary<(string Opcode, string Variant), ComponentValuationRegistration> Routes = [];
-    private static bool _frozen;
 
     public static IReadOnlyList<(string Opcode, string Variant)> RegisteredRoutes
     {
@@ -48,18 +47,11 @@ public static class ComponentValuationApi
 
     public static void Register(ComponentValuationRegistration registration)
     {
-        ArgumentNullException.ThrowIfNull(registration);
-        ValidateId(registration.Opcode, nameof(registration.Opcode), required: true);
-        ValidateId(registration.Variant, nameof(registration.Variant), required: false);
-        ArgumentNullException.ThrowIfNull(registration.Valuation);
-        if (registration.NegativeLinearValuePerUnit < 0d || registration.NegativeMultiplier < 1d
-            || registration.NegativeLinearValuePerUnit > 0d && registration.NegativeMultiplier > 1d)
-            throw new ArgumentException(
-                "Custom downside pricing must choose either a non-negative linear value or one multiplier >= 1.",
-                nameof(registration));
+        ValidateRegistration(registration);
+        lock (ComponentApi.RegistrationGate)
         lock (Sync)
         {
-            if (_frozen)
+            if (ComponentApi.RegistrationsFrozen)
                 throw new InvalidOperationException(
                     "Component valuation registration must finish before the first generation profile resolves.");
             if (!Routes.TryAdd((registration.Opcode, registration.Variant), registration))
@@ -72,9 +64,11 @@ public static class ComponentValuationApi
     {
         ArgumentNullException.ThrowIfNull(registrations);
         var values = registrations.ToArray();
+        foreach (var value in values) ValidateRegistration(value);
+        lock (ComponentApi.RegistrationGate)
         lock (Sync)
         {
-            if (_frozen)
+            if (ComponentApi.RegistrationsFrozen)
                 throw new InvalidOperationException(
                     "Component valuation registration must finish before the first generation profile resolves.");
             var conflict = values.FirstOrDefault(value => Routes.ContainsKey((value.Opcode, value.Variant)));
@@ -84,9 +78,19 @@ public static class ComponentValuationApi
         }
     }
 
-    internal static void FreezeRegistrations()
+    private static void ValidateRegistration(ComponentValuationRegistration registration)
     {
-        lock (Sync) _frozen = true;
+        ArgumentNullException.ThrowIfNull(registration);
+        ValidateId(registration.Opcode, nameof(registration.Opcode), required: true);
+        ValidateId(registration.Variant, nameof(registration.Variant), required: false);
+        ArgumentNullException.ThrowIfNull(registration.Valuation);
+        var linear = registration.NegativeLinearValuePerUnit;
+        var multiplier = registration.NegativeMultiplier;
+        if (!double.IsFinite(linear) || !double.IsFinite(multiplier)
+            || linear < 0d || multiplier < 1d || linear > 0d && multiplier > 1d)
+            throw new ArgumentException(
+                "Custom downside pricing must choose either a finite non-negative linear value or a finite multiplier >= 1.",
+                nameof(registration));
     }
 
     internal static bool TryEstimate(string template, OperationScope scope, OperationRuntimeSpec spec,

@@ -30,7 +30,8 @@ internal static class ChaosModSettings
 
     private static readonly string SettingsPath = Path.Combine(
         OS.GetUserDataDir(), "AutoAnthony", "settings.json");
-    private static bool _loaded;
+    private static readonly object LoadGate = new();
+    private static volatile bool _loaded;
     private static bool _enabled = true;
     private static bool _addGeneratedCards = true;
     private static bool _replaceStartingCards = true;
@@ -72,7 +73,7 @@ internal static class ChaosModSettings
             if (_enabled == value) return;
             _enabled = value;
             Save();
-            Log.Info($"[AutoAnthony] Mod effects {(value ? "enabled" : "disabled")}; the change applies to new runs. Saved generated runs and run history remain readable.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Mod effects {(value ? "enabled" : "disabled")}; the change applies to new runs. Saved generated runs and run history remain readable.");
         }
     }
 
@@ -89,7 +90,7 @@ internal static class ChaosModSettings
             if (_ultimateChaos == value) return;
             _ultimateChaos = value;
             Save();
-            Log.Info($"[AutoAnthony] Ultimate Chaos {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Ultimate Chaos {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
         }
     }
 
@@ -106,7 +107,7 @@ internal static class ChaosModSettings
             if (_numericBalanceOptimization == value) return;
             _numericBalanceOptimization = value;
             Save();
-            Log.Info($"[AutoAnthony] Numeric Balance Optimization {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Numeric Balance Optimization {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
         }
     }
 
@@ -119,7 +120,7 @@ internal static class ChaosModSettings
             if (_numericRandomMode == value) return;
             _numericRandomMode = value;
             Save();
-            Log.Info($"[AutoAnthony] Numeric Random Mode {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Numeric Random Mode {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
         }
     }
 
@@ -132,7 +133,7 @@ internal static class ChaosModSettings
             if (_biweeklyBalanceAdjustments == value) return;
             _biweeklyBalanceAdjustments = value;
             Save();
-            Log.Info($"[AutoAnthony] Biweekly balance adjustments {(value ? "enabled" : "disabled")}; "
+            ChaosDiagnostics.Trace($"[AutoAnthony] Biweekly balance adjustments {(value ? "enabled" : "disabled")}; "
                      + "the change applies to newly generated runs.");
         }
     }
@@ -147,7 +148,7 @@ internal static class ChaosModSettings
             if (_preserveOriginalCards == normalized) return;
             _preserveOriginalCards = normalized;
             Save();
-            Log.Info($"[AutoAnthony] Original cards {(normalized ? "enabled" : "disabled")}; the change applies to newly generated runs.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Original cards {(normalized ? "enabled" : "disabled")}; the change applies to newly generated runs.");
         }
     }
 
@@ -160,7 +161,7 @@ internal static class ChaosModSettings
             if (_decomposeOriginalCards == value) return;
             _decomposeOriginalCards = value;
             Save();
-            Log.Info($"[AutoAnthony] Original-card component descriptions {(value ? "enabled" : "disabled")}.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Original-card component descriptions {(value ? "enabled" : "disabled")}.");
         }
     }
 
@@ -180,7 +181,7 @@ internal static class ChaosModSettings
                 _replaceStartingCards = false;
             }
             Save();
-            Log.Info($"[AutoAnthony] Generated cards {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Generated cards {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
         }
     }
 
@@ -193,7 +194,7 @@ internal static class ChaosModSettings
             if (_randomCardArt == value) return;
             _randomCardArt = value;
             Save();
-            Log.Info($"[AutoAnthony] Random Card Art {(value ? "enabled" : "disabled")}; "
+            ChaosDiagnostics.Trace($"[AutoAnthony] Random Card Art {(value ? "enabled" : "disabled")}; "
                      + "the change applies to newly generated runs.");
         }
     }
@@ -207,7 +208,7 @@ internal static class ChaosModSettings
             if (_anytimeCardEditing == value) return;
             _anytimeCardEditing = value;
             Save();
-            Log.Info($"[AutoAnthony] Anytime card editing {(value ? "enabled" : "disabled")}; "
+            ChaosDiagnostics.Trace($"[AutoAnthony] Anytime card editing {(value ? "enabled" : "disabled")}; "
                      + "Card Tinkering applies the change immediately outside combat.");
         }
     }
@@ -226,7 +227,7 @@ internal static class ChaosModSettings
             if (_replaceStartingCards == normalized) return;
             _replaceStartingCards = normalized;
             Save();
-            Log.Info($"[AutoAnthony] Starting-card replacement {(normalized ? "enabled" : "disabled")}; the change applies to newly generated runs.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Starting-card replacement {(normalized ? "enabled" : "disabled")}; the change applies to newly generated runs.");
         }
     }
 
@@ -243,7 +244,7 @@ internal static class ChaosModSettings
             if (_showCardInternalIds == value) return;
             _showCardInternalIds = value;
             Save();
-            Log.Info($"[AutoAnthony] Card internal-ID hover tips {(value ? "enabled" : "disabled")}.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Card internal-ID hover tips {(value ? "enabled" : "disabled")}.");
         }
     }
 
@@ -260,7 +261,7 @@ internal static class ChaosModSettings
             if (_showGenerationModeHoverTips == value) return;
             _showGenerationModeHoverTips = value;
             Save();
-            Log.Info($"[AutoAnthony] Generated-card mode hover tips {(value ? "enabled" : "disabled")}.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Generated-card mode hover tips {(value ? "enabled" : "disabled")}.");
         }
     }
 
@@ -282,7 +283,7 @@ internal static class ChaosModSettings
                 _surpriseModePro = false;
             }
             Save();
-            Log.Info($"[AutoAnthony] Surprise Mode {(value ? "enabled" : "disabled")}; the change applies immediately.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Surprise Mode {(value ? "enabled" : "disabled")}; the change applies immediately.");
         }
     }
 
@@ -304,7 +305,7 @@ internal static class ChaosModSettings
                 _surpriseModePro = false;
             }
             Save();
-            Log.Info($"[AutoAnthony] Surprise Mode Lite {(value ? "enabled" : "disabled")}; the change applies immediately.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Surprise Mode Lite {(value ? "enabled" : "disabled")}; the change applies immediately.");
         }
     }
 
@@ -326,67 +327,59 @@ internal static class ChaosModSettings
                 _surpriseModeLite = false;
             }
             Save();
-            Log.Info($"[AutoAnthony] Surprise Mode Pro {(value ? "enabled" : "disabled")}; the change applies immediately.");
+            ChaosDiagnostics.Trace($"[AutoAnthony] Surprise Mode Pro {(value ? "enabled" : "disabled")}; the change applies immediately.");
         }
     }
 
-    internal static bool AnySurpriseMode => SurpriseMode || SurpriseModeLite || SurpriseModePro;
+    internal static bool AnySurpriseMode
+    {
+        get
+        {
+            EnsureLoaded();
+            return _surpriseMode || _surpriseModeLite || _surpriseModePro;
+        }
+    }
 
     internal static void EnsureLoaded()
     {
         if (_loaded) return;
-        _loaded = true;
-        try
+        lock (LoadGate)
         {
-            if (!File.Exists(SettingsPath)) return;
-            var json = File.ReadAllText(SettingsPath);
-            _enabled = ParseEnabled(json);
-            _addGeneratedCards = ParseBooleanSetting(json, true,
-                "AddGeneratedCards", "add_generated_cards", "addAutoAnthonyCards");
-            _replaceStartingCards = ParseReplaceStartingCards(json);
-            _ultimateChaos = ParseUltimateChaos(json);
-            _numericBalanceOptimization = ParseNumericBalanceOptimization(json);
-            _numericRandomMode = ParseBooleanSetting(json, false, "NumericRandomMode", "numeric_random_mode");
-            _biweeklyBalanceAdjustments = ParseBooleanSetting(json, false,
-                "BiweeklyBalanceAdjustments", "biweekly_balance_adjustments");
-            _preserveOriginalCards = ParseBooleanSetting(json, false, "PreserveOriginalCards", "preserve_original_cards");
-            _decomposeOriginalCards = ParseBooleanSetting(json, false,
-                "DecomposeOriginalCards", "decompose_original_cards");
-            _randomCardArt = ParseBooleanSetting(json, false, "RandomCardArt", "random_card_art");
-            _anytimeCardEditing = ParseBooleanSetting(json, false,
-                "AnytimeCardEditing", "anytime_card_editing");
-            _showGenerationModeHoverTips = ParseBooleanSetting(json, true,
-                "ShowGenerationModeHoverTips", "show_generation_mode_hover_tips");
-            _showCardInternalIds = ParseShowCardInternalIds(json);
-            _surpriseMode = ParseSurpriseMode(json);
-            _surpriseModeLite = ParseSurpriseModeLite(json);
-            _surpriseModePro = ParseSurpriseModePro(json);
-            _historyOptimizationSignatures = ParseHistoryOptimizationSignatures(json);
-            NormalizeSurpriseModes(ref _surpriseMode, ref _surpriseModeLite, ref _surpriseModePro);
-            NormalizePoolSettings(ref _addGeneratedCards, ref _preserveOriginalCards,
-                ref _replaceStartingCards);
+            if (_loaded) return;
+            try
+            {
+                if (File.Exists(SettingsPath)) Apply(ParseSettings(File.ReadAllText(SettingsPath)));
+            }
+            catch (Exception exception)
+            {
+                Apply(new SettingsData());
+                Log.Error($"[AutoAnthony] Failed to load settings; using defaults: {exception}");
+            }
+            finally { _loaded = true; }
         }
-        catch (Exception exception)
-        {
-            _enabled = true;
-            _addGeneratedCards = true;
-            _replaceStartingCards = true;
-            _ultimateChaos = false;
-            _numericBalanceOptimization = false;
-            _numericRandomMode = false;
-            _biweeklyBalanceAdjustments = false;
-            _preserveOriginalCards = false;
-            _decomposeOriginalCards = false;
-            _randomCardArt = false;
-            _anytimeCardEditing = false;
-            _showGenerationModeHoverTips = true;
-            _showCardInternalIds = false;
-            _surpriseMode = false;
-            _surpriseModeLite = false;
-            _surpriseModePro = false;
-            _historyOptimizationSignatures = [];
-            Log.Error($"[AutoAnthony] Failed to load settings; using defaults: {exception}");
-        }
+    }
+
+    private static void Apply(SettingsData settings)
+    {
+        _enabled = settings.Enabled;
+        _addGeneratedCards = settings.AddGeneratedCards;
+        _replaceStartingCards = settings.ReplaceStartingCards;
+        _ultimateChaos = settings.UltimateChaos;
+        _numericBalanceOptimization = settings.NumericBalanceOptimization;
+        _numericRandomMode = settings.NumericRandomMode;
+        _biweeklyBalanceAdjustments = settings.BiweeklyBalanceAdjustments;
+        _preserveOriginalCards = settings.PreserveOriginalCards;
+        _decomposeOriginalCards = settings.DecomposeOriginalCards;
+        _randomCardArt = settings.RandomCardArt;
+        _anytimeCardEditing = settings.AnytimeCardEditing;
+        _showGenerationModeHoverTips = settings.ShowGenerationModeHoverTips;
+        _showCardInternalIds = settings.ShowCardInternalIds;
+        _surpriseMode = settings.SurpriseMode;
+        _surpriseModeLite = settings.SurpriseModeLite;
+        _surpriseModePro = settings.SurpriseModePro;
+        _historyOptimizationSignatures = settings.HistoryOptimizationSignatures;
+        NormalizeSurpriseModes(ref _surpriseMode, ref _surpriseModeLite, ref _surpriseModePro);
+        NormalizePoolSettings(ref _addGeneratedCards, ref _preserveOriginalCards, ref _replaceStartingCards);
     }
 
     private static void Save()
@@ -394,7 +387,7 @@ internal static class ChaosModSettings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(
+            AtomicTextFile.Write(SettingsPath, JsonSerializer.Serialize(
                 new SettingsData
                 {
                     Enabled = _enabled,
@@ -437,151 +430,55 @@ internal static class ChaosModSettings
         return new GenerationOverrideScope(previous, previousNumeric, previousRandom);
     }
 
-    private static bool ParseBooleanSetting(string json, bool defaultValue, params string[] names)
+    private static SettingsData ParseSettings(string json)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return defaultValue;
-        foreach (var property in root.EnumerateObject())
-            if (names.Any(name => property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                return TryReadBoolean(property.Value, out var value) ? value : defaultValue;
-        return defaultValue;
-    }
+        var defaults = new SettingsData();
 
-    private static bool ParseEnabled(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return true;
-        foreach (var property in root.EnumerateObject())
+        // Keep first-in-file precedence when multiple aliases appear in an older settings file.
+        bool Read(bool defaultValue, params string[] names)
         {
-            if (!property.Name.Equals("Enabled", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("mod_enabled", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("enableModEffects", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) ? value : true;
+            if (root.ValueKind != JsonValueKind.Object) return defaultValue;
+            foreach (var property in root.EnumerateObject())
+                if (names.Any(name => property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                    return TryReadBoolean(property.Value, out var value) ? value : defaultValue;
+            return defaultValue;
         }
-        // Existing settings files predate the switch and must preserve the previous enabled behavior.
-        return true;
-    }
 
-    private static bool ParseUltimateChaos(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (TryReadBoolean(root, out var direct)) return direct;
-        if (root.ValueKind != JsonValueKind.Object) return false;
-        foreach (var property in root.EnumerateObject())
+        return new SettingsData
         {
-            if (!property.Name.Equals("UltimateChaos", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("ultimate_chaos", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("unlockComponentRoles", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) && value;
-        }
-        return false;
+            Enabled = Read(defaults.Enabled, nameof(SettingsData.Enabled), "mod_enabled", "enableModEffects"),
+            AddGeneratedCards = Read(defaults.AddGeneratedCards, nameof(SettingsData.AddGeneratedCards),
+                "add_generated_cards", "addAutoAnthonyCards"),
+            ReplaceStartingCards = Read(defaults.ReplaceStartingCards, nameof(SettingsData.ReplaceStartingCards),
+                "replace_starting_cards", "replaceBasicCards"),
+            UltimateChaos = TryReadBoolean(root, out var legacyMode) ? legacyMode
+                : Read(defaults.UltimateChaos, nameof(SettingsData.UltimateChaos), "ultimate_chaos", "unlockComponentRoles"),
+            NumericBalanceOptimization = Read(defaults.NumericBalanceOptimization,
+                nameof(SettingsData.NumericBalanceOptimization), "numeric_balance_optimization", "balancedValues"),
+            NumericRandomMode = Read(defaults.NumericRandomMode, nameof(SettingsData.NumericRandomMode), "numeric_random_mode"),
+            BiweeklyBalanceAdjustments = Read(defaults.BiweeklyBalanceAdjustments,
+                nameof(SettingsData.BiweeklyBalanceAdjustments), "biweekly_balance_adjustments"),
+            PreserveOriginalCards = Read(defaults.PreserveOriginalCards, nameof(SettingsData.PreserveOriginalCards),
+                "preserve_original_cards"),
+            DecomposeOriginalCards = Read(defaults.DecomposeOriginalCards, nameof(SettingsData.DecomposeOriginalCards),
+                "decompose_original_cards"),
+            RandomCardArt = Read(defaults.RandomCardArt, nameof(SettingsData.RandomCardArt), "random_card_art"),
+            AnytimeCardEditing = Read(defaults.AnytimeCardEditing, nameof(SettingsData.AnytimeCardEditing), "anytime_card_editing"),
+            ShowGenerationModeHoverTips = Read(defaults.ShowGenerationModeHoverTips,
+                nameof(SettingsData.ShowGenerationModeHoverTips), "show_generation_mode_hover_tips"),
+            ShowCardInternalIds = Read(defaults.ShowCardInternalIds, nameof(SettingsData.ShowCardInternalIds),
+                "show_card_internal_ids", "showCardIds"),
+            SurpriseMode = Read(defaults.SurpriseMode, nameof(SettingsData.SurpriseMode), "surprise_mode"),
+            SurpriseModeLite = Read(defaults.SurpriseModeLite, nameof(SettingsData.SurpriseModeLite), "surprise_mode_lite"),
+            SurpriseModePro = Read(defaults.SurpriseModePro, nameof(SettingsData.SurpriseModePro), "surprise_mode_pro"),
+            HistoryOptimizationSignatures = ParseHistoryOptimizationSignatures(root)
+        };
     }
 
-    private static bool ParseNumericBalanceOptimization(string json)
+    private static Dictionary<int, string> ParseHistoryOptimizationSignatures(JsonElement root)
     {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return false;
-        foreach (var property in root.EnumerateObject())
-        {
-            if (!property.Name.Equals("NumericBalanceOptimization", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("numeric_balance_optimization", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("balancedValues", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) && value;
-        }
-        // Aggressive values are deliberately the user-facing default. Existing settings files therefore leave
-        // this option disabled; save snapshots separately preserve the legacy balanced generation mode.
-        return false;
-    }
-
-    private static bool ParseReplaceStartingCards(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return true;
-        foreach (var property in root.EnumerateObject())
-        {
-            if (!property.Name.Equals("ReplaceStartingCards", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("replace_starting_cards", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("replaceBasicCards", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) ? value : true;
-        }
-        // Existing settings files used the original behavior, which replaced both Basic cards and the deck.
-        return true;
-    }
-
-    private static bool ParseShowCardInternalIds(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return false;
-        foreach (var property in root.EnumerateObject())
-        {
-            if (!property.Name.Equals("ShowCardInternalIds", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("show_card_internal_ids", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("showCardIds", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) && value;
-        }
-        return false;
-    }
-
-    private static bool ParseSurpriseMode(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return false;
-        foreach (var property in root.EnumerateObject())
-        {
-            if (!property.Name.Equals("SurpriseMode", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("surprise_mode", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) && value;
-        }
-        return false;
-    }
-
-    private static bool ParseSurpriseModeLite(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return false;
-        foreach (var property in root.EnumerateObject())
-        {
-            if (!property.Name.Equals("SurpriseModeLite", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("surprise_mode_lite", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) && value;
-        }
-        return false;
-    }
-
-    private static bool ParseSurpriseModePro(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) return false;
-        foreach (var property in root.EnumerateObject())
-        {
-            if (!property.Name.Equals("SurpriseModePro", StringComparison.OrdinalIgnoreCase)
-                && !property.Name.Equals("surprise_mode_pro", StringComparison.OrdinalIgnoreCase))
-                continue;
-            return TryReadBoolean(property.Value, out var value) && value;
-        }
-        return false;
-    }
-
-    private static Dictionary<int, string> ParseHistoryOptimizationSignatures(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object) return [];
         foreach (var property in root.EnumerateObject())
         {
@@ -604,21 +501,11 @@ internal static class ChaosModSettings
         return _historyOptimizationSignatures.ContainsKey(profileId);
     }
 
-    internal static bool IsHistoryOptimizationCurrent(int profileId, string signature)
+    internal static void MarkHistoryOptimizationComplete(int profileId)
     {
         EnsureLoaded();
-        return _historyOptimizationSignatures.TryGetValue(profileId, out var saved)
-               && string.Equals(saved, signature, StringComparison.Ordinal);
-    }
-
-    internal static void MarkHistoryOptimizationCurrent(int profileId, string signature)
-    {
-        EnsureLoaded();
-        if (string.IsNullOrWhiteSpace(signature)) return;
-        if (_historyOptimizationSignatures.TryGetValue(profileId, out var saved)
-            && string.Equals(saved, signature, StringComparison.Ordinal)) return;
-        _historyOptimizationSignatures[profileId] = signature;
-        Save();
+        // Keep the legacy settings field so existing completion records still hide the migration action.
+        if (_historyOptimizationSignatures.TryAdd(profileId, "complete")) Save();
     }
 
     private static void NormalizeSurpriseModes(ref bool full, ref bool lite, ref bool pro)
@@ -654,70 +541,43 @@ internal static class ChaosModSettings
         replaceStartingCards = false;
     }
 
+#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
     internal static void AuditCompatibility()
     {
-        if (!ParseEnabled("{\"Enabled\":true}")
-            || ParseEnabled("{\"mod_enabled\":0}")
-            || !ParseEnabled("{\"Schema\":5,\"UltimateChaos\":true}"))
-            throw new InvalidOperationException("Global enabled-setting compatibility audit failed.");
-        if (!ParseUltimateChaos("{\"UltimateChaos\":true}")
-            || !ParseUltimateChaos("{\"ultimateChaos\":true}")
-            || !ParseUltimateChaos("{\"ultimate_chaos\":1}")
-            || !ParseUltimateChaos("{\"unlockComponentRoles\":\"true\"}")
-            || ParseUltimateChaos("{\"Schema\":1}"))
-            throw new InvalidOperationException("Ultimate Chaos legacy settings migration audit failed.");
-        if (!ParseNumericBalanceOptimization("{\"NumericBalanceOptimization\":true}")
-            || !ParseNumericBalanceOptimization("{\"numeric_balance_optimization\":1}")
-            || !ParseNumericBalanceOptimization("{\"balancedValues\":\"true\"}")
-            || ParseNumericBalanceOptimization("{\"Schema\":9,\"UltimateChaos\":true}"))
-            throw new InvalidOperationException("Numeric Balance Optimization setting compatibility audit failed.");
-        if (!ParseBooleanSetting("{\"NumericRandomMode\":true}", false, "NumericRandomMode")
-            || ParseBooleanSetting("{\"Schema\":10}", false, "NumericRandomMode")
-            || !ParseBooleanSetting("{\"Schema\":14}", true, "AddGeneratedCards")
-            || ParseBooleanSetting("{\"add_generated_cards\":0}", true,
-                "AddGeneratedCards", "add_generated_cards")
-            || !ParseBooleanSetting("{\"preserve_original_cards\":1}", false, "PreserveOriginalCards", "preserve_original_cards")
-            || !ParseBooleanSetting("{\"decompose_original_cards\":1}", false,
-                "DecomposeOriginalCards", "decompose_original_cards")
-            || !ParseBooleanSetting("{\"random_card_art\":1}", false, "RandomCardArt", "random_card_art")
-            || !ParseBooleanSetting("{\"anytime_card_editing\":1}", false,
-                "AnytimeCardEditing", "anytime_card_editing")
-            || ParseBooleanSetting("{\"Schema\":13}", false, "AnytimeCardEditing", "anytime_card_editing")
-            || !ParseBooleanSetting("{\"Schema\":12}", true, "ShowGenerationModeHoverTips")
-            || ParseBooleanSetting("{\"show_generation_mode_hover_tips\":false}", true,
-                "ShowGenerationModeHoverTips", "show_generation_mode_hover_tips"))
-            throw new InvalidOperationException("New generation-setting compatibility audit failed.");
+        var defaults = ParseSettings("""{"Schema":1}""");
+        if (!defaults.Enabled || !defaults.AddGeneratedCards || !defaults.ReplaceStartingCards
+            || !defaults.ShowGenerationModeHoverTips || defaults.UltimateChaos || defaults.NumericBalanceOptimization
+            || defaults.NumericRandomMode || defaults.PreserveOriginalCards || defaults.DecomposeOriginalCards
+            || defaults.RandomCardArt || defaults.AnytimeCardEditing || defaults.ShowCardInternalIds
+            || defaults.SurpriseMode || defaults.SurpriseModeLite || defaults.SurpriseModePro)
+            throw new InvalidOperationException("Settings defaults changed for files that predate the current options.");
+
+        var migrated = ParseSettings("""
+            {
+              "mod_enabled": 0, "add_generated_cards": false, "replace_starting_cards": 0,
+              "unlockComponentRoles": "true", "balancedValues": "true", "NumericRandomMode": true,
+              "biweekly_balance_adjustments": 1, "preserve_original_cards": 1, "decompose_original_cards": 1,
+              "random_card_art": 1, "anytime_card_editing": 1, "show_generation_mode_hover_tips": false,
+              "showCardIds": "true", "surprise_mode": true, "surprise_mode_lite": 1, "surprise_mode_pro": 1,
+              "HistoryOptimizationSignatures": {"1":"ABC","bad":"ignored"}
+            }
+            """);
+        if (migrated.Enabled || migrated.AddGeneratedCards || migrated.ReplaceStartingCards
+            || !migrated.UltimateChaos || !migrated.NumericBalanceOptimization || !migrated.NumericRandomMode
+            || !migrated.BiweeklyBalanceAdjustments || !migrated.PreserveOriginalCards || !migrated.DecomposeOriginalCards
+            || !migrated.RandomCardArt || !migrated.AnytimeCardEditing || migrated.ShowGenerationModeHoverTips
+            || !migrated.ShowCardInternalIds || !migrated.SurpriseMode || !migrated.SurpriseModeLite || !migrated.SurpriseModePro
+            || migrated.HistoryOptimizationSignatures.Count != 1
+            || migrated.HistoryOptimizationSignatures.GetValueOrDefault(1) != "ABC"
+            || !ParseSettings("true").UltimateChaos || ParseSettings("false").UltimateChaos
+            || ParseSettings("""{"mod_enabled":0,"Enabled":true}""").Enabled)
+            throw new InvalidOperationException("Legacy settings migration audit failed.");
         var addGenerated = false;
         var addOriginal = false;
         var replaceStarting = true;
         NormalizePoolSettings(ref addGenerated, ref addOriginal, ref replaceStarting);
         if (addGenerated || !addOriginal || replaceStarting)
             throw new InvalidOperationException("Card-pool setting dependency normalization failed.");
-        if (!ParseReplaceStartingCards("{\"ReplaceStartingCards\":true}")
-            || ParseReplaceStartingCards("{\"replace_starting_cards\":0}")
-            || !ParseReplaceStartingCards("{\"Schema\":7,\"UltimateChaos\":true}"))
-            throw new InvalidOperationException("Starting-card replacement setting compatibility audit failed.");
-        if (!ParseShowCardInternalIds("{\"ShowCardInternalIds\":true}")
-            || !ParseShowCardInternalIds("{\"show_card_internal_ids\":1}")
-            || !ParseShowCardInternalIds("{\"showCardIds\":\"true\"}")
-            || ParseShowCardInternalIds("{\"Schema\":2,\"UltimateChaos\":true}"))
-            throw new InvalidOperationException("Card internal-ID setting compatibility audit failed.");
-        if (!ParseSurpriseMode("{\"SurpriseMode\":true}")
-            || !ParseSurpriseMode("{\"surprise_mode\":1}")
-            || ParseSurpriseMode("{\"Schema\":3,\"UltimateChaos\":true}"))
-            throw new InvalidOperationException("Surprise Mode setting compatibility audit failed.");
-        if (!ParseSurpriseModeLite("{\"SurpriseModeLite\":true}")
-            || !ParseSurpriseModeLite("{\"surprise_mode_lite\":1}")
-            || ParseSurpriseModeLite("{\"Schema\":4,\"SurpriseMode\":true}"))
-            throw new InvalidOperationException("Surprise Mode Lite setting compatibility audit failed.");
-        if (!ParseSurpriseModePro("{\"SurpriseModePro\":true}")
-            || !ParseSurpriseModePro("{\"surprise_mode_pro\":1}")
-            || ParseSurpriseModePro("{\"Schema\":8,\"SurpriseMode\":true}"))
-            throw new InvalidOperationException("Surprise Mode Pro setting compatibility audit failed.");
-        var historySignatures = ParseHistoryOptimizationSignatures(
-            "{\"HistoryOptimizationSignatures\":{\"1\":\"ABC\",\"bad\":\"ignored\"}}");
-        if (historySignatures.Count != 1 || historySignatures.GetValueOrDefault(1) != "ABC")
-            throw new InvalidOperationException("History optimization signature compatibility audit failed.");
         var full = true;
         var lite = true;
         var pro = true;
@@ -749,6 +609,7 @@ internal static class ChaosModSettings
         if (EffectiveNumericRandomMode != persistedRandom)
             throw new InvalidOperationException("Numeric random override changed the persisted setting.");
     }
+#endif
 
     private sealed class GenerationOverrideScope(bool? previous, bool? previousNumeric, bool? previousRandom) : IDisposable
     {
