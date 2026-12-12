@@ -43,6 +43,7 @@ internal static class PercentageValueTuning
             ("apply_power", "honing", _) => 115,
             ("apply_power", "serrated_arrows", _) => 50,
             ("apply_power", "dislike_you", _) => 12,
+            ("apply_power", "dislike_you_next_shot", _) => 18,
             _ => 0
         };
         if (valuePerPoint <= 0) return false;
@@ -84,6 +85,7 @@ internal static class PercentageValueTuning
             ("combat_rule", "weak_enemy_attack_damage_bonus", _) => value * 0.30d,
             ("modify_damage", "triggered_attack_percentage", _) => value * 0.50d,
             ("apply_power", "serrated_arrows", _) => value * 0.40d,
+            ("apply_power", "dislike_you_next_shot", _) => value * 0.50d,
             (_, _, "vulnerable_enemy_damage_reduction") => value * 0.20d,
             _ => value * 0.25d
         };
@@ -246,7 +248,7 @@ internal static class PercentageValueTuning
             "modify_damage|triggered_attack_percentage|",
             "apply_power|honing|",
             "apply_power|serrated_arrows|",
-            "apply_power|dislike_you|"
+            "apply_power|dislike_you_next_shot|"
         };
         var actualKinds = catalogAtoms.Where(IsPercentage)
             .Select(atom => PercentageKind(OperationRuntimeSpecCompiler.GetOrCompile(atom)))

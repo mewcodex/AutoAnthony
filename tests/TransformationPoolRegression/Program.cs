@@ -47,7 +47,8 @@ var pairs = new[]
     (typeof(SilentCardPool), typeof(ChaosSilentCardPool)),
     (typeof(DefectCardPool), typeof(ChaosDefectCardPool)),
     (typeof(NecrobinderCardPool), typeof(ChaosNecrobinderCardPool)),
-    (typeof(RegentCardPool), typeof(ChaosRegentCardPool))
+    (typeof(RegentCardPool), typeof(ChaosRegentCardPool)),
+    (typeof(FoolCardPool), typeof(ChaosFoolCardPool))
 };
 foreach (var (nativeType, generatedType) in pairs)
 {
@@ -76,7 +77,7 @@ var preserve = AccessTools.Field(typeof(ChaosRunDefinitions), "_activePreserveOr
 var replaceStarters = AccessTools.Field(typeof(ChaosRunDefinitions), "_activeReplaceStartingCards");
 // These two distinct model identities stand in for an already generated run snapshot and a vanilla card.
 // Cache injection avoids invoking the generator or loading Godot; the actual pool getter and native
-// GetUnlockedCards are exercised below, including both run policy flags and all five pool mappings.
+// GetUnlockedCards are exercised below, including both run policy flags and all six pool mappings.
 var generatedCandidate = (CardModel)RuntimeHelpers.GetUninitializedObject(typeof(StrikeIronclad));
 var nativeCandidate = (CardModel)RuntimeHelpers.GetUninitializedObject(typeof(Bash));
 foreach (var (nativeType, generatedType) in pairs)
@@ -85,7 +86,7 @@ foreach (var replaceBasic in new[] { false, true })
 {
     var character = Enum.Parse<GeneratedCharacter>(nativeType.Name.Replace("CardPool", ""));
     CardModel[] expected = keepOriginal ? [generatedCandidate, nativeCandidate] : [generatedCandidate];
-    contents[(character, replaceBasic, keepOriginal)] = expected;
+    contents[(character, replaceBasic, keepOriginal, false)] = expected;
     preserve.SetValue(null, keepOriginal);
     replaceStarters.SetValue(null, replaceBasic);
     var source = (CardPoolModel)RuntimeHelpers.GetUninitializedObject(nativeType);

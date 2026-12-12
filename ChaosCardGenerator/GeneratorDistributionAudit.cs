@@ -58,9 +58,10 @@ public static class GeneratorDistributionAudit
             energyCost != 0 || recipe.StarCost > 0, recipe.Type, character);
         var linearDownside = CardEffectRules.NegativeEffectLinearCompensationValue(operations);
         var power = ComponentAssemblyGenerator.PowerOneShotBudgetFactor(operations, recipe.Type);
-        var normalized = EffectBalanceModel.EstimatedNetCardValue(operations,
+        var normalized = EffectBalanceModel.EstimateActivePassiveValue(operations,
+                PassiveCardEffects.Classify(operations), effectiveCost,
                 energyCost != 0 || recipe.StarCost > 0, recipe.Type, recipe.Tags,
-                recipe.OriginalRarity, character, recipe.Cost)
+                recipe.OriginalRarity, character, recipe.Cost).Total
             / Math.Max(1d, power);
         return (character, recipe.Id, recipe.Type, recipe.OriginalRarity,
             Math.Clamp((int)Math.Round(effectiveCost, MidpointRounding.AwayFromZero), 0, 4),

@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 2,
-  "GameVersion": "v0.114.0",
+  "GameVersion": "v0.115.0",
   "Purpose": "Complete non-multiplayer native-card reconstruction reference",
   "ReferenceOnly": true,
   "GenerationEligible": false,
@@ -26771,20 +26771,20 @@
           {
             "Kind": "ChangeVariable",
             "Variable": "CalculationBase",
-            "Delta": 1
+            "Delta": 2
           },
           {
             "Kind": "ChangeVariable",
             "Variable": "ExtraDamage",
-            "Delta": 1
+            "Delta": 2
           }
         ],
         "Result": {
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "CalculationBase": 7,
-            "ExtraDamage": 7,
+            "CalculationBase": 8,
+            "ExtraDamage": 8,
             "CalculatedDamage": null
           },
           "Keywords": []
@@ -26808,7 +26808,7 @@
                 {
                   "Variable": "CalculationBase",
                   "BaseValue": 6,
-                  "UpgradeDelta": 1,
+                  "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -26864,7 +26864,7 @@
                 {
                   "Variable": "ExtraDamage",
                   "BaseValue": 6,
-                  "UpgradeDelta": 1,
+                  "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -27080,7 +27080,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 13,
+            "BaseValue": 14,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -27104,14 +27104,14 @@
           {
             "Kind": "ChangeVariable",
             "Variable": "Damage",
-            "Delta": 2
+            "Delta": 3
           }
         ],
         "Result": {
           "EnergyCost": 2,
           "StarCost": -1,
           "Variables": {
-            "Damage": 15,
+            "Damage": 17,
             "AimPower": 8
           },
           "Keywords": []
@@ -27128,14 +27128,14 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 13,
+              "BaseValue": 14,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 13,
-                  "UpgradeDelta": 2,
+                  "BaseValue": 14,
+                  "UpgradeDelta": 3,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -27159,7 +27159,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 13,
+                "BaseValue": 14,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -27170,8 +27170,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成13点伤害。",
-            "en": "Deal 13 damage."
+            "zhHans": "造成14点伤害。",
+            "en": "Deal 14 damage."
           }
         },
         {
@@ -27264,7 +27264,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 11,
+            "BaseValue": 14,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -27276,14 +27276,14 @@
           {
             "Kind": "ChangeVariable",
             "Variable": "Damage",
-            "Delta": 3
+            "Delta": 4
           }
         ],
         "Result": {
           "EnergyCost": 2,
           "StarCost": -1,
           "Variables": {
-            "Damage": 14
+            "Damage": 18
           },
           "Keywords": []
         }
@@ -27328,14 +27328,14 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 11,
+              "BaseValue": 14,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 11,
-                  "UpgradeDelta": 3,
+                  "BaseValue": 14,
+                  "UpgradeDelta": 4,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -27359,7 +27359,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 11,
+                "BaseValue": 14,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -27370,8 +27370,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成11点伤害。",
-            "en": "Deal 11 damage."
+            "zhHans": "造成14点伤害。",
+            "en": "Deal 14 damage."
           }
         },
         {
@@ -28440,7 +28440,7 @@
         "en": "Gain {Block:diff()} [gold]Block[/gold].\nPlay ALL “Wah” and “Ki” cards in your [gold]Hand[/gold]."
       },
       "Base": {
-        "EnergyCost": 3,
+        "EnergyCost": 2,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
@@ -28455,7 +28455,7 @@
           {
             "Id": "Block",
             "Kind": "Block",
-            "BaseValue": 14,
+            "BaseValue": 10,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -28471,10 +28471,10 @@
           }
         ],
         "Result": {
-          "EnergyCost": 3,
+          "EnergyCost": 2,
           "StarCost": -1,
           "Variables": {
-            "Block": 18
+            "Block": 14
           },
           "Keywords": []
         }
@@ -28490,13 +28490,13 @@
             "block": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 14,
+              "BaseValue": 10,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Block",
-                  "BaseValue": 14,
+                  "BaseValue": 10,
                   "UpgradeDelta": 4,
                   "ValueTransform": {
                     "Scale": 1,
@@ -28524,7 +28524,7 @@
             "Values": [
               {
                 "Id": "block",
-                "BaseValue": 14,
+                "BaseValue": 10,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -28535,8 +28535,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "获得14点格挡。",
-            "en": "Gain 14 Block."
+            "zhHans": "获得10点格挡。",
+            "en": "Gain 10 Block."
           }
         },
         {
@@ -28955,8 +28955,8 @@
         "en": "Cho Limbs"
       },
       "DescriptionTemplate": {
-        "zhHans": "获得{Block:diff()}点[gold]格挡[/gold]两次。\n如果你拥有[gold]哇 旋律[/gold]或[gold]叽 旋律[/gold]，则{energyPrefix:energyIcons(1)}耗能减少2。",
-        "en": "Gain {Block:diff()} [gold]Block[/gold] twice.\nCosts 2 less {energyPrefix:energyIcons(1)} if you have a [gold]Wah Melody[/gold] or [gold]Ki Melody[/gold]."
+        "zhHans": "获得{Block:diff()}点[gold]格挡[/gold]两次。\n如果你拥有“哇”或“叽”[gold]旋律[/gold]，则{energyPrefix:energyIcons(1)}耗能减少2。",
+        "en": "Gain {Block:diff()} [gold]Block[/gold] twice.\nCosts 2 less {energyPrefix:energyIcons(1)} if you have a “Wah” or “Ki” [gold]Melody[/gold]."
       },
       "Base": {
         "EnergyCost": 2,
@@ -29397,7 +29397,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 40,
+            "BaseValue": 45,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -29416,7 +29416,7 @@
           "EnergyCost": 6,
           "StarCost": -1,
           "Variables": {
-            "Damage": 55
+            "Damage": 60
           },
           "Keywords": []
         }
@@ -29432,13 +29432,13 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 40,
+              "BaseValue": 45,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 40,
+                  "BaseValue": 45,
                   "UpgradeDelta": 15,
                   "ValueTransform": {
                     "Scale": 1,
@@ -29463,7 +29463,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 40,
+                "BaseValue": 45,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -29474,8 +29474,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成40点伤害。",
-            "en": "Deal 40 damage."
+            "zhHans": "造成45点伤害。",
+            "en": "Deal 45 damage."
           }
         },
         {
@@ -29828,8 +29828,8 @@
         "en": "Dislike You"
       },
       "DescriptionTemplate": {
-        "zhHans": "造成{Damage:diff()}点伤害。\n这名敌人在本回合从[gold]射击[/gold]中额外受到{DislikeYouPower:diff()}%伤害。",
-        "en": "Deal {Damage:diff()} damage.\nThe enemy takes {DislikeYouPower:diff()}% additional damage from [gold]Shots[/gold] this turn."
+        "zhHans": "造成{Damage:diff()}点伤害。\n这名敌人从下一次[gold]射击[/gold]中额外受到{DislikeYouPower:diff()}%伤害。",
+        "en": "Deal {Damage:diff()} damage.\nThe enemy takes {DislikeYouPower:diff()}% additional damage from the next [gold]Shot[/gold]."
       },
       "Base": {
         "EnergyCost": 1,
@@ -29940,7 +29940,7 @@
           }
         },
         {
-          "ComponentId": "native.apply_power.dislike_you.selected_enemy.singleenemyonly.9bc0cb302a",
+          "ComponentId": "native.apply_power.dislike_you_next_shot.selected_enemy.singleenemyonly.563032f1be",
           "SemanticId": "fool/dislikeyou/1",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -29968,7 +29968,7 @@
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "apply_power",
-            "Variant": "dislike_you",
+            "Variant": "dislike_you_next_shot",
             "Target": "selected_enemy",
             "SourceZone": "none",
             "DestinationZone": "none",
@@ -29992,8 +29992,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "这名敌人在本回合从射击中额外受到50%伤害。",
-            "en": "The target enemy takes 50% more damage from Shots this turn."
+            "zhHans": "这名敌人从下一次射击中额外受到50%伤害。",
+            "en": "The target enemy takes 50% additional damage from the next Shot."
           }
         }
       ]
@@ -30734,7 +30734,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 15,
+            "BaseValue": 16,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -30765,7 +30765,7 @@
           "EnergyCost": 2,
           "StarCost": -1,
           "Variables": {
-            "Damage": 20,
+            "Damage": 21,
             "Energy": 4
           },
           "Keywords": []
@@ -30782,13 +30782,13 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 15,
+              "BaseValue": 16,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 15,
+                  "BaseValue": 16,
                   "UpgradeDelta": 5,
                   "ValueTransform": {
                     "Scale": 1,
@@ -30813,7 +30813,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 15,
+                "BaseValue": 16,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -30824,8 +30824,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成15点伤害。",
-            "en": "Deal 15 damage."
+            "zhHans": "造成16点伤害。",
+            "en": "Deal 16 damage."
           }
         },
         {
@@ -31350,7 +31350,7 @@
           {
             "Id": "Block",
             "Kind": "Block",
-            "BaseValue": 8,
+            "BaseValue": 9,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -31369,7 +31369,7 @@
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "Block": 11
+            "Block": 12
           },
           "Keywords": []
         }
@@ -31385,13 +31385,13 @@
             "block": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 8,
+              "BaseValue": 9,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Block",
-                  "BaseValue": 8,
+                  "BaseValue": 9,
                   "UpgradeDelta": 3,
                   "ValueTransform": {
                     "Scale": 1,
@@ -31419,7 +31419,7 @@
             "Values": [
               {
                 "Id": "block",
-                "BaseValue": 8,
+                "BaseValue": 9,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -31430,8 +31430,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "获得8点格挡。",
-            "en": "Gain 8 Block."
+            "zhHans": "获得9点格挡。",
+            "en": "Gain 9 Block."
           }
         },
         {
@@ -31495,8 +31495,8 @@
         "en": "Harmonic Shield"
       },
       "DescriptionTemplate": {
-        "zhHans": "获得{CalculatedBlock:diff()}点[gold]格挡[/gold]）。\n你每有一种[gold]旋律[/gold]，额外获得{CalculationExtra:diff()}点[gold]格挡[/gold]。",
-        "en": "Gain {CalculatedBlock:diff()} [gold]Block[/gold].\nGain {CalculationExtra:diff()} additional [gold]Block[/gold] for each [gold]Melody[/gold] you have."
+        "zhHans": "获得{Block:diff()}点[gold]格挡[/gold]。\n你每有一种[gold]旋律[/gold]，额外获得[gold]格挡[/gold]一次。{InCombat:\n（获得[gold]格挡[/gold]{CalculatedBlockGains:diff()}次）|}",
+        "en": "Gain {Block:diff()} [gold]Block[/gold].\nGain [gold]Block[/gold] an additional time for each [gold]Melody[/gold] you have.{InCombat:\n(Gain [gold]Block[/gold] {CalculatedBlockGains:diff()} {CalculatedBlockGains:plural:time|times})|}"
       },
       "Base": {
         "EnergyCost": 1,
@@ -31510,24 +31510,31 @@
         "Tags": [],
         "Variables": [
           {
+            "Id": "Block",
+            "Kind": "Block",
+            "BaseValue": 5,
+            "BaseExpression": null,
+            "Calculated": false
+          },
+          {
             "Id": "CalculationBase",
             "Kind": "CalculationBase",
-            "BaseValue": 4,
+            "BaseValue": 1,
             "BaseExpression": null,
             "Calculated": false
           },
           {
             "Id": "CalculationExtra",
             "Kind": "CalculationExtra",
-            "BaseValue": 4,
+            "BaseValue": 1,
             "BaseExpression": null,
             "Calculated": false
           },
           {
-            "Id": "CalculatedBlock",
-            "Kind": "CalculatedBlock",
+            "Id": "CalculatedBlockGains",
+            "Kind": "Calculated",
             "BaseValue": null,
-            "BaseExpression": "ValueProp.Move",
+            "BaseExpression": "",
             "Calculated": true
           }
         ]
@@ -31537,12 +31544,7 @@
         "Actions": [
           {
             "Kind": "ChangeVariable",
-            "Variable": "CalculationBase",
-            "Delta": 2
-          },
-          {
-            "Kind": "ChangeVariable",
-            "Variable": "CalculationExtra",
+            "Variable": "Block",
             "Delta": 2
           }
         ],
@@ -31550,9 +31552,10 @@
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "CalculationBase": 6,
-            "CalculationExtra": 6,
-            "CalculatedBlock": null
+            "Block": 7,
+            "CalculationBase": 1,
+            "CalculationExtra": 1,
+            "CalculatedBlockGains": null
           },
           "Keywords": []
         }
@@ -31568,13 +31571,13 @@
             "block": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 4,
+              "BaseValue": 5,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
-                  "Variable": "CalculationBase",
-                  "BaseValue": 4,
+                  "Variable": "Block",
+                  "BaseValue": 5,
                   "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
@@ -31602,7 +31605,7 @@
             "Values": [
               {
                 "Id": "block",
-                "BaseValue": 4,
+                "BaseValue": 5,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -31613,8 +31616,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "获得4点格挡。",
-            "en": "Gain 4 Block."
+            "zhHans": "获得5点格挡。",
+            "en": "Gain 5 Block."
           }
         },
         {
@@ -31659,13 +31662,13 @@
             "block": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 4,
+              "BaseValue": 5,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
-                  "Variable": "CalculationExtra",
-                  "BaseValue": 4,
+                  "Variable": "Block",
+                  "BaseValue": 5,
                   "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
@@ -31693,7 +31696,7 @@
             "Values": [
               {
                 "Id": "block",
-                "BaseValue": 4,
+                "BaseValue": 5,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -31704,8 +31707,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "获得4点格挡。",
-            "en": "Gain 4 Block."
+            "zhHans": "获得5点格挡。",
+            "en": "Gain 5 Block."
           }
         }
       ]
@@ -32101,7 +32104,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 13,
+            "BaseValue": 12,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -32125,7 +32128,7 @@
           {
             "Kind": "ChangeVariable",
             "Variable": "Damage",
-            "Delta": 1
+            "Delta": 2
           }
         ],
         "Result": {
@@ -32178,14 +32181,14 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 13,
+              "BaseValue": 12,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 13,
-                  "UpgradeDelta": 1,
+                  "BaseValue": 12,
+                  "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -32209,7 +32212,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 13,
+                "BaseValue": 12,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -32220,8 +32223,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成13点伤害。",
-            "en": "Deal 13 damage."
+            "zhHans": "造成12点伤害。",
+            "en": "Deal 12 damage."
           }
         },
         {
@@ -32997,8 +33000,8 @@
         "en": "Ki Rest"
       },
       "DescriptionTemplate": {
-        "zhHans": "下回合获得{Energy:energyIcons()}。\n如果你拥有[gold]哇 旋律[/gold]或[gold]啾 旋律[/gold]，则在本回合[gold]保留[/gold]你的[gold]手牌[/gold]。",
-        "en": "Next turn, gain {Energy:energyIcons()}.\nIf you have a [gold]Wah Melody[/gold] or [gold]Cho Melody[/gold], [gold]Retain[/gold] your [gold]Hand[/gold] this turn."
+        "zhHans": "下回合获得{Energy:energyIcons()}。\n如果你拥有“哇”或“啾”[gold]旋律[/gold]，则在本回合[gold]保留[/gold]你的[gold]手牌[/gold]。",
+        "en": "Next turn, gain {Energy:energyIcons()}.\nIf you have a “Wah” or “Cho” [gold]Melody[/gold], [gold]Retain[/gold] your [gold]Hand[/gold] this turn."
       },
       "Base": {
         "EnergyCost": 2,
@@ -33222,8 +33225,8 @@
         "en": "Ki Verse"
       },
       "DescriptionTemplate": {
-        "zhHans": "本回合你打出的下{KiVersePower:choose(1):一|{:diff()}}张“哇”或“啾”牌会被额外打出一次。",
-        "en": "The next{KiVersePower:plural:| {:diff()}} “Wah” or “Cho” {KiVersePower:plural:card|cards} you play this turn {KiVersePower:plural:is|are} played an additional time."
+        "zhHans": "你打出的下{KiVersePower:choose(1):一|{:diff()}}张“哇”或“啾”牌会被额外打出一次。",
+        "en": "The next{KiVersePower:plural:| {:diff()}} “Wah” or “Cho” {KiVersePower:plural:card|cards} you play {KiVersePower:plural:is|are} played an additional time."
       },
       "Base": {
         "EnergyCost": 1,
@@ -33267,7 +33270,7 @@
       },
       "Components": [
         {
-          "ComponentId": "native.apply_power.ki_verse.self.nontargeted.e106e05d08",
+          "ComponentId": "native.apply_power.ki_verse_persistent.self.nontargeted.de436382ce",
           "SemanticId": "fool/kiverse/0",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -33302,15 +33305,14 @@
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "apply_power",
-            "Variant": "ki_verse",
+            "Variant": "ki_verse_persistent",
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
             "CardFilter": "melody_3",
             "Flags": [
               "api_beneficial",
-              "melody_subset_slot",
-              "this_turn_reference"
+              "melody_subset_slot"
             ],
             "Values": [
               {
@@ -33334,8 +33336,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "本回合你打出的下1张“哇”或“啾”牌会被额外打出一次。",
-            "en": "The next 1 Wah or Cho cards you play this turn are played an additional time."
+            "zhHans": "你接下来打出的1张“哇”或“啾”牌会被额外打出一次。",
+            "en": "The next 1 Wah or Cho cards you play are played an additional time."
           }
         }
       ]
@@ -33577,14 +33579,16 @@
         "en": "Put a card that can [gold]Shoot[/gold] from your [gold]Draw Pile[/gold] into your [gold]Hand[/gold]."
       },
       "Base": {
-        "EnergyCost": 1,
+        "EnergyCost": 0,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
         "Type": "Skill",
         "Target": "Self",
         "Rarity": "Uncommon",
-        "Keywords": [],
+        "Keywords": [
+          "Exhaust"
+        ],
         "Tags": [],
         "Variables": []
       },
@@ -33592,8 +33596,8 @@
         "MaxLevel": 1,
         "Actions": [
           {
-            "Kind": "ChangeEnergyCost",
-            "Delta": -1
+            "Kind": "RemoveKeyword",
+            "Keyword": "Exhaust"
           }
         ],
         "Result": {
@@ -33800,7 +33804,7 @@
           {
             "Id": "LullabyPower",
             "Kind": "Power",
-            "BaseValue": 12,
+            "BaseValue": 16,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -33819,7 +33823,7 @@
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "LullabyPower": 16
+            "LullabyPower": 20
           },
           "Keywords": []
         }
@@ -33867,13 +33871,13 @@
             "block": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 12,
+              "BaseValue": 16,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "LullabyPower",
-                  "BaseValue": 12,
+                  "BaseValue": 16,
                   "UpgradeDelta": 4,
                   "ValueTransform": {
                     "Scale": 1,
@@ -33901,7 +33905,7 @@
             "Values": [
               {
                 "Id": "block",
-                "BaseValue": 12,
+                "BaseValue": 16,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -33912,8 +33916,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "获得12点格挡。",
-            "en": "Gain 12 Block."
+            "zhHans": "获得16点格挡。",
+            "en": "Gain 16 Block."
           }
         }
       ]
@@ -34570,7 +34574,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 20,
+            "BaseValue": 25,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -34601,7 +34605,7 @@
           "EnergyCost": 2,
           "StarCost": -1,
           "Variables": {
-            "Damage": 25,
+            "Damage": 30,
             "Power": 3
           },
           "Keywords": []
@@ -34649,13 +34653,13 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 20,
+              "BaseValue": 25,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 20,
+                  "BaseValue": 25,
                   "UpgradeDelta": 5,
                   "ValueTransform": {
                     "Scale": 1,
@@ -34680,7 +34684,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 20,
+                "BaseValue": 25,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -34691,8 +34695,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成20点伤害。",
-            "en": "Deal 20 damage."
+            "zhHans": "造成25点伤害。",
+            "en": "Deal 25 damage."
           }
         },
         {
@@ -34940,8 +34944,8 @@
         "en": "Optimism"
       },
       "DescriptionTemplate": {
-        "zhHans": "[gold]消耗[/gold]你[gold]手牌[/gold]中的所有[gold]悲伤[/gold]。\n每如此[gold]消耗[/gold]一张牌，抽1张牌。",
-        "en": "[gold]Exhaust[/gold] ALL [gold]Sadness[/gold] in your [gold]Hand[/gold].\nDraw 1 card for each card [gold]Exhausted[/gold]."
+        "zhHans": "[gold]消耗[/gold]你[gold]手牌[/gold]中的所有[gold]悲伤[/gold]。\n每如此[gold]消耗[/gold]一张牌，抽{Cards:diff()}张牌。",
+        "en": "[gold]Exhaust[/gold] ALL [gold]Sadness[/gold] in your [gold]Hand[/gold].\nDraw {Cards:diff()} {Cards:plural:card|cards} for each card [gold]Exhausted[/gold]."
       },
       "Base": {
         "EnergyCost": 1,
@@ -34951,24 +34955,33 @@
         "Type": "Skill",
         "Target": "Self",
         "Rarity": "Rare",
-        "Keywords": [
-          "Exhaust"
-        ],
+        "Keywords": [],
         "Tags": [],
-        "Variables": []
+        "Variables": [
+          {
+            "Id": "Cards",
+            "Kind": "Cards",
+            "BaseValue": 1,
+            "BaseExpression": null,
+            "Calculated": false
+          }
+        ]
       },
       "Upgrade": {
         "MaxLevel": 1,
         "Actions": [
           {
-            "Kind": "RemoveKeyword",
-            "Keyword": "Exhaust"
+            "Kind": "ChangeVariable",
+            "Variable": "Cards",
+            "Delta": 1
           }
         ],
         "Result": {
           "EnergyCost": 1,
           "StarCost": -1,
-          "Variables": {},
+          "Variables": {
+            "Cards": 2
+          },
           "Keywords": []
         }
       },
@@ -35045,7 +35058,18 @@
               "ValueSource": "fixed",
               "BaseValue": 1,
               "Offset": 0,
-              "Upgradable": true
+              "Upgradable": true,
+              "NativeBindings": [
+                {
+                  "Variable": "Cards",
+                  "BaseValue": 1,
+                  "UpgradeDelta": 1,
+                  "ValueTransform": {
+                    "Scale": 1,
+                    "Offset": 0
+                  }
+                }
+              ]
             }
           },
           "RuntimeSpec": {
@@ -35099,7 +35123,7 @@
         "en": "Punch of Joy"
       },
       "DescriptionTemplate": {
-        "zhHans": "造成{Damage:diff()}点伤害。\n将你[gold]手牌[/gold]中的{Cards:diff()} 张随机[gold]悲伤[/gold][gold]变化[/gold]为[gold]喜悦[/gold]。",
+        "zhHans": "造成{Damage:diff()}点伤害。\n将你[gold]手牌[/gold]中的{Cards:diff()}张随机[gold]悲伤[/gold][gold]变化[/gold]为[gold]喜悦[/gold]。",
         "en": "Deal {Damage:diff()} damage.\n[gold]Transform[/gold] {Cards:diff()} random [gold]Sadness[/gold] in your [gold]Hand[/gold] into [gold]Joy[/gold]."
       },
       "Base": {
@@ -36589,8 +36613,8 @@
         "en": "Show Off"
       },
       "DescriptionTemplate": {
-        "zhHans": "获得{AimPower:diff()}点[gold]瞄准[/gold]。\n如果本回合有非爪牙敌人死亡，则这张牌的[gold]瞄准[/gold]永久增加{ShowOffPower:diff()}点。",
-        "en": "Gain {AimPower:diff()} [gold]Aim[/gold].\nIf a non-minion enemy dies this turn, permanently increase this card's [gold]Aim[/gold] by {ShowOffPower:diff()}."
+        "zhHans": "获得{AimPower:diff()}点[gold]瞄准[/gold]。\n如果你的下一次[gold]射击[/gold]杀死一名敌人，则这张牌的[gold]瞄准[/gold]永久增加{ShowOffPower:diff()}点。",
+        "en": "Gain {AimPower:diff()} [gold]Aim[/gold].\nIf your next [gold]Shot[/gold] kills an enemy, permanently increase this card's [gold]Aim[/gold] by {ShowOffPower:diff()}."
       },
       "Base": {
         "EnergyCost": 0,
@@ -36622,7 +36646,7 @@
           {
             "Id": "ShowOffPower",
             "Kind": "Power",
-            "BaseValue": 2,
+            "BaseValue": 3,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -36643,7 +36667,7 @@
           "Variables": {
             "BaseAim": 5,
             "AimPower": 5,
-            "ShowOffPower": 3
+            "ShowOffPower": 4
           },
           "Keywords": [
             "Exhaust"
@@ -36707,7 +36731,7 @@
           }
         },
         {
-          "ComponentId": "native.trigger.event.self.conditionaltrigger.ec1ea3085b",
+          "ComponentId": "native.trigger.event.self.conditionaltrigger.0237d3dbb1",
           "SemanticId": "fool/showoff/1",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -36723,21 +36747,20 @@
             "CardFilter": "any",
             "Flags": [
               "enemy_death_reference",
-              "one_shot",
-              "this_turn_reference"
+              "one_shot"
             ],
             "Values": [],
             "Condition": null,
             "Trigger": {
-              "Kind": "next_non_minion_enemy_death_this_turn",
-              "Lifetime": "this_turn_once",
+              "Kind": "next_shot_kills",
+              "Lifetime": "combat",
               "ThresholdSlot": null,
               "DurationSlot": null
             }
           },
           "Text": {
-            "zhHans": "在本回合中，下次有非爪牙敌人死亡时，",
-            "en": "The next time a non-Minion enemy dies this turn,"
+            "zhHans": "如果你的下一次射击击杀了敌人，",
+            "en": "If your next Shot kills an enemy,"
           }
         },
         {
@@ -36750,13 +36773,13 @@
             "amount": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 2,
+              "BaseValue": 3,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "ShowOffPower",
-                  "BaseValue": 2,
+                  "BaseValue": 3,
                   "UpgradeDelta": 1,
                   "ValueTransform": {
                     "Scale": 1,
@@ -36783,7 +36806,7 @@
             "Values": [
               {
                 "Id": "amount",
-                "BaseValue": 2,
+                "BaseValue": 3,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -36794,8 +36817,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "这张牌的瞄准永久增加2点。",
-            "en": "Permanently increase this card's Aim by 2."
+            "zhHans": "这张牌的瞄准永久增加3点。",
+            "en": "Permanently increase this card's Aim by 3."
           }
         }
       ]
@@ -36818,7 +36841,7 @@
         "en": "At the end of your turn, play the{SimpletonPower:plural:| {:diff()}} least expensive {SimpletonPower:plural:card|cards} in your [gold]Hand[/gold]."
       },
       "Base": {
-        "EnergyCost": 2,
+        "EnergyCost": 1,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
@@ -36847,7 +36870,7 @@
           }
         ],
         "Result": {
-          "EnergyCost": 2,
+          "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
             "SimpletonPower": 2
@@ -37110,8 +37133,8 @@
         "en": "Song Path"
       },
       "DescriptionTemplate": {
-        "zhHans": "每当你获得[gold]啾 旋律[/gold]时，获得{SongPathPower:diff()}点[gold]格挡[/gold]。",
-        "en": "Whenever you gain a [gold]Cho Melody[/gold], gain {SongPathPower:diff()} [gold]Block[/gold]."
+        "zhHans": "每当你获得“啾”[gold]旋律[/gold]时，获得{SongPathPower:diff()}点[gold]格挡[/gold]。",
+        "en": "Whenever you gain a “Cho” [gold]Melody[/gold], gain {SongPathPower:diff()} [gold]Block[/gold]."
       },
       "Base": {
         "EnergyCost": 1,
@@ -37259,7 +37282,7 @@
         "en": "Sorrowful Strike"
       },
       "DescriptionTemplate": {
-        "zhHans": "",
+        "zhHans": "造成{Damage:diff()}点伤害。\n在你的[gold]手牌[/gold]中加入{Cards:diff()}张[gold]悲伤[/gold]。",
         "en": "Deal {Damage:diff()} damage.\nAdd {Cards:diff()} [gold]Sadness[/gold] into your [gold]Hand[/gold]."
       },
       "Base": {
@@ -37429,27 +37452,22 @@
         "en": "Steady Cadence"
       },
       "DescriptionTemplate": {
-        "zhHans": "造成{Damage:diff()}点伤害。\n抽你的[gold]旋律[/gold]种类数张牌。{InCombat:\n（抽{CalculatedCards:diff()}张牌）|}",
-        "en": "Deal {Damage:diff()} damage.\nDraw 1 card for each [gold]Melody[/gold] you have.{InCombat:\n(Draw {CalculatedCards:diff()} {CalculatedCards:plural:card|cards})|}"
+        "zhHans": "抽你的[gold]旋律[/gold]种类数张牌。\n失去所有[gold]旋律[/gold]。{InCombat:\n（抽{CalculatedCards:diff()}张牌）|}",
+        "en": "Draw 1 card for each [gold]Melody[/gold] you have.\nLose all [gold]Melodies[/gold].{InCombat:\n(Draw {CalculatedCards:diff()} {CalculatedCards:plural:card|cards})|}"
       },
       "Base": {
-        "EnergyCost": 1,
+        "EnergyCost": 0,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
-        "Type": "Attack",
-        "Target": "AnyEnemy",
+        "Type": "Skill",
+        "Target": "Self",
         "Rarity": "Uncommon",
-        "Keywords": [],
+        "Keywords": [
+          "Exhaust"
+        ],
         "Tags": [],
         "Variables": [
-          {
-            "Id": "Damage",
-            "Kind": "Damage",
-            "BaseValue": 10,
-            "BaseExpression": null,
-            "Calculated": false
-          },
           {
             "Id": "CalculationBase",
             "Kind": "CalculationBase",
@@ -37477,16 +37495,14 @@
         "MaxLevel": 1,
         "Actions": [
           {
-            "Kind": "ChangeVariable",
-            "Variable": "Damage",
-            "Delta": 3
+            "Kind": "RemoveKeyword",
+            "Keyword": "Exhaust"
           }
         ],
         "Result": {
-          "EnergyCost": 1,
+          "EnergyCost": 0,
           "StarCost": -1,
           "Variables": {
-            "Damage": 13,
             "CalculationBase": 0,
             "CalculationExtra": 1,
             "CalculatedCards": null
@@ -37496,64 +37512,8 @@
       },
       "Components": [
         {
-          "ComponentId": "native.deal_damage.selected.selected_enemy.singleenemyonly.b72344d5dc",
-          "SemanticId": "fool/steadycadence/0",
-          "TriggerOwner": -1,
-          "CardReference": "None",
-          "RequiresSingleTarget": true,
-          "Arguments": {
-            "damage": {
-              "Source": "RuntimeValue",
-              "ValueSource": "fixed",
-              "BaseValue": 10,
-              "Offset": 0,
-              "Upgradable": true,
-              "NativeBindings": [
-                {
-                  "Variable": "Damage",
-                  "BaseValue": 10,
-                  "UpgradeDelta": 3,
-                  "ValueTransform": {
-                    "Scale": 1,
-                    "Offset": 0
-                  }
-                }
-              ]
-            }
-          },
-          "RuntimeSpec": {
-            "SchemaVersion": 1,
-            "Opcode": "deal_damage",
-            "Variant": "selected",
-            "Target": "selected_enemy",
-            "SourceZone": "none",
-            "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [
-              "has_numeric_literal",
-              "printed_damage_value"
-            ],
-            "Values": [
-              {
-                "Id": "damage",
-                "BaseValue": 10,
-                "Source": "fixed",
-                "Offset": 0,
-                "Upgradable": true,
-                "Explicit": true
-              }
-            ],
-            "Condition": null,
-            "Trigger": null
-          },
-          "Text": {
-            "zhHans": "造成10点伤害。",
-            "en": "Deal 10 damage."
-          }
-        },
-        {
           "ComponentId": "native.trigger.event.self.conditionaltrigger.5f20fbc9a8",
-          "SemanticId": "fool/steadycadence/1",
+          "SemanticId": "fool/steadycadence/0",
           "TriggerOwner": -1,
           "CardReference": "None",
           "RequiresSingleTarget": false,
@@ -37585,8 +37545,8 @@
         },
         {
           "ComponentId": "native.draw_cards.immediate.self.nontargeted.2c102225d9",
-          "SemanticId": "fool/steadycadence/2",
-          "TriggerOwner": 1,
+          "SemanticId": "fool/steadycadence/1",
+          "TriggerOwner": 0,
           "CardReference": "None",
           "RequiresSingleTarget": false,
           "Arguments": {
@@ -37631,6 +37591,33 @@
           "Text": {
             "zhHans": "抽1张牌。",
             "en": "Draw 1 card."
+          }
+        },
+        {
+          "ComponentId": "native.fool_action.loseallmelodies.self.nontargeted.4a406ebd5b",
+          "SemanticId": "fool/steadycadence/2",
+          "TriggerOwner": -1,
+          "CardReference": "None",
+          "RequiresSingleTarget": false,
+          "Arguments": {},
+          "RuntimeSpec": {
+            "SchemaVersion": 1,
+            "Opcode": "fool_action",
+            "Variant": "loseallmelodies",
+            "Target": "self",
+            "SourceZone": "none",
+            "DestinationZone": "none",
+            "CardFilter": "any",
+            "Flags": [
+              "api_negative"
+            ],
+            "Values": [],
+            "Condition": null,
+            "Trigger": null
+          },
+          "Text": {
+            "zhHans": "失去所有旋律。",
+            "en": "Lose all Melodies."
           }
         }
       ]
@@ -37782,7 +37769,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 20,
+            "BaseValue": 22,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -37813,7 +37800,7 @@
           "EnergyCost": 3,
           "StarCost": -1,
           "Variables": {
-            "Damage": 25,
+            "Damage": 27,
             "OnKillDamage": 35
           },
           "Keywords": []
@@ -37830,13 +37817,13 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 20,
+              "BaseValue": 22,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 20,
+                  "BaseValue": 22,
                   "UpgradeDelta": 5,
                   "ValueTransform": {
                     "Scale": 1,
@@ -37861,7 +37848,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 20,
+                "BaseValue": 22,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -37872,8 +37859,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成20点伤害。",
-            "en": "Deal 20 damage."
+            "zhHans": "造成22点伤害。",
+            "en": "Deal 22 damage."
           }
         },
         {
@@ -38015,7 +38002,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 12,
+            "BaseValue": 13,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -38046,7 +38033,7 @@
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "Damage": 14,
+            "Damage": 15,
             "Cards": 3
           },
           "Keywords": []
@@ -38092,13 +38079,13 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 12,
+              "BaseValue": 13,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 12,
+                  "BaseValue": 13,
                   "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
@@ -38123,7 +38110,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 12,
+                "BaseValue": 13,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -38134,8 +38121,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成12点伤害。",
-            "en": "Deal 12 damage."
+            "zhHans": "造成13点伤害。",
+            "en": "Deal 13 damage."
           }
         },
         {
@@ -38244,11 +38231,11 @@
         "en": "Tune"
       },
       "DescriptionTemplate": {
-        "zhHans": "每当你获得[gold]叽 旋律[/gold]时，[gold]升级[/gold]你[gold]手牌[/gold]中的随机{Cards:choose(1):一张|{:diff()}张}牌。",
-        "en": "Whenever you gain a [gold]Ki Melody[/gold], [gold]Upgrade[/gold] {Cards:choose(1):a|{:diff()}} random {Cards:plural:card|cards} in your [gold]Hand[/gold]."
+        "zhHans": "每当你获得“叽”[gold]旋律[/gold]时，获得{TunePower:diff()}点[gold]瞄准[/gold]。",
+        "en": "Whenever you gain a “Ki” [gold]Melody[/gold], gain {TunePower:diff()} [gold]Aim[/gold]."
       },
       "Base": {
-        "EnergyCost": 1,
+        "EnergyCost": 2,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
@@ -38259,9 +38246,9 @@
         "Tags": [],
         "Variables": [
           {
-            "Id": "Cards",
-            "Kind": "Cards",
-            "BaseValue": 1,
+            "Id": "TunePower",
+            "Kind": "Power",
+            "BaseValue": 8,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -38272,15 +38259,15 @@
         "Actions": [
           {
             "Kind": "ChangeVariable",
-            "Variable": "Cards",
-            "Delta": 1
+            "Variable": "TunePower",
+            "Delta": 3
           }
         ],
         "Result": {
-          "EnergyCost": 1,
+          "EnergyCost": 2,
           "StarCost": -1,
           "Variables": {
-            "Cards": 2
+            "TunePower": 11
           },
           "Keywords": []
         }
@@ -38319,7 +38306,7 @@
           }
         },
         {
-          "ComponentId": "native.fool_action.upgraderandomhand.self.nontargeted.e074c5cb0d",
+          "ComponentId": "native.apply_power.aim.self.nontargeted.f07c88318b",
           "SemanticId": "fool/tune/1",
           "TriggerOwner": 0,
           "CardReference": "None",
@@ -38328,14 +38315,14 @@
             "amount": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 1,
+              "BaseValue": 8,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
-                  "Variable": "Cards",
-                  "BaseValue": 1,
-                  "UpgradeDelta": 1,
+                  "Variable": "TunePower",
+                  "BaseValue": 8,
+                  "UpgradeDelta": 3,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -38346,20 +38333,19 @@
           },
           "RuntimeSpec": {
             "SchemaVersion": 1,
-            "Opcode": "fool_action",
-            "Variant": "upgraderandomhand",
+            "Opcode": "apply_power",
+            "Variant": "aim",
             "Target": "self",
             "SourceZone": "none",
             "DestinationZone": "none",
             "CardFilter": "any",
             "Flags": [
-              "api_beneficial",
-              "count_unit_reference"
+              "api_beneficial"
             ],
             "Values": [
               {
                 "Id": "amount",
-                "BaseValue": 1,
+                "BaseValue": 8,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -38370,8 +38356,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "升级手牌中的1张随机牌。",
-            "en": "Upgrade 1 random card in your Hand."
+            "zhHans": "获得8点瞄准。",
+            "en": "Gain 8 Aim."
           }
         }
       ]
@@ -38409,7 +38395,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 7,
+            "BaseValue": 8,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -38435,7 +38421,7 @@
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "Damage": 10,
+            "Damage": 11,
             "HitCount": 2
           },
           "Keywords": []
@@ -38481,13 +38467,13 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 7,
+              "BaseValue": 8,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 7,
+                  "BaseValue": 8,
                   "UpgradeDelta": 3,
                   "ValueTransform": {
                     "Scale": 1,
@@ -38520,7 +38506,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 7,
+                "BaseValue": 8,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -38539,8 +38525,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成7点伤害2次。",
-            "en": "Deal 7 damage 2 times."
+            "zhHans": "造成8点伤害2次。",
+            "en": "Deal 8 damage 2 times."
           }
         }
       ]
@@ -38734,11 +38720,11 @@
         "en": "Violent Chord"
       },
       "DescriptionTemplate": {
-        "zhHans": "每当你获得[gold]哇 旋律[/gold]时，对所有敌人造成{ViolentChordPower:diff()}点伤害。",
-        "en": "Whenever you gain a [gold]Wah Melody[/gold], deal {ViolentChordPower:diff()} damage to ALL enemies."
+        "zhHans": "每当你获得“哇”[gold]旋律[/gold]时，对一名随机敌人造成{ViolentChordPower:diff()}点伤害。",
+        "en": "Whenever you gain a “Wah” [gold]Melody[/gold], deal {ViolentChordPower:diff()} damage to a random enemy."
       },
       "Base": {
-        "EnergyCost": 1,
+        "EnergyCost": 0,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
@@ -38767,7 +38753,7 @@
           }
         ],
         "Result": {
-          "EnergyCost": 1,
+          "EnergyCost": 0,
           "StarCost": -1,
           "Variables": {
             "ViolentChordPower": 9
@@ -38809,7 +38795,7 @@
           }
         },
         {
-          "ComponentId": "native.deal_damage.all.all_enemies.nontargeted.6c15257e77",
+          "ComponentId": "native.deal_damage.random.random_enemy.nontargeted.ccf2a6045a",
           "SemanticId": "fool/violentchord/1",
           "TriggerOwner": 0,
           "CardReference": "None",
@@ -38844,16 +38830,15 @@
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "deal_damage",
-            "Variant": "all",
-            "Target": "all_enemies",
+            "Variant": "random",
+            "Target": "random_enemy",
             "SourceZone": "none",
             "DestinationZone": "none",
             "CardFilter": "any",
             "Flags": [
-              "all_enemies_reference",
               "has_numeric_literal",
               "printed_damage_value",
-              "scalable_reward_wording"
+              "random_enemy_reference"
             ],
             "Values": [
               {
@@ -38877,8 +38862,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "对所有敌人造成7点伤害。",
-            "en": "Deal 7 damage to ALL enemies."
+            "zhHans": "随机对敌人造成7点伤害。",
+            "en": "Deal 7 damage to a random enemy."
           }
         }
       ]
@@ -39078,8 +39063,8 @@
         "en": "Wah Blast"
       },
       "DescriptionTemplate": {
-        "zhHans": "对所有敌人造成{Damage:diff()}点伤害。\n如果你拥有[gold]啾 旋律[/gold]或[gold]叽 旋律[/gold]，则命中两次。",
-        "en": "Deal {Damage:diff()} damage to ALL enemies.\nIf you have a [gold]Cho Melody[/gold] or [gold]Ki Melody[/gold], hits twice."
+        "zhHans": "对所有敌人造成{Damage:diff()}点伤害。\n如果你拥有“啾”或“叽”[gold]旋律[/gold]，则命中两次。",
+        "en": "Deal {Damage:diff()} damage to ALL enemies.\nIf you have a “Cho” or “Ki” [gold]Melody[/gold], hits twice."
       },
       "Base": {
         "EnergyCost": 2,
@@ -40221,7 +40206,7 @@
       },
       "DescriptionTemplate": {
         "zhHans": "对所有敌人造成{CalculatedDamage:diff()}点伤害。\n你的每一张有“啾”或“叽”的牌，使造成的伤害增加{ExtraDamage:diff()}点。",
-        "en": "Deal {CalculatedDamage:diff()} damage to ALL enemies.\nDeals {ExtraDamage:diff()} additional damage for ALL your cards containing “Cho” or “Ki”."
+        "en": "Deal {CalculatedDamage:diff()} damage to ALL enemies.\nDeals {ExtraDamage:diff()} additional damage for ALL your “Cho” or “Ki” cards."
       },
       "Base": {
         "EnergyCost": 2,
@@ -40970,8 +40955,8 @@
         "en": "Yah!"
       },
       "DescriptionTemplate": {
-        "zhHans": "你每回合第一次让[gold]箭矢[/gold][gold]松脱[/gold]时，获得{Energy:energyIcons()}。",
-        "en": "The first time you [gold]Dislodge[/gold] an [gold]Arrow[/gold] each turn, gain {Energy:energyIcons()}."
+        "zhHans": "每次你让[gold]箭矢[/gold][gold]松脱[/gold]时，获得{Energy:energyIcons()}。",
+        "en": "Whenever you [gold]Dislodge[/gold] an [gold]Arrow[/gold], gain {Energy:energyIcons()}."
       },
       "Base": {
         "EnergyCost": 1,
@@ -40997,23 +40982,22 @@
         "MaxLevel": 1,
         "Actions": [
           {
-            "Kind": "ChangeVariable",
-            "Variable": "Energy",
-            "Delta": 1
+            "Kind": "ChangeEnergyCost",
+            "Delta": -1
           }
         ],
         "Result": {
-          "EnergyCost": 1,
+          "EnergyCost": 0,
           "StarCost": -1,
           "Variables": {
-            "Energy": 2
+            "Energy": 1
           },
           "Keywords": []
         }
       },
       "Components": [
         {
-          "ComponentId": "native.trigger.event.self.abilitytrigger.c85c2a54d3",
+          "ComponentId": "native.trigger.event.self.abilitytrigger.c49a7d4b7b",
           "SemanticId": "fool/yah/0",
           "TriggerOwner": -1,
           "CardReference": "None",
@@ -41033,15 +41017,15 @@
             "Values": [],
             "Condition": null,
             "Trigger": {
-              "Kind": "first_arrow_dislodged_each_turn",
+              "Kind": "arrow_dislodged",
               "Lifetime": "combat",
               "ThresholdSlot": null,
               "DurationSlot": null
             }
           },
           "Text": {
-            "zhHans": "每回合第一次让你的箭矢松脱时，",
-            "en": "The first time your Arrow is Dislodged each turn,"
+            "zhHans": "每当你使一支箭矢松脱时，",
+            "en": "Whenever you Dislodge an Arrow,"
           }
         },
         {
@@ -41056,18 +41040,7 @@
               "ValueSource": "fixed",
               "BaseValue": 1,
               "Offset": 0,
-              "Upgradable": true,
-              "NativeBindings": [
-                {
-                  "Variable": "Energy",
-                  "BaseValue": 1,
-                  "UpgradeDelta": 1,
-                  "ValueTransform": {
-                    "Scale": 1,
-                    "Offset": 0
-                  }
-                }
-              ]
+              "Upgradable": true
             }
           },
           "RuntimeSpec": {
@@ -55287,7 +55260,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 8,
+            "BaseValue": 9,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -55306,7 +55279,7 @@
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "Damage": 10
+            "Damage": 11
           },
           "Keywords": []
         }
@@ -55322,13 +55295,13 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 8,
+              "BaseValue": 9,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 8,
+                  "BaseValue": 9,
                   "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
@@ -55353,7 +55326,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 8,
+                "BaseValue": 9,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -55364,8 +55337,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成8点伤害。",
-            "en": "Deal 8 damage."
+            "zhHans": "造成9点伤害。",
+            "en": "Deal 9 damage."
           }
         },
         {
@@ -56982,7 +56955,7 @@
         "en": "Deal {CalculatedDamage:diff()} damage.\nDeals {ExtraDamage:diff()} additional damage for each card drawn during your turn."
       },
       "Base": {
-        "EnergyCost": 1,
+        "EnergyCost": 0,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
@@ -56995,7 +56968,7 @@
           {
             "Id": "CalculationBase",
             "Kind": "CalculationBase",
-            "BaseValue": 8,
+            "BaseValue": 4,
             "BaseExpression": null,
             "Calculated": false
           },
@@ -57021,7 +56994,7 @@
           {
             "Kind": "ChangeVariable",
             "Variable": "CalculationBase",
-            "Delta": 1
+            "Delta": 2
           },
           {
             "Kind": "ChangeVariable",
@@ -57030,10 +57003,10 @@
           }
         ],
         "Result": {
-          "EnergyCost": 1,
+          "EnergyCost": 0,
           "StarCost": -1,
           "Variables": {
-            "CalculationBase": 9,
+            "CalculationBase": 6,
             "ExtraDamage": 6,
             "CalculatedDamage": null
           },
@@ -57051,14 +57024,14 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 8,
+              "BaseValue": 4,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "CalculationBase",
-                  "BaseValue": 8,
-                  "UpgradeDelta": 1,
+                  "BaseValue": 4,
+                  "UpgradeDelta": 2,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -57082,7 +57055,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 8,
+                "BaseValue": 4,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -57093,8 +57066,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "造成8点伤害。",
-            "en": "Deal 8 damage."
+            "zhHans": "造成4点伤害。",
+            "en": "Deal 4 damage."
           }
         },
         {
@@ -59707,15 +59680,15 @@
         "en": "Fear"
       },
       "DescriptionTemplate": {
-        "zhHans": "造成{Damage:diff()}点伤害。\n给予{VulnerablePower:diff()}层[gold]易伤[/gold]。",
-        "en": "Deal {Damage:diff()} damage.\nApply {VulnerablePower:diff()} [gold]Vulnerable[/gold]."
+        "zhHans": "给予{VulnerablePower:diff()}层[gold]易伤[/gold]。",
+        "en": "Apply {VulnerablePower:diff()} [gold]Vulnerable[/gold]."
       },
       "Base": {
         "EnergyCost": 1,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
-        "Type": "Attack",
+        "Type": "Skill",
         "Target": "AnyEnemy",
         "Rarity": "Common",
         "Keywords": [
@@ -59724,16 +59697,9 @@
         "Tags": [],
         "Variables": [
           {
-            "Id": "Damage",
-            "Kind": "Damage",
-            "BaseValue": 7,
-            "BaseExpression": null,
-            "Calculated": false
-          },
-          {
             "Id": "VulnerablePower",
             "Kind": "Power",
-            "BaseValue": 1,
+            "BaseValue": 2,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -59744,11 +59710,6 @@
         "Actions": [
           {
             "Kind": "ChangeVariable",
-            "Variable": "Damage",
-            "Delta": 1
-          },
-          {
-            "Kind": "ChangeVariable",
             "Variable": "VulnerablePower",
             "Delta": 1
           }
@@ -59757,8 +59718,7 @@
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "Damage": 8,
-            "VulnerablePower": 2
+            "VulnerablePower": 3
           },
           "Keywords": [
             "Ethereal"
@@ -59767,64 +59727,8 @@
       },
       "Components": [
         {
-          "ComponentId": "native.deal_damage.selected.selected_enemy.singleenemyonly.b72344d5dc",
-          "SemanticId": "necrobinder/fear/0",
-          "TriggerOwner": -1,
-          "CardReference": "None",
-          "RequiresSingleTarget": true,
-          "Arguments": {
-            "damage": {
-              "Source": "RuntimeValue",
-              "ValueSource": "fixed",
-              "BaseValue": 7,
-              "Offset": 0,
-              "Upgradable": true,
-              "NativeBindings": [
-                {
-                  "Variable": "Damage",
-                  "BaseValue": 7,
-                  "UpgradeDelta": 1,
-                  "ValueTransform": {
-                    "Scale": 1,
-                    "Offset": 0
-                  }
-                }
-              ]
-            }
-          },
-          "RuntimeSpec": {
-            "SchemaVersion": 1,
-            "Opcode": "deal_damage",
-            "Variant": "selected",
-            "Target": "selected_enemy",
-            "SourceZone": "none",
-            "DestinationZone": "none",
-            "CardFilter": "any",
-            "Flags": [
-              "has_numeric_literal",
-              "printed_damage_value"
-            ],
-            "Values": [
-              {
-                "Id": "damage",
-                "BaseValue": 7,
-                "Source": "fixed",
-                "Offset": 0,
-                "Upgradable": true,
-                "Explicit": true
-              }
-            ],
-            "Condition": null,
-            "Trigger": null
-          },
-          "Text": {
-            "zhHans": "造成7点伤害。",
-            "en": "Deal 7 damage."
-          }
-        },
-        {
           "ComponentId": "native.apply_power.vulnerable.selected_enemy.singleenemyonly.afbe0e3db7",
-          "SemanticId": "necrobinder/fear/1",
+          "SemanticId": "necrobinder/fear/0",
           "TriggerOwner": -1,
           "CardReference": "None",
           "RequiresSingleTarget": true,
@@ -59832,13 +59736,13 @@
             "amount": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 1,
+              "BaseValue": 2,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "VulnerablePower",
-                  "BaseValue": 1,
+                  "BaseValue": 2,
                   "UpgradeDelta": 1,
                   "ValueTransform": {
                     "Scale": 1,
@@ -59865,7 +59769,7 @@
             "Values": [
               {
                 "Id": "amount",
-                "BaseValue": 1,
+                "BaseValue": 2,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -59876,8 +59780,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "给予1层易伤。",
-            "en": "Apply 1 Vulnerable."
+            "zhHans": "给予2层易伤。",
+            "en": "Apply 2 Vulnerable."
           }
         }
       ]
@@ -65523,8 +65427,8 @@
         "en": "Sculpting Strike"
       },
       "DescriptionTemplate": {
-        "zhHans": "造成{Damage:diff()}点伤害。\n为一张[gold]手牌[/gold]添加[gold]虚无[/gold]。",
-        "en": "Deal {Damage:diff()} damage.\nAdd [gold]Ethereal[/gold] to a card in your [gold]Hand[/gold]."
+        "zhHans": "造成{Damage:diff()}点伤害。\n为{Cards:diff()}张[gold]手牌[/gold]添加[gold]虚无[/gold]。",
+        "en": "Deal {Damage:diff()} damage.\nAdd [gold]Ethereal[/gold] to {Cards:diff()} {Cards:plural:card|cards} in your [gold]Hand[/gold]."
       },
       "Base": {
         "EnergyCost": 1,
@@ -65545,6 +65449,13 @@
             "BaseValue": 9,
             "BaseExpression": null,
             "Calculated": false
+          },
+          {
+            "Id": "Cards",
+            "Kind": "Cards",
+            "BaseValue": 1,
+            "BaseExpression": null,
+            "Calculated": false
           }
         ]
       },
@@ -65555,13 +65466,19 @@
             "Kind": "ChangeVariable",
             "Variable": "Damage",
             "Delta": 3
+          },
+          {
+            "Kind": "ChangeVariable",
+            "Variable": "Cards",
+            "Delta": 1
           }
         ],
         "Result": {
           "EnergyCost": 1,
           "StarCost": -1,
           "Variables": {
-            "Damage": 12
+            "Damage": 12,
+            "Cards": 2
           },
           "Keywords": []
         }
@@ -65624,12 +65541,31 @@
           }
         },
         {
-          "ComponentId": "native.template_self_action.ncr_addvoidtoselectedhandcard.self.nontargeted.40cf71e6db",
+          "ComponentId": "native.template_self_action.ncr_addvoidtoselectedhandcard.self.nontargeted.5ce07eb353",
           "SemanticId": "necrobinder/sculptingstrike/1",
           "TriggerOwner": -1,
           "CardReference": "HandCard",
           "RequiresSingleTarget": false,
-          "Arguments": {},
+          "Arguments": {
+            "amount": {
+              "Source": "RuntimeValue",
+              "ValueSource": "fixed",
+              "BaseValue": 1,
+              "Offset": 0,
+              "Upgradable": true,
+              "NativeBindings": [
+                {
+                  "Variable": "Cards",
+                  "BaseValue": 1,
+                  "UpgradeDelta": 1,
+                  "ValueTransform": {
+                    "Scale": 1,
+                    "Offset": 0
+                  }
+                }
+              ]
+            }
+          },
           "RuntimeSpec": {
             "SchemaVersion": 1,
             "Opcode": "template_self_action",
@@ -65639,15 +65575,28 @@
             "DestinationZone": "none",
             "CardFilter": "any",
             "Flags": [
-              "count_unit_reference"
+              "apply_status_reference",
+              "count_unit_reference",
+              "has_numeric_literal",
+              "requires_hand_cards",
+              "scalable_reward_wording"
             ],
-            "Values": [],
+            "Values": [
+              {
+                "Id": "amount",
+                "BaseValue": 1,
+                "Source": "fixed",
+                "Offset": 0,
+                "Upgradable": true,
+                "Explicit": true
+              }
+            ],
             "Condition": null,
             "Trigger": null
           },
           "Text": {
-            "zhHans": "为一张手牌添加虚无。",
-            "en": "Add Ethereal to a card in your hand."
+            "zhHans": "给予你手牌中的1张牌虚无。",
+            "en": "Add Ethereal to 1 card in your Hand."
           }
         }
       ]
@@ -67190,7 +67139,7 @@
         "en": "Deal {Damage:diff()} damage to ALL enemies."
       },
       "Base": {
-        "EnergyCost": 1,
+        "EnergyCost": 2,
         "EnergyCostX": false,
         "StarCost": -1,
         "StarCostX": false,
@@ -67205,7 +67154,7 @@
           {
             "Id": "Damage",
             "Kind": "Damage",
-            "BaseValue": 8,
+            "BaseValue": 12,
             "BaseExpression": null,
             "Calculated": false
           }
@@ -67217,14 +67166,14 @@
           {
             "Kind": "ChangeVariable",
             "Variable": "Damage",
-            "Delta": 3
+            "Delta": 4
           }
         ],
         "Result": {
-          "EnergyCost": 1,
+          "EnergyCost": 2,
           "StarCost": -1,
           "Variables": {
-            "Damage": 11
+            "Damage": 16
           },
           "Keywords": [
             "Retain"
@@ -67242,14 +67191,14 @@
             "damage": {
               "Source": "RuntimeValue",
               "ValueSource": "fixed",
-              "BaseValue": 8,
+              "BaseValue": 12,
               "Offset": 0,
               "Upgradable": true,
               "NativeBindings": [
                 {
                   "Variable": "Damage",
-                  "BaseValue": 8,
-                  "UpgradeDelta": 3,
+                  "BaseValue": 12,
+                  "UpgradeDelta": 4,
                   "ValueTransform": {
                     "Scale": 1,
                     "Offset": 0
@@ -67282,7 +67231,7 @@
             "Values": [
               {
                 "Id": "damage",
-                "BaseValue": 8,
+                "BaseValue": 12,
                 "Source": "fixed",
                 "Offset": 0,
                 "Upgradable": true,
@@ -67301,8 +67250,8 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "对所有敌人造成8点伤害。",
-            "en": "Deal 8 damage to ALL enemies."
+            "zhHans": "对所有敌人造成12点伤害。",
+            "en": "Deal 12 damage to ALL enemies."
           }
         }
       ]
@@ -77539,7 +77488,7 @@
             "Trigger": null
           },
           "Text": {
-            "zhHans": "每打出3张技能牌，将此牌从弃牌堆放入手牌。",
+            "zhHans": "你每在一回合内打出3张技能牌，就将这张牌放入你的手牌。",
             "en": "Every 3 Skills you play in a turn, put this into your Hand."
           }
         }

@@ -303,7 +303,8 @@ public static class OrbSlotCatalog
     {
         var source = ResolveSource(operation.OrbSourceId, operation.Template);
         var output = ResolveOutput(operation.OrbOutputId, operation.Template);
-        if (operation.Template == "I:ProxyAtomic_Voltaic" && source is not null && output is not null)
+        if (output is not null && (operation.Template == "D:ChannelRandom"
+            || operation.Template == "I:ProxyAtomic_Voltaic" && source is not null))
             return BindLocalizedText(localized, renderedEnglish, operation.Template, source, output, spec);
         if (!Sources.TryGetValue(operation.Template, out var slots)) return localized;
         var result = localized;

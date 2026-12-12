@@ -88,22 +88,20 @@ internal static partial class ChaosOperationExecutor
                 await PowerCmd.Apply<EncorePower>(context, owner.Creature, amount, owner.Creature, card); return true;
             case "F:MelodyReplay":
             case "F:ReplayWahCho":
+            case "F:ReplayMelodyCards":
             {
                 if (amount <= 0) return true;
                 var mask = FoolMelodySubset.Mask(operation);
-                if (mask == 3)
-                {
-                    await PowerCmd.Apply<KiVersePower>(context, owner.Creature, amount, owner.Creature, card);
-                    return true;
-                }
+                var thisTurn = operation.Template != "F:ReplayMelodyCards";
                 var existing = owner.Creature.GetPowerInstances<ChaosMelodyReplayPower>()
-                    .FirstOrDefault(power => power.Mask == mask);
+                    .FirstOrDefault(power => power.Mask == mask && power.ThisTurn == thisTurn);
                 if (existing is not null)
                     await PowerCmd.ModifyAmount(context, existing, amount, owner.Creature, card);
                 else
                 {
                     var power = (ChaosMelodyReplayPower)ModelDb.Power<ChaosMelodyReplayPower>().ToMutable();
                     power.Mask = mask;
+                    power.ThisTurn = thisTurn;
                     Patches.ChaosPowerVisuals.Bind(power, card.Definition);
                     await PowerCmd.Apply(context, power, owner.Creature, amount, owner.Creature, card);
                 }
@@ -117,7 +115,17 @@ internal static partial class ChaosOperationExecutor
                 await PowerCmd.Apply<SerratedArrowsPower>(context, owner.Creature, amount, owner.Creature, card); return true;
             case "F:ShotVulnerable":
                 if (state.Target is { IsDead: false } enemy)
-                    await PowerCmd.Apply<DislikeYouPower>(context, enemy, amount, owner.Creature, card);
+                {
+                    var debuff = await PowerCmd.Apply<ChaosShotVulnerablePower>(context, enemy, amount, owner.Creature, card);
+                    if (debuff is not null) Patches.ChaosPowerVisuals.Bind(debuff, card.Definition);
+                }
+                return true;
+            case "F:NextShotVulnerable":
+                if (state.Target is { IsDead: false } shotTarget && amount > 0)
+                    await PowerCmd.Apply<DislikeYouPower>(context, shotTarget, amount, owner.Creature, card);
+                return true;
+            case "F:LoseAllMelodies":
+                MelodyCmd.LoseAll(owner);
                 return true;
             case "F:NextCardFree":
             {
@@ -270,16 +278,29 @@ internal static partial class ChaosOperationExecutor
                 return true;
             }
             case "F:PlayMelodyCards":
-            case "F:PlayCheapest":
             {
                 var hand = PileType.Hand.GetPile(owner);
                 var mask = FoolMelodySubset.Mask(operation);
-                var selected = operation.Template == "F:PlayMelodyCards"
-                    ? hand.Cards.Where(candidate => ChaosFoolMelodies.Matches(candidate, mask)).ToList()
-                    : hand.Cards.OrderBy(candidate => candidate.EnergyCost.GetWithModifiers(CostModifiers.All)).Take(Math.Max(0, amount)).ToList();
+                var selected = hand.Cards.Where(candidate => ChaosFoolMelodies.Matches(candidate, mask)).ToArray();
                 foreach (var source in selected.Where(candidate => !ReferenceEquals(candidate, card)))
                     if (!CombatManager.Instance.IsOverOrEnding && source.Pile == hand)
                         await CardCmd.AutoPlay(context, source, null);
+                return true;
+            }
+            case "F:PlayCheapest":
+            {
+                var hand = PileType.Hand.GetPile(owner);
+                for (var played = 0; played < amount && CanContinueCombatSelection(owner, state.Combat); played++)
+                {
+                    // Like Simpleton, select from the live hand after each play and treat X as the highest cost.
+                    var cheapest = hand.Cards
+                        .Where(candidate => !ReferenceEquals(candidate, card) && !candidate.Keywords.Contains(CardKeyword.Unplayable))
+                        .GroupBy(candidate => candidate.EnergyCost.CostsX ? int.MaxValue : candidate.EnergyCost.GetResolved())
+                        .MinBy(group => group.Key);
+                    if (cheapest is null || owner.RunState.Rng.CombatCardSelection.NextItem(cheapest) is not { } selected)
+                        break;
+                    await CardCmd.AutoPlay(context, selected, null);
+                }
                 return true;
             }
             case "F:RandomShootFree":
@@ -290,8 +311,7 @@ internal static partial class ChaosOperationExecutor
                 {
                     // Mythic Form deliberately creates from the Tarot list directly. Ordinary combat factories
                     // filter out special cards, and are not the native route for this effect.
-                    var tarot = RandomCombatGenerationCandidates(
-                        TarotCards.All.Where(candidate => candidate.IsAllowedInRun(owner.RunState))).ToArray();
+                    var tarot = TarotCards.All.Where(candidate => candidate.IsAllowedInRun(owner.RunState)).ToArray();
                     if (tarot.Length == 0) return true;
                     for (var i = 0; i < amount; i++)
                     {
@@ -303,8 +323,7 @@ internal static partial class ChaosOperationExecutor
                 }
                 // Blot Out the Sky draws from the Fool even when a different character plays it.
                 CardModel[] ShootCandidates(CardPoolModel pool) => CardFactory.FilterForCombat(
-                    RandomCombatGenerationCandidates(pool.GetUnlockedCards(owner.UnlockState,
-                        owner.RunState.CardMultiplayerConstraint)))
+                    pool.GetUnlockedCards(owner.UnlockState, owner.RunState.CardMultiplayerConstraint))
                     .Where(candidate => candidate.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Shoot)
                         && candidate.IsAllowedInRun(owner.RunState)).ToArray();
                 var foolPool = ModelDb.Character<MegaCrit.Sts2.Core.Models.Characters.Fool>().CardPool;
@@ -342,7 +361,7 @@ internal static partial class ChaosOperationExecutor
     internal static int FoolRepeatPreviewCount(ChaosCardModel card, int index) =>
         card.Generated.Operations[index].Template switch
         {
-            "F:ForEachMelody" => MelodyCmd.MelodiesThisTurn(card.Owner),
+            "F:ForEachMelody" => MelodyCmd.MelodyCount(card.Owner),
             "F:ForEachEnergyX" => RuntimeSpecValue(card, index, "count", 0),
             "F:ForEachSadnessExhausted" => PileType.Hand.GetPile(card.Owner).Cards.Count(candidate => candidate is Sadness),
             _ => 0
@@ -351,7 +370,7 @@ internal static partial class ChaosOperationExecutor
     private static int FoolImmediateRepeatCount(ChaosCardModel card, int index, ChaosExecutionState state) =>
         card.Generated.Operations[index].Template switch
         {
-            "F:ForEachMelody" => MelodyCmd.MelodiesThisTurn(card.Owner),
+            "F:ForEachMelody" => MelodyCmd.MelodyCount(card.Owner),
             "F:ForEachEnergyX" => RuntimeSpecValue(card, index, "count", 0),
             "F:ForEachSadnessExhausted" when state.ExhaustedByOperation.Count == 0 =>
                 FoolRepeatPreviewCount(card, index),

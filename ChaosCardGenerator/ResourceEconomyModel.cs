@@ -66,15 +66,18 @@ internal static class ResourceEconomyModel
     /// two parts are combined. The returned coordinate lets existing budget consumers keep using one shared axis.
     /// </summary>
     internal static double BudgetEffectiveCost(int energyCost, int starCost, bool hasEnergyX, bool hasStarX,
-        IReadOnlyList<GeneratorOperation> operations)
+        IReadOnlyList<GeneratorOperation> operations, PassiveCardEffects? passive = null)
     {
         if (hasEnergyX || hasStarX || energyCost < 0)
             return double.NaN;
 
         var energyRefund = 0d;
         var starRefund = 0d;
-        foreach (var operation in operations)
+        passive ??= PassiveCardEffects.Classify(operations);
+        for (var index = 0; index < operations.Count; index++)
         {
+            if (passive?.Contains(index) == true) continue;
+            var operation = operations[index];
             var refund = ExpectedRefund(operation, operations);
             if (IsExpectedEnergyRefundOperation(operation)) energyRefund += refund;
             else if (CardEffectRules.IsStarGainOperation(operation)) starRefund += refund;
@@ -88,9 +91,11 @@ internal static class ResourceEconomyModel
 
     internal static double ExpectedRefund(IReadOnlyList<GeneratorOperation> operations)
     {
+        var passive = PassiveCardEffects.Classify(operations);
         var total = 0d;
         for (var index = 0; index < operations.Count; index++)
-            total += ExpectedRefund(operations[index], operations);
+            if (passive?.Contains(index) != true)
+                total += ExpectedRefund(operations[index], operations);
         return total;
     }
 

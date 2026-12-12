@@ -5,19 +5,20 @@ using GameCardTag = MegaCrit.Sts2.Core.Entities.Cards.CardTag;
 namespace AutoAnthony;
 
 /// <summary>
-/// Only immutable, definition-owned presentation facts. A new run, pool rework or edited definition has a new
+/// Only immutable, definition-owned facts. A new run, pool rework or edited definition has a new
 /// weak key. Live counters, enchantments, keyword adapters and numerical combat previews are never cached here.
 /// </summary>
-internal sealed class ChaosCardPresentationMetadata
+internal sealed class ChaosCardDefinitionMetadata
 {
-    private static readonly ConditionalWeakTable<GeneratedCard, ChaosCardPresentationMetadata> Entries = new();
+    private static readonly ConditionalWeakTable<GeneratedCard, ChaosCardDefinitionMetadata> Entries = new();
     private readonly IReadOnlyList<GeneratorOperation> _operations;
     private IReadOnlySet<string>? _hoverTags;
 
-    internal static ChaosCardPresentationMetadata For(GeneratedCard card) =>
-        Entries.GetValue(card, static definition => new ChaosCardPresentationMetadata(definition));
+    internal static ChaosCardDefinitionMetadata For(GeneratedCard card) =>
+        Entries.GetValue(card, static definition => new ChaosCardDefinitionMetadata(definition));
 
     internal bool GainsBlock { get; }
+    internal bool CanBeGeneratedInCombat { get; }
     internal IReadOnlySet<string> HoverTags
     {
         get
@@ -32,9 +33,10 @@ internal sealed class ChaosCardPresentationMetadata
     internal IReadOnlyList<GameCardTag> BuiltInTags { get; }
     internal IReadOnlyList<GameCardTag> ExternalTags { get; }
 
-    private ChaosCardPresentationMetadata(GeneratedCard card)
+    private ChaosCardDefinitionMetadata(GeneratedCard card)
     {
         _operations = card.Operations;
+        CanBeGeneratedInCombat = !_operations.Any(CardEffectRules.BlocksCombatCardGeneration);
         GainsBlock = card.Operations.Any(operation => operation.Template is "N:B" or "N_BLOCK"
             or "N:BlockEqualAllPoison" or "CL:GainBlockEqualDamage" or "CL:GainBlockEqualCurrent"
             or "CL:GainNextTurnBlockEqualCurrent");

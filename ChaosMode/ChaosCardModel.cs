@@ -18,6 +18,7 @@ using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Models.Orbs;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Saves.Runs;
+using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.ValueProps;
 using System.Runtime.CompilerServices;
 using System.Reflection;
@@ -745,7 +746,12 @@ public abstract partial class ChaosCardModel : CardModel
     public override string PortraitPath => ChaosPortraitCompatibility.ResolvePath(EffectivePortraitDefinition);
     public override string BetaPortraitPath => PortraitPath;
     public override IEnumerable<string> AllPortraitPaths => [PortraitPath];
-    public override bool GainsBlock => ChaosCardPresentationMetadata.For(Generated).GainsBlock;
+    public override bool GainsBlock => ChaosCardDefinitionMetadata.For(Generated).GainsBlock;
+    public override CardMultiplayerConstraint MultiplayerConstraint => this is IMultiplayerChaosCard
+        ? CardMultiplayerConstraint.MultiplayerOnly : base.MultiplayerConstraint;
+    public override bool CanBeGeneratedInCombat =>
+        (this is not IMultiplayerChaosCard || RunManager.Instance.DebugOnlyGetState()?.Players.Count > 1)
+        && ChaosCardDefinitionMetadata.For(Generated).CanBeGeneratedInCombat;
     protected override IEnumerable<IHoverTip> ExtraHoverTips
     {
         get
@@ -802,7 +808,7 @@ public abstract partial class ChaosCardModel : CardModel
     {
         foreach (var tip in FoolHoverTips()) yield return tip;
         var operations = Generated.Operations;
-        var semanticTags = ChaosCardPresentationMetadata.For(Generated).HoverTags;
+        var semanticTags = ChaosCardDefinitionMetadata.For(Generated).HoverTags;
         bool HasTag(string value) => semanticTags.Contains(value);
         bool Template(string value) => operations.Any(operation => operation.Template == value);
         bool TemplateStarts(string value) => operations.Any(operation => operation.Template.StartsWith(value, StringComparison.Ordinal));
@@ -997,7 +1003,7 @@ public abstract partial class ChaosCardModel : CardModel
     {
         get
         {
-            var metadata = ChaosCardPresentationMetadata.For(Generated);
+            var metadata = ChaosCardDefinitionMetadata.For(Generated);
             var tags = DefinitionProfileId is { Length: > 0 } ? metadata.ExternalTags : metadata.BuiltInTags;
             return ComponentKeywordRuntimeApi.HasActiveAdapters(this) ? WithExtensionTags(tags) : tags;
         }
@@ -1194,37 +1200,48 @@ public abstract partial class ChaosCardModel : CardModel
     public override async Task AfterCardPlayedLate(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         await ApplyResolvedPostPlayMove(choiceContext, cardPlay);
-        var operationIndex = Generated.Operations.ToList()
-            .FindIndex(op => op.Template == "NCR:ReturnFromDiscardOnHighCostPlay");
-        if (operationIndex >= 0 && cardPlay.Card.Owner == Owner)
+        // A generated Skill can reach its own return threshold while it is still being played.
+        // Let the engine finish moving it to its result pile before any later return.
+        if (cardPlay.Card.Owner != Owner) return;
+        var pile = Pile?.Type;
+        if (pile is not (PileType.Draw or PileType.Discard or PileType.Exhaust)) return;
+
+        var operations = Generated.Operations;
+        int? skillsPlayed = null;
+        for (var index = 0; index < operations.Count; index++)
         {
-            var operation = Generated.Operations[operationIndex];
-            var thresholdIndex = operation.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
-                                 && (uint)triggerIndex < (uint)operationIndex
-                ? triggerIndex
-                : -1;
-            var threshold = thresholdIndex < 0 ? 2 : OperationAmount(thresholdIndex);
-            if (cardPlay.Resources.EnergyValue >= threshold && Pile?.Type == PileType.Discard)
-                await ChaosOperationExecutor.TryAddToHand(this);
+            switch (operations[index].Template)
+            {
+                case "NCR:ReturnFromDiscardOnHighCostPlay" when pile == PileType.Discard:
+                    if (!MatchesDiscardReturnCost(operations, index, cardPlay.Resources.EnergyValue)) continue;
+                    await ChaosOperationExecutor.TryAddToHand(this);
+                    return;
+                case "R:ReturnAfterSkillsPlayed" when cardPlay.Card.Type == CardType.Skill:
+                    skillsPlayed ??= CombatManager.Instance.History.CardPlaysFinished.Count(entry =>
+                        entry.HappenedThisTurn(CombatState) && entry.CardPlay.Card.Type == CardType.Skill
+                        && entry.CardPlay.Player == Owner);
+                    // Upgrade and legacy save handling is per field, with a two-Skill minimum.
+                    if (skillsPlayed == 0 || skillsPlayed % Math.Max(2, OperationAmount(index)) != 0) continue;
+                    // Match the native overflow behavior: a full hand sends the returning card to Discard.
+                    await CardPileCmd.Add(this, PileType.Hand);
+                    return;
+            }
         }
-        var returnIndices = Generated.Operations.Select((operation, index) => (operation, index))
-            .Where(item => item.operation.Template == "R:ReturnAfterSkillsPlayed")
-            .Select(item => item.index).ToArray();
-        if (returnIndices.Length > 0 && cardPlay.Card.Owner == Owner && cardPlay.Card.Type == CardType.Skill
-            && Pile?.Type != PileType.Hand)
-        {
-            var skills = CombatManager.Instance.History.CardPlaysFinished.Count(entry =>
-                entry.HappenedThisTurn(CombatState) && entry.CardPlay.Card.Type == CardType.Skill
-                && entry.CardPlay.Player == Owner);
-            // A card may legally contain the same field twice. Evaluate each upgraded threshold rather than only
-            // the first occurrence; otherwise upgrading the second visible “3 Skills” field to 2 would still run
-            // the untouched first field at 3. OperationAmount reads the live upgraded DynamicVar/RuntimeSpec.
-            // One Skill would turn the clause into a near-automatic self-return loop. Clamp at runtime as a final
-            // compatibility boundary for already-instantiated cards from old saves; current snapshots are rejected
-            // by CardTemplateValidator and selectively regenerated instead.
-            if (skills > 0 && returnIndices.Any(index => skills % Math.Max(2, OperationAmount(index)) == 0))
-                await ChaosOperationExecutor.TryAddToHand(this);
-        }
+    }
+
+    private bool MatchesDiscardReturnCost(IReadOnlyList<GeneratorOperation> operations, int index, int energyValue)
+    {
+        // Catalog and generated definitions store this dependency as a preceding modifier. Keep
+        // accepting explicitly linked definitions from editors and saves.
+        var thresholdIndex = ChaosOperationExecutor.DependencyPrefix(this, index) is
+            { Template: "NCR:WheneverHighCostCardPlayed" }
+            ? index - 1
+            : operations[index].Parameters.GetValueOrDefault("triggerIndex", -1);
+        if ((uint)thresholdIndex >= (uint)index) return false;
+        var spec = ChaosOperationExecutor.EffectiveRuntimeSpec(this, thresholdIndex);
+        return spec.Trigger is { Kind: "energy_cost_at_least_card_played", ThresholdSlot: { } slot }
+            && ChaosOperationExecutor.TryGetRuntimeSpecValue(this, thresholdIndex, spec, slot, out var threshold)
+            && threshold > 0 && energyValue >= threshold;
     }
 
     public override async Task AfterCardExhausted(PlayerChoiceContext choiceContext, CardModel card,
@@ -1286,6 +1303,22 @@ public abstract partial class ChaosCardModel : CardModel
         if (location.pileType == PileType.Discard
             && Generated.Operations.Any(operation => operation.Template == "F:TransformThisToSadness"))
             location.pileType = PileType.Hand;
+        if (this is IMultiplayerChaosCard && location.pileType == PileType.Discard
+            && Generated.Operations.Select(MultiplayerCardOperations.PassFlag).FirstOrDefault(flag => flag is not null)
+                is { } pass
+            && ChaosOperationExecutor.OtherLivingPlayers(Owner, CombatState) is { Length: > 0 } teammates)
+        {
+            // Native The Ball chooses the owner at the normal end-of-play move, after the instance's stat
+            // growth is resolved. The same instance retains upgrades, enchantments and combat modifiers.
+            location.player = teammates[Owner.RunState.Rng.CombatTargets.NextInt(teammates.Length)];
+            location.pileType = pass switch
+            {
+                MultiplayerCardOperations.PassToDraw => PileType.Draw,
+                MultiplayerCardOperations.PassToHand => PileType.Hand,
+                _ => PileType.Discard
+            };
+            if (location.pileType == PileType.Draw) location.position = CardPilePosition.Random;
+        }
         return location;
     }
 

@@ -83,6 +83,8 @@ public sealed partial class ChaosCompositePower : PowerModel
     private sealed class TriggerIndex
     {
         internal readonly Dictionary<string, List<int>> Events = new(StringComparer.Ordinal);
+        internal Dictionary<string, List<int>>? PartyEvents;
+        internal HashSet<int>? PartyRewardTriggers;
         internal readonly Dictionary<string, int> Rules = new(StringComparer.Ordinal);
         internal readonly List<(int Modifier, int Trigger)> AttackDamageMultipliers = [];
     }
@@ -256,10 +258,11 @@ public sealed partial class ChaosCompositePower : PowerModel
         state.Add(_rollingDamageGrowth.Length);
         state.AddRange(_rollingDamageGrowth);
         state.Add(_activationRootIndex);
-          state.Add(Flag(FoolFirstArrowDislodged));
-          state.Add(Flag(FoolAllMelodiesTriggered));
-          state.Add(ConsumedFoolDeathTriggers.Length);
-          state.AddRange(ConsumedFoolDeathTriggers);
+        state.Add(Flag(FoolFirstArrowDislodged));
+        state.Add(PaidFoolMelodyCompletions.Length);
+        state.AddRange(PaidFoolMelodyCompletions);
+        state.Add(ConsumedFoolDeathTriggers.Length);
+        state.AddRange(ConsumedFoolDeathTriggers);
         return state.ToArray();
     }
 
@@ -652,7 +655,10 @@ public sealed partial class ChaosCompositePower : PowerModel
 
     public override Task AfterApplied(Creature? applier, CardModel? cardSource)
     {
-        FoolAllMelodiesTriggered = Owner.Player is { } melodyOwner && MelodyCmd.MelodiesThisTurn(melodyOwner) == 3;
+        if (HasTrigger("all_melodies_gained") && Owner.Player is { } melodyOwner
+            && MelodyCmd.AllMelodiesCompletion(melodyOwner) is { } completion
+            && !PaidFoolMelodyCompletions.Contains(completion))
+            PaidFoolMelodyCompletions = [.. PaidFoolMelodyCompletions, completion];
         // Keep the exact applying instance, including generated copies with no DeckVersion and Powers which
         // leave every ordinary pile. Slot/definition equality cannot distinguish two identical combat copies.
         if (cardSource is ChaosCardModel sourceCard) SourceCombatCard = sourceCard;
@@ -668,7 +674,7 @@ public sealed partial class ChaosCompositePower : PowerModel
         {
             ResetOwnerTurnCounters();
             FoolFirstArrowDislodged = false;
-            FoolAllMelodiesTriggered = false;
+            PaidFoolMelodyCompletions = [];
         }
         return Task.CompletedTask;
     }
@@ -767,7 +773,8 @@ public sealed partial class ChaosCompositePower : PowerModel
                 "next_turns_start" => _remainingTurnTriggers > 0,
                 "turns_elapsed" => _delayedTurns > 0,
                 "next_attack" or "next_attacks_this_turn" => NextAttackTriggerAvailable,
-                "next_non_minion_enemy_death_this_turn" => !ConsumedFoolDeathTriggers.Contains(index),
+                "next_non_minion_enemy_death_this_turn" or "next_shot_kills" =>
+                    !ConsumedFoolDeathTriggers.Contains(index),
                 _ => true
             };
             if (live) return true;
@@ -777,13 +784,20 @@ public sealed partial class ChaosCompositePower : PowerModel
 
     public override async Task AfterCardExhausted(PlayerChoiceContext choiceContext, CardModel card, bool causedByEthereal)
     {
-        if (card.Owner != Owner.Player) return;
-        await FireTriggers("card_exhausted", choiceContext, eventCard: card);
+        if (card.Owner == Owner.Player)
+            await FireTriggers("card_exhausted", choiceContext, eventCard: card);
+        else if (card.Owner.Creature.Side == Owner.Side)
+            await FirePartyTriggers("card_exhausted", choiceContext, card);
     }
 
     public override async Task AfterCardDrawn(PlayerChoiceContext choiceContext, CardModel card, bool fromHandDraw)
     {
-        if (card.Owner != Owner.Player) return;
+        if (card.Owner != Owner.Player)
+        {
+            if (card.Owner.Creature.Side == Owner.Side)
+                await FirePartyTriggers("card_drawn", choiceContext, card);
+            return;
+        }
         var cardsTrigger = FindOperationIndex(Definition.Card.Operations,
             operation => operation.Template == "CL:EveryCardsDrawn");
         if (cardsTrigger >= 0)
@@ -814,7 +828,21 @@ public sealed partial class ChaosCompositePower : PowerModel
 
     public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
-        if (cardPlay.Card.Owner != Owner.Player) return;
+        if (cardPlay.Player != Owner.Player)
+        {
+            if (cardPlay.Player.Creature.Side == Owner.Side
+                && IndexedTriggers().PartyEvents is not null)
+            {
+                await FirePartyTriggers("card_played", choiceContext, cardPlay.Card, cardPlay);
+                if (cardPlay.Card.Type == CardType.Attack)
+                    await FirePartyTriggers("attack_played", choiceContext, cardPlay.Card, cardPlay);
+                if (cardPlay.Card.Type == CardType.Skill)
+                    await FirePartyTriggers("skill_played", choiceContext, cardPlay.Card, cardPlay);
+            }
+            return;
+        }
+        if (_nextFoolShotSource == cardPlay.Card)
+            await ConsumeFoolNextShot(choiceContext);
         if (IgnoreArmingCardPlay)
         {
             IgnoreArmingCardPlay = false;
@@ -1321,6 +1349,9 @@ public sealed partial class ChaosCompositePower : PowerModel
             if (operation.Template == "M:TriggeredAttackDamagePercent"
                 && operation.Parameters.TryGetValue("triggerIndex", out var parent) && parent >= 0 && parent < slot)
                 index.AttackDamageMultipliers.Add((slot, parent));
+            if (MultiplayerCardOperations.Has(operation, MultiplayerCardOperations.PartyRewards)
+                && operation.Parameters.TryGetValue("triggerIndex", out var rewardTrigger))
+                (index.PartyRewardTriggers ??= []).Add(rewardTrigger);
             if (operation.Scope is not (OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger)
                 || TriggerKind(operation) is not { } kind
                 // These listeners belong to the card in the Exhaust pile, never to the Power it installed.
@@ -1328,6 +1359,12 @@ public sealed partial class ChaosCompositePower : PowerModel
             if (!index.Events.TryGetValue(kind, out var matching))
                 index.Events.Add(kind, matching = []);
             matching.Add(slot);
+            if (MultiplayerCardOperations.Has(operation, MultiplayerCardOperations.PartyEvents))
+            {
+                var events = index.PartyEvents ??= new(StringComparer.Ordinal);
+                if (!events.TryGetValue(kind, out var partyMatching)) events.Add(kind, partyMatching = []);
+                partyMatching.Add(slot);
+            }
         }
         return _triggerIndex = index;
     }
@@ -1510,6 +1547,12 @@ public sealed partial class ChaosCompositePower : PowerModel
             await FireTriggerAt(index, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount);
     }
 
+    private Task FirePartyTriggers(string kind, PlayerChoiceContext choiceContext, CardModel card,
+        CardPlay? sourcePlay = null) =>
+        IndexedTriggers().PartyEvents?.GetValueOrDefault(kind) is { } triggers
+            ? FireTriggerIndices(triggers, choiceContext, sourcePlay, card)
+            : Task.CompletedTask;
+
     internal Task FireExternalTriggerAsync(string kind, PlayerChoiceContext choiceContext,
         CardPlay? sourcePlay = null, CardModel? eventCard = null, Creature? eventCreature = null,
         decimal eventAmount = 0)
@@ -1543,6 +1586,9 @@ public sealed partial class ChaosCompositePower : PowerModel
             Flash();
             ChaosDiagnostics.TraceTrigger("composite", Slot, operation);
             await ChaosOperationExecutor.ExecuteTriggered(this, index, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount);
+            if (IndexedTriggers().PartyRewardTriggers?.Contains(index) == true)
+                await ChaosOperationExecutor.ShareTriggeredRewards(this, index, choiceContext, sourcePlay,
+                    eventCard, eventCreature, eventAmount);
         }
         finally
         {

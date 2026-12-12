@@ -1117,6 +1117,7 @@ internal static class ChaosModelDbReadyPatch
 {
     private static void Postfix()
     {
+        QuickSlSaveTransport.Install();
         // Library preview is deterministic and independent of the selected run modes.
         using var generationMode = ChaosModSettings.OverrideGenerationMode(false);
         try
@@ -1815,7 +1816,7 @@ internal static class CharacterPoolPatchRouting
     private static readonly object PoolCacheGate = new();
     private static readonly Dictionary<GeneratedCharacter, CardModel[]> StartingDeckCache = [];
     private static readonly Dictionary<(GeneratedCharacter Character, bool ReplaceStartingCards,
-        bool PreserveOriginalCards), CardModel[]> PoolContentsCache = [];
+        bool PreserveOriginalCards, bool IncludeMultiplayer), CardModel[]> PoolContentsCache = [];
 
     internal static bool ReplacePool<TPool>(ref CardPoolModel result) where TPool : CardPoolModel
     {
@@ -1844,9 +1845,9 @@ internal static class CharacterPoolPatchRouting
     }
 
     internal static CardModel[] CachedPoolContents(GeneratedCharacter character,
-        bool replaceStartingCards, bool preserveOriginalCards, Func<CardModel[]> factory)
+        bool replaceStartingCards, bool preserveOriginalCards, bool includeMultiplayer, Func<CardModel[]> factory)
     {
-        var key = (character, replaceStartingCards, preserveOriginalCards);
+        var key = (character, replaceStartingCards, preserveOriginalCards, includeMultiplayer);
         lock (PoolCacheGate)
         {
             if (PoolContentsCache.TryGetValue(key, out var cached)) return cached;
@@ -1975,13 +1976,14 @@ internal static class ColorlessPoolContentsPatch
     private static bool Prefix(CardPoolModel __instance, ref IEnumerable<CardModel> __result)
     {
         if (!ChaosRunDefinitions.IsRunActive) return true;
+        var includeMultiplayer = RunManager.Instance.DebugOnlyGetState()?.Players.Count > 1;
         if (__instance is ColorlessCardPool)
         {
             var preserveOriginalCards = ChaosRunDefinitions.ActivePreserveOriginalCards;
             __result = CharacterPoolPatchRouting.CachedPoolContents(GeneratedCharacter.Colorless,
-                replaceStartingCards: true, preserveOriginalCards, () =>
+                replaceStartingCards: true, preserveOriginalCards, includeMultiplayer, () =>
                 {
-                    var generatedColorless = ChaosCardRegistry.ColorlessTypes
+                    var generatedColorless = VisibleTypes(GeneratedCharacter.Colorless, includeMultiplayer)
                         .Select(type => ModelDb.GetById<CardModel>(ModelDb.GetId(type)));
                     return preserveOriginalCards
                         ? generatedColorless.Concat(
@@ -2007,12 +2009,12 @@ internal static class ColorlessPoolContentsPatch
         var replaceStartingCards = ChaosRunDefinitions.ActiveReplaceStartingCards;
         var preserveOriginalCardsForCharacter = ChaosRunDefinitions.ActivePreserveOriginalCards;
         __result = CharacterPoolPatchRouting.CachedPoolContents(character.Value, replaceStartingCards,
-            preserveOriginalCardsForCharacter, () =>
+            preserveOriginalCardsForCharacter, includeMultiplayer, () =>
             {
                 var firstGeneratedSlot = replaceStartingCards
                     ? 0
                     : ChaosRunDefinitions.BasicCountFor(character.Value);
-                var generated = ChaosCardRegistry.TypesFor(character.Value).Skip(firstGeneratedSlot)
+                var generated = VisibleTypes(character.Value, includeMultiplayer).Skip(firstGeneratedSlot)
                     .Select(type => ModelDb.GetById<CardModel>(ModelDb.GetId(type)))
                     // Preserving the original non-Basic pool is a replacement policy for Ancients, not an additive one:
                     // character rewards and Ancient relics use the two vanilla Ancients, while generated Ancient slots
@@ -2028,6 +2030,10 @@ internal static class ColorlessPoolContentsPatch
             });
         return false;
     }
+
+    private static IEnumerable<Type> VisibleTypes(GeneratedCharacter character, bool includeMultiplayer) =>
+        includeMultiplayer ? ChaosCardRegistry.TypesFor(character)
+            : ChaosCardRegistry.TypesFor(character).Take(ChaosRunDefinitions.CountFor(character));
 
     private static IEnumerable<CardModel> OriginalBasicCards(GeneratedCharacter character) => (character switch
         {

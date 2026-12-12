@@ -509,7 +509,8 @@ public sealed partial class ComponentAssemblyGenerator
         // one-cost “next turn: gain 5 Block”. Reject and reassemble so the linked effect is sampled normally.
         if (CardEffectRules.TriggerNeedsLinkedEffect(operations[^1]))
             continue;
-        if (!HasValidOperationAssembly(operations))
+        if (!HasValidOperationAssembly(operations)
+            || PassiveCardEffects.Classify(operations)?.IsLegal == false)
             continue;
 
         // A Channel line is not always one ordinary effect line: two Orbs consume roughly two line budgets, and
@@ -792,7 +793,8 @@ public sealed partial class ComponentAssemblyGenerator
         }
         AuditAssembly(operations, "11_validated");
         if (TryFinalizeUniqueCard(card, ref duplicateFailures, accept, out var finalized,
-                skipVariableXBudget: exactNativeEffectAssembly && !SpecialXCardConverter.IsSpecial(card)))
+                skipVariableXBudget: exactNativeEffectAssembly && !SpecialXCardConverter.IsSpecial(card),
+                fixedEffectiveCost: finalValidatedEffectiveCost))
             return finalized;
         }
         return null;
@@ -831,7 +833,7 @@ public sealed partial class ComponentAssemblyGenerator
 
     private bool TryFinalizeUniqueCard(GeneratedCard card, ref int duplicateFailures,
         Func<GeneratedCard, bool>? accept,
-        out GeneratedCard finalized, bool skipVariableXBudget = false)
+        out GeneratedCard finalized, bool skipVariableXBudget = false, double? fixedEffectiveCost = null)
     {
         if (card.Operations.Select(ComponentPolicy.PoolUniqueKey)
             .Any(key => key is not null && _usedPoolUniqueComponents?.Contains(key) == true))
@@ -843,7 +845,15 @@ public sealed partial class ComponentAssemblyGenerator
         {
             Tags = GeneratedCardTagPolicy.NormalizeOperationDerivedTags(card.Tags, card.Operations)
         };
-        if (!skipVariableXBudget
+        var passive = PassiveCardEffects.Classify(card.Operations);
+        var variableX = VariableXCardBalance.IsVariableX(card);
+        if (passive is { IsLegal: false }
+            || passive is not null && !variableX && !HasActiveBudgetShare(card, passive, fixedEffectiveCost))
+        {
+            finalized = null!;
+            return false;
+        }
+        if (variableX && (!skipVariableXBudget || passive is not null)
             && !VariableXCardBalance.IsWithinGenerationEnvelope(card, _balancedValues))
         {
             finalized = null!;
@@ -924,6 +934,19 @@ public sealed partial class ComponentAssemblyGenerator
                 _usedPoolUniqueComponents.Add(uniqueKey);
         finalized = completed;
         return true;
+    }
+
+    private bool HasActiveBudgetShare(GeneratedCard card, PassiveCardEffects passive, double? fixedEffectiveCost)
+    {
+        var effectiveCost = fixedEffectiveCost ?? ResourceEconomyModel.BudgetEffectiveCost(
+            card.Tags.Contains(CardTag.Sly)
+                ? SlyKeywordTuning.ValidationTemplateCost(card.Cost, card.StarCost, card.HasStarCostX,
+                    card.Rarity, card.Type, card.Tags, card.Operations)
+                : card.Cost,
+            card.StarCost, false, false, card.Operations, passive);
+        return EffectBalanceModel.EstimateActivePassiveValue(card.Operations, passive, effectiveCost,
+            card.Cost > 0 || card.StarCost > 0, card.Type, card.Tags, card.Rarity,
+            _unlockComponentRoles ? null : _character, card.Cost).MeetsActiveShare;
     }
 
     private bool HasPoolIdentity(string exactKey, string templateKey) =>
@@ -1100,7 +1123,7 @@ public sealed partial class ComponentAssemblyGenerator
             StarCost: 1);
     }
 
-    private GeneratedCard ApplyNumericRandomization(GeneratedCard card)
+    internal GeneratedCard ApplyNumericRandomization(GeneratedCard card)
     {
         var operations = card.Operations.ToArray();
         var cardSignature = string.Join('|', operations.Select(operation =>
@@ -2031,7 +2054,10 @@ public sealed partial class ComponentAssemblyGenerator
         // NaN denotes an ordinary X-cost shell. A fixed card whose refunds push effective cost below zero is not
         // unbounded: it still consumes a draw and must fit the zero-cost envelope (and normally needs downsides).
         if (double.IsNaN(effectiveCost)) return true;
-        var distinctRewards = EffectBalanceModel.PositiveRewardFieldCount(operations.ToArray(),
+        var initial = operations.ToArray();
+        var passive = PassiveCardEffects.Classify(initial);
+        if (passive?.IsLegal == false) return false;
+        var distinctRewards = EffectBalanceModel.PositiveRewardFieldCount(initial,
             hasPrintedResourceCost, cardType, tags);
         var fixedKeywordValue = EffectBalanceModel.EstimatedPositiveKeywordValue(tags);
         if (distinctRewards == 0 && fixedKeywordValue <= 0d) return true;
@@ -2039,10 +2065,10 @@ public sealed partial class ComponentAssemblyGenerator
         // Retain and every other fixed reward consume the same shared whole-card budget.
         var budgetRewardFields = Math.Max(1, distinctRewards);
 
-        var downsidePercent = CardEffectRules.NegativeEffectCompensationPercent(operations.ToArray(), tags,
+        var downsidePercent = CardEffectRules.NegativeEffectCompensationPercent(initial, tags,
             hasPrintedResourceCost, cardType, ultimateChaos ? null : character);
-        var downsideFlatValue = NegativeEffectTuning.TotalLinearCompensationValue(operations.ToArray(), rarity);
-        var powerFactor = PowerOneShotBudgetFactor(operations.ToArray(), cardType);
+        var downsideFlatValue = NegativeEffectTuning.TotalLinearCompensationValue(initial, rarity);
+        var powerFactor = PowerOneShotBudgetFactor(initial, cardType);
         var (minimum, maximum) = WholeCardBudgetBounds(rarity, effectiveCost, budgetRewardFields,
             powerFactor: powerFactor, balancedValues: balancedValues, character: character);
         // Adaptive Strike's free discard copy is not an independent fixed-value rider: it schedules a later free
@@ -2060,19 +2086,40 @@ public sealed partial class ComponentAssemblyGenerator
         {
             if (baseEnergyCost is { } cost
                 && !CardEffectRules.ClampNumericSelfCostReductionAmounts(cost, operations)) return false;
-            var positive = EffectBalanceModel.EstimatedPositiveCardValue(operations.ToArray(),
-                hasPrintedResourceCost, cardType, tags, baseEnergyCost);
-            var actual = EffectBalanceModel.EstimatedNetCardValue(operations.ToArray(),
+            var current = operations.ToArray();
+            var value = EffectBalanceModel.EstimateActivePassiveValue(current, passive, effectiveCost,
                 hasPrintedResourceCost, cardType, tags, rarity, ultimateChaos ? null : character, baseEnergyCost);
+            var actual = value.Total;
+            if (!value.HasActivePayload) return false;
+            if (!value.MeetsActiveShare)
+            {
+                // Raise on-play value when it fits. Otherwise spend a smaller part of the envelope on the rider.
+                var desired = skipUpperBound ? Math.Max(minimum, actual) : Math.Clamp(actual, minimum, maximum);
+                var activeTarget = desired * PassiveCardEffects.MinimumActiveShare;
+                if (activeTarget > value.Active && actual + activeTarget - value.Active <= maximum
+                    && ScaleWholeCardNumericRewardsCore(operations,
+                        Math.Clamp(activeTarget / Math.Max(1d, value.Active), 1d, 4d), true,
+                        character, ultimateChaos, index => !passive!.Contains(index)))
+                    continue;
+                var allowedPassive = Math.Max(0d, value.Active) * (1d / PassiveCardEffects.MinimumActiveShare - 1d);
+                if (!ScaleWholeCardNumericRewardsCore(operations,
+                        Math.Clamp(allowedPassive / value.Passive, 0.20d, 1d), false, character, ultimateChaos,
+                        index => passive!.Contains(index)))
+                    return false;
+                continue;
+            }
             // The curse-in-status-slot Easter egg deliberately creates exceptional outliers. It still has to clear
             // the ordinary rarity/cost floor, but its authored extra lines, cost discount and 1.75x numeric boost
             // must not be normalized back down by the ordinary whole-card ceiling.
             if (actual >= minimum && (skipUpperBound || actual <= maximum)) return true;
             var targetNet = actual < minimum ? minimum * 1.01d : maximum * 0.99d;
             var target = targetNet * Math.Max(100, downsidePercent) / 100d + downsideFlatValue;
-            var scalableValue = Math.Max(1d, positive - fixedKeywordValue);
-            var remainingTarget = Math.Max(0d, target - fixedKeywordValue);
-            var scale = Math.Clamp(remainingTarget / scalableValue, 0.20d, 4d);
+            var positive = EffectBalanceModel.EstimatedPositiveCardValue(current,
+                hasPrintedResourceCost, cardType, tags, baseEnergyCost);
+            var scale = passive is null
+                ? (target - fixedKeywordValue) / Math.Max(1d, positive - fixedKeywordValue)
+                : 1d + (targetNet - actual) / Math.Max(1d, actual + downsideFlatValue - fixedKeywordValue);
+            scale = Math.Clamp(scale, 0.20d, 4d);
             var changed = ScaleWholeCardNumericRewards(operations, scale, actual < minimum,
                 character, ultimateChaos);
             if (!changed)
@@ -2084,9 +2131,10 @@ public sealed partial class ComponentAssemblyGenerator
             }
         }
 
-        var finalValue = EffectBalanceModel.EstimatedNetCardValue(operations.ToArray(),
+        var finalValue = EffectBalanceModel.EstimateActivePassiveValue(operations.ToArray(), passive, effectiveCost,
             hasPrintedResourceCost, cardType, tags, rarity, ultimateChaos ? null : character, baseEnergyCost);
-        return finalValue >= minimum && (skipUpperBound || finalValue <= maximum);
+        return finalValue.MeetsActiveShare && finalValue.Total >= minimum
+            && (skipUpperBound || finalValue.Total <= maximum);
     }
 
     /// <summary>Non-mutating final invariant for post-envelope adjustments.</summary>
@@ -2096,6 +2144,8 @@ public sealed partial class ComponentAssemblyGenerator
         GeneratedCharacter character, bool ultimateChaos, bool skipUpperBound = false, int? baseEnergyCost = null)
     {
         if (double.IsNaN(effectiveCost)) return true;
+        var passive = PassiveCardEffects.Classify(operations);
+        if (passive?.IsLegal == false) return false;
         var distinctRewards = EffectBalanceModel.PositiveRewardFieldCount(operations,
             hasPrintedResourceCost, cardType, tags);
         var fixedKeywordValue = EffectBalanceModel.EstimatedPositiveKeywordValue(tags);
@@ -2111,9 +2161,9 @@ public sealed partial class ComponentAssemblyGenerator
             minimum = CopyThisCardValuation.BlendWithZeroCostEnvelope(minimum, zeroCostBounds.Minimum);
             maximum = CopyThisCardValuation.BlendWithZeroCostEnvelope(maximum, zeroCostBounds.Maximum);
         }
-        var actual = EffectBalanceModel.EstimatedNetCardValue(operations,
+        var actual = EffectBalanceModel.EstimateActivePassiveValue(operations, passive, effectiveCost,
             hasPrintedResourceCost, cardType, tags, rarity, ultimateChaos ? null : character, baseEnergyCost);
-        return actual >= minimum && (skipUpperBound || actual <= maximum);
+        return actual.MeetsActiveShare && actual.Total >= minimum && (skipUpperBound || actual.Total <= maximum);
     }
 
     internal static (double Minimum, double Maximum) WholeCardBudgetBounds(GeneratedRarity rarity,
@@ -2219,9 +2269,10 @@ public sealed partial class ComponentAssemblyGenerator
             minimum = CopyThisCardValuation.BlendWithZeroCostEnvelope(minimum, zeroCostMinimum);
         }
 
-        return EffectBalanceModel.EstimatedNetCardValue(operations, hasPrintedResourceCost, cardType, tags,
-                   rarity, ultimateChaos ? null : character, baseEnergyCost)
-            >= minimum;
+        var passive = PassiveCardEffects.Classify(operations);
+        var value = EffectBalanceModel.EstimateActivePassiveValue(operations, passive, effectiveCost,
+            hasPrintedResourceCost, cardType, tags, rarity, ultimateChaos ? null : character, baseEnergyCost);
+        return passive?.IsLegal != false && value.MeetsActiveShare && value.Total >= minimum;
     }
 
     /// <summary>
@@ -2256,12 +2307,13 @@ public sealed partial class ComponentAssemblyGenerator
         ScaleWholeCardNumericRewardsCore(operations, scale, increasing, character, ultimateChaos);
 
     private static bool ScaleWholeCardNumericRewardsCore(IList<GeneratorOperation> operations, double scale,
-        bool increasing, GeneratedCharacter character, bool ultimateChaos)
+        bool increasing, GeneratedCharacter character, bool ultimateChaos, Func<int, bool>? select = null)
     {
         var changed = false;
         List<(int Index, ComponentAtom Atom, string SlotId, int SlotIndex, int Current)>? roundedSteps = null;
         for (var operationIndex = 0; operationIndex < operations.Count; operationIndex++)
         {
+            if (select is not null && !select(operationIndex)) continue;
             var operation = operations[operationIndex];
             if (!IsPositiveCardBudgetOperation(operation)) continue;
             var atom = new ComponentAtom(operation.Template, operation.Scope, operation.ChineseText,
@@ -3122,7 +3174,7 @@ public sealed partial class ComponentAssemblyGenerator
         // Fatal does not preserve a meaningful selected enemy: that enemy is already dead when the payoff runs.
         // Random-enemy and all-enemy payoffs remain valid because they resolve a fresh target themselves.
         if (previous.LastOrDefault() is { } fatalPrior
-            && CardEffectRules.IsFatalCondition(fatalPrior)
+            && CardEffectRules.ReferencesDefeatedEnemy(fatalPrior)
             && CardEffectRules.TriggerNeedsLinkedEffect(fatalPrior)
             && CardEffectRules.RequiresSingleEnemyTarget(atom)
             && !CardEffectRules.UsesExplicitRandomEnemyTarget(atom))
@@ -3711,7 +3763,7 @@ public sealed partial class ComponentAssemblyGenerator
             EffectSelectionTuning.RestrictedRunGrowthAnchorWeight(family, type, previous, _character,
                 _unlockComponentRoles));
         adjusted = PercentWeight.Apply(adjusted,
-            EffectSelectionTuning.NativeExhaustReplayCompanionWeight(family, previous));
+            EffectSelectionTuning.NativeCompanionWeight(family, previous));
         adjusted = PercentWeight.Apply(adjusted,
             EffectSelectionTuning.RunBlockGrowthCompanionWeight(family, previous));
         adjusted = PercentWeight.Apply(adjusted,
@@ -5141,6 +5193,12 @@ public static class CardEffectRules
             or "A:ProxyAtomic_Royalties" or "I:AddCardReward"
             or "D:IncreaseThisCardBlockRun" or "NCR:IncreaseThisCardDamageRun";
 
+    // Combat-only Osty healing follows Spur, which is eligible for native combat generation.
+    internal static bool BlocksCombatCardGeneration(GeneratorOperation operation) =>
+        IsRestrictedEffect(operation)
+        || operation.Template == "A:ProxyAtomic_ForbiddenGrimoire"
+        || OperationRuntimeSpecCompiler.GetOrCompile(operation).Opcode is "heal" or "gain_max_hp";
+
     private static bool IsRestrictedRuntimeSpec(OperationRuntimeSpec spec) =>
         spec.Flags.Contains(ComponentSemanticFlags.Restricted)
         // Older snapshots already identify the 99-stack variant, but lack its newly added general policy flag.
@@ -5730,8 +5788,7 @@ public static class CardEffectRules
     }
 
     /// <summary>
-    /// A Fatal trigger resolves after its selected enemy has died. It may therefore perform an untargeted action
-    /// or choose a fresh random enemy, but it cannot reuse the dead card target for a selected-enemy payoff.
+    /// A kill trigger may choose a fresh target, but the defeated enemy cannot receive the payoff.
     /// </summary>
     public static bool HasNoFatalSelectedEnemyPayoffs(IReadOnlyList<GeneratorOperation> operations)
     {
@@ -5740,7 +5797,7 @@ public static class CardEffectRules
             var effect = operations[index];
             if (!effect.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
                 || triggerIndex < 0 || triggerIndex >= index
-                || !IsFatalCondition(operations[triggerIndex]))
+                || !ReferencesDefeatedEnemy(operations[triggerIndex]))
                 continue;
             if (RequiresSingleEnemyTarget(effect) && !UsesExplicitRandomEnemyTarget(effect))
                 return false;
@@ -6614,7 +6671,10 @@ public static class CardEffectRules
         return false;
     }
 
-    private static bool RequiresPreexistingLivingOsty(GeneratorOperation operation) => operation.Template is
+    private static bool RequiresPreexistingLivingOsty(GeneratorOperation operation) =>
+        RequiresPreexistingLivingOsty(operation.Template);
+
+    internal static bool RequiresPreexistingLivingOsty(string template) => template is
         "T:ProxyDamage_Atomic_Poke"
         or "NCR:OstyDamage" or "NCR:OstyAllDamage"
         or "NCR:OstyMaxHpBonusDamage" or "NCR:OstyCurrentHpBonusDamage"
@@ -6869,6 +6929,12 @@ public static class CardEffectRules
 
     public static bool IsFatalCondition(GeneratorOperation operation) =>
         OperationRuntimeSpecCompiler.GetOrCompile(operation).Condition?.Kind == "fatal";
+
+    internal static bool ReferencesDefeatedEnemy(GeneratorOperation operation)
+    {
+        var spec = OperationRuntimeSpecCompiler.GetOrCompile(operation);
+        return spec.Condition?.Kind == "fatal" || spec.Trigger?.Kind == "next_shot_kills";
+    }
 
     public static bool UsesX(ComponentAtom atom) => UsesX(RuntimeSpec(atom));
 

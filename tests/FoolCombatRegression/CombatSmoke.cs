@@ -21,7 +21,9 @@ using MegaCrit.Sts2.Core.Models.Enchantments;
 using MegaCrit.Sts2.Core.Models.Orbs;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
@@ -69,14 +71,7 @@ public static partial class CombatSmoke
         var atom = Catalog.Atoms.FirstOrDefault(atom => atom.Template == template)
             ?? Enum.GetValues<GeneratedCharacter>().SelectMany(character => CharacterComponentCatalogs.Get(character).Atoms)
                 .FirstOrDefault(atom => atom.Template == template);
-        GeneratorOperation operation;
-        if (atom is not null)
-        {
-            if (melodyMask is { } mask) atom = FoolMelodySubset.WithMask(atom, mask);
-            operation = new(template, atom.Scope, atom.ChineseText, new Dictionary<string, int>(),
-                RequiresSingleTarget: atom.RequiresSingleTarget, RuntimeSpec: atom.RuntimeSpec, LocalizedText: atom.LocalizedText);
-        }
-        else
+        if (atom is null)
         {
             var (text, scope) = template switch
             {
@@ -84,13 +79,21 @@ public static partial class CombatSmoke
                 "F:CreateTheShot" => ("将一张全力射击加入手牌。其基础伤害为刚才消耗的牌数量的10倍。", OperationScope.NonTargeted),
                 "F:NextCardFree" => ("你接下来打出的1张牌耗能为0[E]。", OperationScope.NonTargeted),
                 "F:IfKi" => ("如果你拥有叽旋律，", OperationScope.ConditionalTrigger),
+                "F:UntilNonMinionDies" => ("在本回合中，下次有非爪牙敌人死亡时，", OperationScope.ConditionalTrigger),
                 "F:MelodyReplay" => ("本回合你打出的下1张“哇”、“啾”或“叽”牌会被额外打出一次。", OperationScope.NonTargeted),
+                "F:ReplayWahCho" => ("本回合你打出的下1张“哇”或“啾”牌会被额外打出一次。", OperationScope.NonTargeted),
+                "F:UpgradeRandomHand" => ("升级手牌中的1张随机牌。", OperationScope.NonTargeted),
                 _ => throw new InvalidOperationException("Missing test component: " + template)
             };
             var localized = (OperationLocalizedText?)AccessTools.Method(typeof(ChaosCardModel).Assembly
                 .GetType("ChaosCardGenerator.FoolComponentDefinitions", true), "Localized").Invoke(null, [template]);
-            operation = new(template, scope, text, new Dictionary<string, int>(), LocalizedText: localized);
+            atom = new ComponentAtom(template, scope, text, false, CardReferenceRequirement.None) { LocalizedText = localized };
         }
+        // Legacy per-turn replays also carry a melody slot, even though only persistent replays
+        // are offered by the current catalog. Apply the same selection to both kinds of fixture.
+        if (melodyMask is { } mask) atom = FoolMelodySubset.WithMask(atom, mask);
+        var operation = new GeneratorOperation(template, atom.Scope, atom.ChineseText, new Dictionary<string, int>(),
+            RequiresSingleTarget: atom.RequiresSingleTarget, RuntimeSpec: atom.RuntimeSpec, LocalizedText: atom.LocalizedText);
         var spec = OperationRuntimeSpecCompiler.GetOrCompile(operation);
         if (amount is not null)
         {
@@ -151,6 +154,39 @@ public static partial class CombatSmoke
             [Context, _owner, 1, CardPilePosition.Top, false])!).WaitAsync(TimeSpan.FromSeconds(20));
         Check(marked.Pile?.Type == PileType.Exhaust && !marked.ExhaustOnNextPlay,
             "ordinary draw-pile autoplay preserves and consumes an existing Exhaust-on-next-play mark");
+    }
+
+    private static async Task CheckCheapestAutoplay()
+    {
+        var combat = _owner.Creature.CombatState!;
+        var bane = combat.CreateCard<AscendersBane>(_owner);
+        var defend = combat.CreateCard<DefendFool>(_owner);
+        var whirlwind = combat.CreateCard<Whirlwind>(_owner);
+        foreach (var candidate in new CardModel[] { bane, defend, whirlwind })
+            await CardPileCmd.AddGeneratedCardToCombat(candidate, PileType.Hand, _owner);
+        var creator = await Card([Op("F:CreateJoy", 1)]);
+        creator.EnergyCost.SetUntilPlayed(0);
+        await Play(await Card([Op("A:turnEnd"), Op("F:PlayCheapest", 2, 0)], type: GeneratedCardType.Power));
+        var power = _owner.Creature.GetPower<ChaosCompositePower>()!;
+        var history = CombatManager.Instance.History;
+        history.Clear();
+
+        await power.AfterAutoPostPlayPhaseEntered(Context, _owner);
+        var played = history.CardPlaysFinished.Select(entry => entry.CardPlay.Card).ToArray();
+        Check(played.Length == 2 && played[0] == creator && played[1] is Joy,
+            "cheapest autoplay uses current costs and rechecks the hand after creating a cheaper card");
+        Check(bane.Pile?.Type == PileType.Hand && defend.Pile?.Type == PileType.Hand
+              && whirlwind.Pile?.Type == PileType.Hand,
+            "Ascender's Bane stays in hand and X-cost ranks behind fixed costs");
+
+        // Joy can reshuffle and draw the Skill that created it.
+        var hand = PileType.Hand.GetPile(_owner);
+        await CardPileCmd.RemoveFromCombat(hand.Cards.Where(candidate => candidate != bane).ToArray(), skipVisuals: true);
+        Check(hand.Cards.SequenceEqual(new CardModel[] { bane }), "only Ascender's Bane remains in the hand");
+        history.Clear();
+        await power.AfterAutoPostPlayPhaseEntered(Context, _owner);
+        Check(!history.CardPlaysFinished.Any() && bane.Pile?.Type == PileType.Hand,
+            "cheapest autoplay leaves a hand of only Unplayable cards untouched");
     }
 
     private static async Task CheckNestedAttackOrdinals(SceneTree tree)
@@ -543,10 +579,66 @@ public static partial class CombatSmoke
                         || description.Contains("Shoot", StringComparison.OrdinalIgnoreCase),
                         "Generated Shoot card describes its shot: " + created.Id + " " + description);
                 }
-                await CardPileCmd.RemoveFromCombat(added, skipVisuals: true);
+                await CardPileCmd.RemoveFromCombat(added);
             }
         }
     }
+    private static async Task CheckGeneratedChoices(SceneTree tree)
+    {
+        var hand = PileType.Hand.GetPile(_owner);
+        var chooser = await Card([Op("I:ProxyAtomic_Quasar", 4)]);
+        chooser.ApplyFreeformDefinition(chooser.Generated with { Upgrade = new CardUpgradePlan(1,
+            [new(CardUpgradeKind.IncreaseNumber, 0, 2, ValueSlotId: "choices")], "", [], "") });
+        CardCmd.Upgrade(chooser);
+        Check(chooser.GetDescriptionForPile(PileType.Hand).Contains('6'), "upgraded card advertises six choices");
+
+        var playing = CardCmd.AutoPlay(new BlockingPlayerChoiceContext(), chooser, null);
+        for (var frame = 0; frame < 120 && NOverlayStack.Instance?.Peek() is not NSimpleCardSelectScreen
+             && !playing.IsCompleted; frame++)
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        var screen = NOverlayStack.Instance?.Peek() as NSimpleCardSelectScreen
+            ?? throw new InvalidOperationException("six generated choices did not open the native grid");
+        var grid = screen.GetNode<NCardGrid>("%CardGrid");
+        Check(grid.SortedCards.Count == 6, $"native grid received six generated cards (actual {grid.SortedCards.Count})");
+        var sixth = grid.SortedCards[5];
+        var holder = grid.CurrentlyDisplayedCardHolders.Single(candidate => ReferenceEquals(candidate.CardModel, sixth));
+        grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
+        var confirm = screen.GetNode<NClickableControl>("%Confirm");
+        confirm.EmitSignal(NClickableControl.SignalName.Released, confirm);
+        await playing.WaitAsync(TimeSpan.FromSeconds(15));
+        Check(hand.Cards.SequenceEqual([sixth]), "selecting the sixth candidate adds only that card to the hand");
+
+        var generatedSelector = new LastChoiceSelector(10);
+        using (RunManager.Instance.CardSelectorStack.UseSelector(_owner, generatedSelector))
+            await Play(await Card([Op("I:ProxyAtomic_Quasar", 10)]));
+        Check(generatedSelector.Selected is { } generated && hand.Cards.Contains(generated),
+            "ten generated candidates also work in noninteractive triggers");
+
+        var drawCards = Enumerable.Range(0, 7).Select(_ => _owner.Creature.CombatState!.CreateCard<DefendFool>(_owner)).ToArray();
+        await CardPileCmd.AddGeneratedCardsToCombat(drawCards, PileType.Draw, _owner);
+        var drawSelector = new LastChoiceSelector(7);
+        using (RunManager.Instance.CardSelectorStack.UseSelector(_owner, drawSelector))
+            await Play(await Card([Op("CL:ChooseFromRandomDrawCards", 9)]));
+        Check(drawSelector.Selected is { } drawn && drawCards.Contains(drawn) && hand.Cards.Contains(drawn),
+            "draw-pile selection offers all seven existing cards when nine were requested");
+    }
+
+    private sealed class LastChoiceSelector(int expectedCount) : ICardSelector
+    {
+        public CardModel? Selected { get; private set; }
+
+        public Task<IEnumerable<CardModel>> GetSelectedCards(IEnumerable<CardModel> options, int minSelect, int maxSelect)
+        {
+            var candidates = options.ToArray();
+            Check(candidates.Length == expectedCount && maxSelect == 1,
+                $"selector received {expectedCount} candidates for one choice (actual {candidates.Length})");
+            return Task.FromResult<IEnumerable<CardModel>>([Selected = candidates[^1]]);
+        }
+
+        public CardRewardSelection GetSelectedCardReward(IReadOnlyList<CardCreationResult> options,
+            IReadOnlyList<CardRewardAlternative> alternatives) => throw new NotSupportedException();
+    }
+
     private static async Task CheckV114Effects()
     {
         var selector = new MegaCrit.Sts2.Core.TestSupport.TestCardSelector();
@@ -598,17 +690,239 @@ public static partial class CombatSmoke
         foreach (var power in _owner.Creature.Powers.ToArray()) await PowerCmd.Remove(power);
     }
 
+    private static async Task CheckV115Melodies(SceneTree tree)
+    {
+        Check(AutoAnthonyNativeCardApi.CanMaterializeExact(ModelDb.Card<SteadyCadence>())
+              && AutoAnthonyNativeCardApi.CanMaterializeExact(ModelDb.Card<DefendFool>()),
+            "both updated and unchanged v115 cards are editable");
+        await Play(await Card([Op("F:OnKiGained"), Op("N:B", 2, 0),
+            Op("F:OnAllMelodies"), Op("N:B", 3, 2)], type: GeneratedCardType.Power));
+        var initial = _owner.Creature.Block;
+        var tags = new[] { GTag.Wah, GTag.Cho, GTag.Ki };
+        await Play(await Card([Op("N:B", 1)], tags));
+        Check(MelodyCmd.MelodyCount(_owner) == 3 && _owner.Creature.Block - initial == 6,
+            "collecting the three melodies triggers the Ki and completion effects once");
+
+        var cadence = await NativeRecipe<SteadyCadence>();
+        await Play(cadence);
+        Check(MelodyCmd.MelodyCount(_owner) == 0 && cadence.Pile?.Type == PileType.Exhaust,
+            "the rebuilt Steady Cadence clears held melodies and Exhausts");
+        await Play(await Card([Op("N:B", 1)], tags));
+        await Play(await Card([Op("N:B", 1)], tags));
+        Check(_owner.Creature.Block - initial == 13, "rebuilding melodies pays once again in the same turn");
+
+        await Play(await NativeRecipe<Lullaby>());
+        var blockBefore = _owner.Creature.Block;
+        await Play(await Card([Op("N:B", 1)]));
+        Check(_owner.Creature.Block - blockBefore == 1, "Lullaby does not pay for a completion before it was armed");
+        var shield = await NativeRecipe<HarmonicShield>(upgrade: true);
+        await Play(shield);
+        var shieldBlocks = CombatManager.Instance.History.Entries.OfType<BlockGainedEntry>()
+            .Where(entry => entry.CardPlay?.Card == shield).Select(entry => entry.Amount).ToArray();
+        Check(shieldBlocks.SequenceEqual(new[] { 7, 7, 7, 7 }),
+            "Harmonic Shield resolves four separate upgraded Block applications with three melodies");
+
+        await Play(await NativeRecipe<Tune>(upgrade: true));
+        await Play(await NativeRecipe<ViolentChord>(upgrade: true));
+        var enemy = _owner.Creature.CombatState!.HittableEnemies.First();
+        var hpBeforeMelody = enemy.CurrentHp;
+        await Play(await Card([Op("N:B", 1)], tags));
+        Check(!_owner.Creature.HasPower<AimPower>() && enemy.CurrentHp == hpBeforeMelody,
+            "Tune and Violent Chord ignore already held melodies");
+        await Play(await NativeRecipe<SteadyCadence>(upgrade: true));
+        var hpTotal = _owner.Creature.CombatState.HittableEnemies.Sum(creature => creature.CurrentHp);
+        await Play(await Card([Op("N:B", 1)], tags));
+        Check(_owner.Creature.GetPower<AimPower>()?.Amount == 11
+              && hpTotal - _owner.Creature.CombatState.HittableEnemies.Sum(creature => creature.CurrentHp) == 9,
+            "regaining melodies fires upgraded Tune and hits exactly one enemy with upgraded Violent Chord");
+        foreach (var power in _owner.Creature.Powers.ToArray()) await PowerCmd.Remove(power);
+
+        await Play(await NativeRecipe<KiVerse>(upgrade: true));
+        await Play(await Card([Op("F:ReplayWahCho", 1)]));
+        var replays = _owner.Creature.GetPowerInstances<ChaosMelodyReplayPower>().ToArray();
+        Check(replays.Length == 2, "v114 turn-limited and v115 persistent replay do not stack together");
+        var player = _owner.PlayerCombatState!;
+        var previousTurn = player.TurnNumber;
+        PlayerCmd.EndTurn(_owner, canBackOut: false);
+        for (var frame = 0; frame < 250 && (player.TurnNumber <= previousTurn || player.Phase != PlayerTurnPhase.Play); frame++)
+            await tree.ToSignal(tree.CreateTimer(.1), SceneTreeTimer.SignalName.Timeout);
+        Check(player.TurnNumber > previousTurn && player.Phase == PlayerTurnPhase.Play && MelodyCmd.MelodyCount(_owner) == 0,
+            "the new turn clears held melodies through the native combat lifecycle");
+        var persistentReplay = _owner.Creature.GetPowerInstances<ChaosMelodyReplayPower>().Single();
+        Check(persistentReplay.Amount == 2 && !persistentReplay.Description.GetFormattedText().Contains("this turn"),
+            "upgraded Ki Verse retains two charges across the turn boundary");
+        var replayBlock = _owner.Creature.Block;
+        await Play(await Card([Op("N:B", 1)], [GTag.Wah]));
+        Check(_owner.Creature.Block - replayBlock == 2 && persistentReplay.Amount == 1,
+            "a later matching play repeats once and spends exactly one persistent charge");
+        var shotVulnerability = await PowerCmd.Apply<ChaosShotVulnerablePower>(Context, enemy, 50, _owner.Creature, null);
+        Check(shotVulnerability is not null && shotVulnerability.ModifyDamageMultiplicative(enemy, 10,
+                MegaCrit.Sts2.Core.ValueProps.ValueProp.Move | MegaCrit.Sts2.Core.ValueProps.ValueProp.FromArrow,
+                _owner.Creature, null, null) == 1.5m, "generated Shot vulnerability applies the printed multiplier");
+        await shotVulnerability!.AfterSideTurnEnd(Context, CombatSide.Player, [_owner.Creature]);
+        Check(enemy.GetPower<ChaosShotVulnerablePower>() is null,
+            "generated full-turn Shot vulnerability expires at the end of the turn");
+
+        var combat = _owner.Creature.CombatState!;
+        await Play(await NativeRecipe<DislikeYou>());
+        var startingHp = enemy.CurrentHp;
+        await Play(await NativeRecipe<TwinShot>());
+        Check(startingHp - enemy.CurrentHp == 24 && !enemy.HasPower<DislikeYouPower>(),
+            "next-Shot vulnerability buffs both hits and is consumed by one Shot");
+
+        await Play(await NativeRecipe<Yah>());
+        var energy = _owner.PlayerCombatState!.Energy;
+        for (var i = 0; i < 2; i++)
+        {
+            await ArrowCmd.DislodgeArrow(enemy, _owner, Context, null);
+            if (i == 0) await Play(await NativeRecipe<TwinShot>());
+        }
+        Check(_owner.PlayerCombatState.Energy == energy + 2,
+            "Yah pays twice for two dislodged Arrows in the same turn");
+
+        var first = combat.CreateCard<DefendFool>(_owner);
+        var second = combat.CreateCard<DefendFool>(_owner);
+        var selector = new TestCardSelector();
+        await CardPileCmd.AddGeneratedCardToCombat(first, PileType.Hand, _owner);
+        await CardPileCmd.AddGeneratedCardToCombat(second, PileType.Hand, _owner);
+        selector.PrepareToSelect(new CardModel[] { first, second });
+        using (RunManager.Instance.CardSelectorStack.UseSelector(_owner, selector))
+            await Play(await NativeRecipe<SculptingStrike>(upgrade: true));
+        Check(first.Keywords.Contains(CardKeyword.Ethereal) && second.Keywords.Contains(CardKeyword.Ethereal),
+            "upgraded Sculpting Strike applies Ethereal to both selected cards");
+
+        var missed = await NativeRecipe<ShowOff>();
+        await Play(missed);
+        await Play(await NativeRecipe<TwinShot>());
+        Check(missed.ExtraAim == 0, "a nonlethal next Shot spends Show Off without growing Aim");
+        await ArrowCmd.DislodgeArrow(enemy, _owner, Context, null);
+        var lethal = await NativeRecipe<ShowOff>(upgrade: true);
+        await Play(lethal);
+        Check(lethal.ExtraAim == 0, "Show Off does not grow until its Shot kills");
+        enemy.SetCurrentHpInternal(1);
+        await Play(await NativeRecipe<TwinShot>());
+        Check(lethal.ExtraAim == 4 && missed.ExtraAim == 0,
+            "the next lethal Shot grants the printed upgrade exactly once");
+    }
+
+    private static async Task<ChaosCardModel> NativeRecipe<T>(bool upgrade = false) where T : CardModel
+    {
+        if (!AutoAnthonyNativeCardApi.TryCreateDefinition(ModelDb.Card<T>(), out _, out var definition))
+            throw new InvalidOperationException("Missing executable v115 recipe: " + typeof(T).Name);
+        var card = AutoAnthonyFreeformCardApi.CreateForCombat(_owner, definition);
+        if (upgrade) CardCmd.Upgrade(card);
+        await CardPileCmd.AddGeneratedCardToCombat(card, PileType.Hand, _owner);
+        return card;
+    }
+
+    private static async Task CheckDiscardReturnThresholds()
+    {
+        var failures = new List<string>();
+        void Expect(bool condition, string message)
+        {
+            if (condition) Check(true, message);
+            else failures.Add(message);
+        }
+
+        async Task PlayManual(CardModel card)
+        {
+            var (energy, stars) = await card.SpendResources();
+            await card.OnPlayWrapper(Context, null, isAutoPlay: false, new ResourceInfo
+            {
+                EnergySpent = energy, EnergyValue = energy, StarsSpent = stars, StarValue = stars
+            }).WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        var player = _owner.PlayerCombatState!;
+        var costlyReturn = await Card([Op("N:B", 3), Op("NCR:WheneverHighCostCardPlayed", 3),
+            Op("NCR:ReturnFromDiscardOnHighCostPlay")], cost: 0);
+        await PlayManual(costlyReturn);
+        Expect(costlyReturn.Pile?.Type == PileType.Discard, "a normally played card reaches Discard");
+        var twoCost = await Card([Op("N:B", 1)], cost: 2);
+        await PlayManual(twoCost);
+        Expect(costlyReturn.Pile?.Type == PileType.Discard, "a 3-energy return gate ignores a 2-energy play");
+        // Reset the fixture pile when verifying the later boundary against the unpatched release.
+        if (costlyReturn.Pile?.Type != PileType.Discard)
+            await CardPileCmd.Add(costlyReturn, PileType.Discard);
+        var threeCost = await Card([Op("N:B", 1)], cost: 3);
+        await PlayerCmd.SetEnergy(threeCost.EnergyCost.GetAmountToSpend(), _owner);
+        await PlayManual(threeCost);
+        Expect(costlyReturn.Pile?.Type == PileType.Hand, "a 3-energy return gate triggers at 3");
+
+        var oneCostReturn = await Card([Op("N:B", 3), Op("NCR:WheneverHighCostCardPlayed", 1),
+            Op("NCR:ReturnFromDiscardOnHighCostPlay")], cost: 0);
+        await Play(oneCostReturn);
+        await Play(await Card([Op("N:B", 1)], cost: 1));
+        Expect(oneCostReturn.Pile?.Type == PileType.Hand, "a 1-energy return gate triggers at 1");
+
+        CombatManager.Instance.History.Clear();
+        await Play(await Card([Op("N:B", 1)], cost: 0));
+        var selfReturn = await Card([Op("N:B", 3), Op("R:ReturnAfterSkillsPlayed", 2)], cost: 1);
+        await Play(selfReturn);
+        Expect(selfReturn.Pile?.Type == PileType.Discard,
+            "a Skill that completes its own count reaches Discard before it can qualify for a later return");
+        var drawPileCard = await Card([Op("N:B", 3), Op("R:ReturnAfterSkillsPlayed", 2)]);
+        await CardPileCmd.Add(drawPileCard, PileType.Draw);
+        var exhaustedCard = await Card([Op("N:B", 3), Op("R:ReturnAfterSkillsPlayed", 2)], [GTag.Exhaust]);
+        await Play(exhaustedCard);
+        Expect(drawPileCard.Pile?.Type == PileType.Draw && exhaustedCard.Pile?.Type == PileType.Exhaust,
+            "a nonmatching count leaves the Draw and Exhaust piles untouched");
+        await Play(await Card([Op("N:B", 1)], cost: 0));
+        Expect(selfReturn.Pile?.Type == PileType.Hand, "the same Skill returns from Discard on the next matching count");
+        Expect(drawPileCard.Pile?.Type == PileType.Hand && exhaustedCard.Pile?.Type == PileType.Hand,
+            "Make It So also returns from Draw and Exhaust on the matching count");
+        await CardPileCmd.Add(costlyReturn, PileType.Draw);
+        await Play(await Card([Op("N:B", 1)], cost: 3));
+        Expect(costlyReturn.Pile?.Type == PileType.Draw,
+            "Right Hand Hand still requires the host to be in Discard");
+        var overflowReturn = await Card([Op("N:B", 1), Op("R:ReturnAfterSkillsPlayed", 2)]);
+        await CardPileCmd.Add(overflowReturn, PileType.Draw);
+        var sixthSkill = await Card([Op("N:B", 1)], cost: 0);
+        await CardPileCmd.Add(sixthSkill, PileType.Draw);
+        while (player.Hand.Cards.Count < CardPile.MaxCardsInHand)
+            await CardPileCmd.AddGeneratedCardToCombat(_owner.Creature.CombatState!.CreateCard<DefendFool>(_owner),
+                PileType.Hand, _owner);
+        await Play(sixthSkill);
+        Expect(overflowReturn.Pile?.Type == PileType.Discard && player.Hand.Cards.Count == CardPile.MaxCardsInHand,
+            "a full hand sends the returning card to Discard as in vanilla");
+        Expect(player.PlayPile.Cards.Count == 0, "all completed plays leave the Play pile");
+
+        if (failures.Count != 0) throw new InvalidOperationException(string.Join(System.Environment.NewLine, failures));
+    }
+
+    private static void CheckV115Settings(string mode, Type settings)
+    {
+        var storage = ModStorage.For("AutoAnthony");
+        var snapshot = AutoAnthonySettingsApi.Current;
+        Check(snapshot.UltimateChaos && snapshot.NumericBalanceOptimization && snapshot.SurpriseModeLite,
+            "legacy aliases and enabled settings were loaded");
+        Check(snapshot.ShowCardInternalIds == (mode == "migrate"), "settings read from the expected location");
+        var before = storage.ReadText("settings.json");
+        Check(before is not null, "normalized settings exist in ModStorage");
+        var legacyPath = Path.Combine(OS.GetUserDataDir(), "AutoAnthony", "settings.json");
+        var legacy = File.ReadAllText(legacyPath);
+        Check(legacy.Contains("\"showCardIds\":true", StringComparison.Ordinal), "the old file remains available");
+        if (mode == "migrate")
+        {
+            AccessTools.PropertySetter(settings, "ShowCardInternalIds").Invoke(null, [false]);
+            Check(!AutoAnthonySettingsApi.Current.ShowCardInternalIds && storage.ReadText("settings.json") != before,
+                "changing a setting writes to ModStorage");
+            Check(File.ReadAllText(legacyPath) == legacy, "saving does not overwrite the legacy file");
+        }
+        GD.Print("AA_V115_SETTINGS_COMPLETE " + mode);
+    }
+
     private static async Task CheckReworkedFoolEffects()
     {
         await Play(await Card([Op("F:ReplayWahCho", 1)]));
         var block = _owner.Creature.Block;
         var ki = await Card([Op("N:B", 3)], [GTag.Ki]);
         await Play(ki);
-        Check(_owner.Creature.Block - block == 3 && _owner.Creature.GetPower<KiVersePower>()?.Amount == 1,
+        Check(_owner.Creature.Block - block == 3 && _owner.Creature.GetPower<ChaosMelodyReplayPower>()?.Amount == 1,
             "v114 Ki Verse does not replay a Ki-only card");
         block = _owner.Creature.Block;
         await Play(await Card([Op("N:B", 3)], [GTag.Cho]));
-        Check(_owner.Creature.Block - block == 6 && _owner.Creature.GetPower<KiVersePower>() is null,
+        Check(_owner.Creature.Block - block == 6 && _owner.Creature.GetPower<ChaosMelodyReplayPower>() is null,
             "v114 Ki Verse replays a Cho card and consumes the stack");
 
         await Play(await Card([Op("F:MelodyReplay", 1)]));
@@ -662,6 +976,12 @@ public static partial class CombatSmoke
         await Play(conditional);
         Check(_owner.Creature.Block - block == 7 && powers.All(power => power.Amount == 1),
             "Only Ki replay is consumed and the Ki-only condition succeeds");
+
+        await Play(await Card([Op("F:ReplayMelodyCards", 1, melodyMask: 4)]));
+        await Play(await Card([Op("F:ReplayMelodyCards", 1, melodyMask: 4)]));
+        var combined = _owner.Creature.GetPowerInstances<ChaosMelodyReplayPower>().ToArray();
+        Check(combined.Length == 3 && combined.Count(power => power.Amount == 2) == 1,
+            "v115 persistent Ki replays stack separately from the two legacy per-turn subsets");
 
         var enemies = _owner.Creature.CombatState!.HittableEnemies;
         var hp = enemies.Select(enemy => enemy.CurrentHp).ToArray();
@@ -736,7 +1056,16 @@ public static partial class CombatSmoke
         try
         {
             await tree.ToSignal(tree.CreateTimer(1), SceneTreeTimer.SignalName.Timeout);
+            // v115 shows the menu before the common assets have finished loading. In particular,
+            // a settings-only probe must not shut Godot down while it is still loading scripts.
+            while (NAssetLoader.Instance.IsProcessing())
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             var settings = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosModSettings", true)!;
+            if (System.Environment.GetEnvironmentVariable("AA_V115_SETTINGS_PROBE") is { } settingsMode)
+            {
+                CheckV115Settings(settingsMode, settings);
+                tree.Quit(); return;
+            }
             foreach (var field in new[] { "_enabled", "_addGeneratedCards", "_replaceStartingCards", "_numericBalanceOptimization" })
                 AccessTools.Field(settings, field).SetValue(null, true);
             foreach (var field in new[] { "_ultimateChaos", "_numericRandomMode", "_preserveOriginalCards", "_biweeklyBalanceAdjustments" })
@@ -811,6 +1140,12 @@ public static partial class CombatSmoke
                 GD.Print("AA_NESTED_AUTOPLAY_COMPLETE");
                 tree.Quit(); return;
             }
+            if (System.Environment.GetEnvironmentVariable("AA_CHEAPEST_AUTOPLAY_ONLY") == "1")
+            {
+                await CheckCheapestAutoplay();
+                GD.Print("AA_CHEAPEST_AUTOPLAY_COMPLETE");
+                tree.Quit(); return;
+            }
             if (System.Environment.GetEnvironmentVariable("AA_SELECTION_TEARDOWN_ONLY") == "1")
             {
                 await CheckSelectionRoomTeardown(tree);
@@ -828,6 +1163,18 @@ public static partial class CombatSmoke
             {
                 await CheckOrbReservation();
                 GD.Print("AA_ORB_RESERVATION_COMPLETE");
+                tree.Quit(); return;
+            }
+            if (System.Environment.GetEnvironmentVariable("AA_DISCARD_RETURN_ONLY") == "1")
+            {
+                await CheckDiscardReturnThresholds();
+                GD.Print("AA_DISCARD_RETURN_COMPLETE");
+                tree.Quit(); return;
+            }
+            if (System.Environment.GetEnvironmentVariable("AA_V115_MELODIES_ONLY") == "1")
+            {
+                await CheckV115Melodies(tree);
+                GD.Print("AA_V115_MELODIES_COMPLETE");
                 tree.Quit(); return;
             }
             if (System.Environment.GetEnvironmentVariable("AA_V114_ONLY") == "1")
@@ -852,6 +1199,12 @@ public static partial class CombatSmoke
             {
                 await CheckShootGeneration();
                 GD.Print("AA_SHOOT_GENERATION_COMPLETE");
+                tree.Quit(); return;
+            }
+            if (System.Environment.GetEnvironmentVariable("AA_GENERATED_CHOICES_ONLY") == "1")
+            {
+                await CheckGeneratedChoices(tree);
+                GD.Print("AA_GENERATED_CHOICES_COMPLETE");
                 tree.Quit(); return;
             }
             if (System.Environment.GetEnvironmentVariable("AA_FATAL_ONLY") == "1")

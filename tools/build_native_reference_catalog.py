@@ -18,8 +18,8 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_GAME_SOURCE = ROOT.parent / "proj" / "114" / "MegaCrit.Sts2.Core.Models.Cards"
-DEFAULT_LOCALIZATION = ROOT.parent / "export" / "114" / "localization"
+DEFAULT_GAME_SOURCE = ROOT.parent / "proj" / "115" / "MegaCrit.Sts2.Core.Models.Cards"
+DEFAULT_LOCALIZATION = ROOT.parent / "export" / "115" / "localization"
 DATA = ROOT / "ChaosCardGenerator" / "Data"
 
 
@@ -676,8 +676,16 @@ def native_component_id(atom: dict[str, Any], spec: dict[str, Any]) -> str:
 # ambiguous occurrences.  Unambiguous bindings continue to be derived from the native source below.
 # Each tuple is (native variable, scale, offset), where componentValue = nativeValue * scale + offset.
 NATIVE_BINDING_OVERRIDES: dict[tuple[str, int, str], tuple[tuple[str, float, float], ...]] = {
-    ("HarmonicShield", 0, "block"): (("CalculationBase", 1, 0),),
-    ("HarmonicShield", 2, "block"): (("CalculationExtra", 1, 0),),
+    ("HarmonicShield", 0, "block"): (("Block", 1, 0),),
+    ("HarmonicShield", 2, "block"): (("Block", 1, 0),),
+    ("DeathMarch", 0, "damage"): (("CalculationBase", 1, 0),),
+    ("DeathMarch", 2, "amount"): (("ExtraDamage", 1, 0),),
+    ("KiVerse", 0, "amount"): (("KiVersePower", 1, 0),),
+    ("ShowOff", 2, "amount"): (("ShowOffPower", 1, 0),),
+    ("Tune", 1, "amount"): (("TunePower", 1, 0),),
+    ("ViolentChord", 1, "damage"): (("ViolentChordPower", 1, 0),),
+    ("Optimism", 2, "draw"): (("Cards", 1, 0),),
+    ("SculptingStrike", 1, "amount"): (("Cards", 1, 0),),
     ("Vitriol", 0, "amount"): (("WeakPower", 1, 0),),
     ("Vitriol", 1, "amount"): (("Cards", 1, 0),),
     # v113.1 no longer marks Aim as upgraded; its live state still belongs to AimPower.
@@ -1093,7 +1101,7 @@ def build(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--game-version", default="v0.114.0")
+    parser.add_argument("--game-version", default="v0.115.0")
     parser.add_argument("--game-source", type=Path, default=DEFAULT_GAME_SOURCE)
     parser.add_argument("--localization", type=Path, default=DEFAULT_LOCALIZATION)
     parser.add_argument("--cards-output", type=Path, default=DATA / "native_reference_cards.json")

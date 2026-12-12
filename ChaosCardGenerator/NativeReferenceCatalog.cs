@@ -129,7 +129,8 @@ internal static class NativeReferenceCatalog
         {
             Require(NativeCardDecompositionApi.TryCreateBaseDefinition(card.CatalogId, out var rebuilt),
                 $"runtime API could not materialize {card.CatalogId}");
-            Require(rebuilt.Operations.Count == card.Components.Count,
+            Require(rebuilt.Operations.Count(operation =>
+                        operation.Template is not ("N_SELECT_HAND_CARD" or "N_SELECT_HAND_ATTACK")) == card.Components.Count,
                 $"runtime API changed the component count for {card.CatalogId}");
             Require(NativeCardDecompositionApi.TryCreateDefinition(card.CatalogId, out var exact, out var unsupported),
                 $"runtime API could not materialize the exact upgrade for {card.CatalogId}: "

@@ -808,6 +808,8 @@ public static class OperationRuntimeSpecCompiler
         if (text.Contains("手牌中的", StringComparison.Ordinal)
             || text.Contains("手牌中随机", StringComparison.Ordinal))
             flags.Add("requires_hand_cards");
+        if (operation.Template == "R:ReturnAfterSkillsPlayed")
+            flags.Add("replenishes_hand");
         if (text.Contains("加入你的手牌", StringComparison.Ordinal)
             || text.Contains("加入手牌", StringComparison.Ordinal)
             || text.Contains("置入手牌", StringComparison.Ordinal)
@@ -876,7 +878,7 @@ public static class OperationRuntimeSpecCompiler
         if (operation.Template == "D:ForEachUniqueOrb"
             && text.StartsWith("你每有", StringComparison.Ordinal))
             flags.Add("field_variant_owner_pronoun");
-        if (operation.Template == "A:whenAttackDealsDamage"
+        if (operation.Template is "A:whenAttackDealsDamage" or "R:ReturnAfterSkillsPlayed"
             || text.Contains("每当", StringComparison.Ordinal)
             || text.Contains("每有", StringComparison.Ordinal)
             || text.Contains("每打出", StringComparison.Ordinal)
@@ -1931,7 +1933,8 @@ public static class OperationRuntimeSpecCompiler
                 operation.ChineseText.Contains("手牌中的", StringComparison.Ordinal)
                 || operation.ChineseText.Contains("手牌中随机", StringComparison.Ordinal),
                 spec.Flags.Contains("requires_hand_cards"));
-            Check("replenishes_hand_phrase", operation,
+            // Make It So explicitly carries this flag even after v115's return-pile wording changed.
+            Check("replenishes_hand_phrase", operation, operation.Template == "R:ReturnAfterSkillsPlayed" ||
                 operation.ChineseText.Contains("加入你的手牌", StringComparison.Ordinal)
                 || operation.ChineseText.Contains("加入手牌", StringComparison.Ordinal)
                 || operation.ChineseText.Contains("置入手牌", StringComparison.Ordinal)

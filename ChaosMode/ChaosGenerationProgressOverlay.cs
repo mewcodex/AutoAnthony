@@ -29,6 +29,9 @@ internal sealed class ChaosGenerationProgressOverlay : IDisposable
         try
         {
             if (Engine.GetMainLoop() is not SceneTree { Root: { } root }) return;
+            // v115's headless display has no drawable viewport. Forcing a draw during asset preload can
+            // initialize a null texture in the dummy renderer. Keep progress and cleanup as no-ops there.
+            if (DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase)) return;
 
             // A new run is generated only after NTransition has finished fading the screen to black. A separate
             // root CanvasLayer is not reliably composited above that transition on every renderer. Make the
@@ -163,7 +166,7 @@ internal sealed class ChaosGenerationProgressOverlay : IDisposable
             _host.Visible = false;
         }
         if (_layer is not null) _layer.Visible = false;
-        ForceDrawSafely();
+        if (_host is not null || _layer is not null) ForceDrawSafely();
         SafeRelease();
     }
 

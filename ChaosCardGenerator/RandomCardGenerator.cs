@@ -128,6 +128,9 @@ public sealed class RandomCardGenerator
         OperationRuntimeSpecCompiler.Attach(_referenceFreeNonSpecialXAssembler.GenerateMatching(rarity, accept,
             shortRepairSearch));
 
+    internal GeneratedCard RandomizeMultiplayerCard(GeneratedCard card) =>
+        _normalAssembler.ApplyNumericRandomization(card);
+
     internal GeneratedCard CreateRegentStartingCoverageFallback(bool damage) =>
         OperationRuntimeSpecCompiler.Attach(_normalAssembler.CreateRegentStartingCoverageFallback(damage));
 
@@ -3999,7 +4002,9 @@ public static class GeneratorSelfTest
             .FirstOrDefault(plan => plan.Effects.Any(effect => effect.OperationIndex == 1
                 && effect.Kind == CardUpgradeKind.ReduceThreshold));
         if (thresholdUpgrade is null
-            || !thresholdUpgrade.UpgradedChineseDescription.Contains("2张技能牌", StringComparison.Ordinal))
+            || !thresholdUpgrade.UpgradedChineseDescription.Contains("2张技能牌", StringComparison.Ordinal)
+            || !thresholdUpgrade.UpgradedEnglishDescription.Contains("Every 2 Skills you play in a turn", StringComparison.Ordinal)
+            || !returnThresholdCard.EnglishDescription!.Contains("Every 3 Skills you play in a turn", StringComparison.Ordinal))
             throw new InvalidOperationException("每回合打出技能牌门槛没有在升级时下降。 ");
         if (!OperationRuntimeSpecCompiler.TryReplacePrimaryExplicitFixedValue(returnThresholdOperations[1], 2,
                 out var twoSkillReturn))
@@ -5441,13 +5446,13 @@ public static class GeneratorSelfTest
             "打出此牌。", false, CardReferenceRequirement.None);
         var unrelatedPayoffAtom = new ComponentAtom("N:B", OperationScope.NonTargeted,
             "获得5点格挡。", false, CardReferenceRequirement.None);
-        if (EffectSelectionTuning.NativeExhaustReplayCompanionWeight([ironcladReplayAtom],
+        if (EffectSelectionTuning.NativeCompanionWeight([ironcladReplayAtom],
                 [exhaustPileTurnEndTrigger]) <= 100
-            || EffectSelectionTuning.NativeExhaustReplayCompanionWeight([regentReplayAtom],
+            || EffectSelectionTuning.NativeCompanionWeight([regentReplayAtom],
                 [exhaustPileTurnStartTrigger]) <= 100
-            || EffectSelectionTuning.NativeExhaustReplayCompanionWeight([unrelatedPayoffAtom],
+            || EffectSelectionTuning.NativeCompanionWeight([unrelatedPayoffAtom],
                 [exhaustPileTurnEndTrigger]) != 100
-            || EffectSelectionTuning.NativeExhaustReplayCompanionWeight([regentReplayAtom],
+            || EffectSelectionTuning.NativeCompanionWeight([regentReplayAtom],
                 [selfExhaustTrigger]) != 100)
             throw new InvalidOperationException("消耗牌堆触发器的原版重放搭配权重或隔离规则失效。");
         CardTemplateValidator.Validate(new GeneratedCard(2, GeneratedCardType.Attack, TargetMode.SingleEnemy,

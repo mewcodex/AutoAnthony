@@ -24,7 +24,8 @@ public static partial class CombatSmoke
             .OrderBy(pair => pair.Key)
             .SelectMany(pair => pair.Value.OrderBy(card => card.Slot).Select(card => (Character: pair.Key, Definition: card)))
             .ToArray();
-        Check(pool.Length == 606, "the full seven-pool Ultimate Chaos run is installed");
+        Check(pool.Length == 649 && pool.Select(entry => entry.Character).Distinct().Count() == 7,
+            $"the full seven-pool Ultimate Chaos run is installed ({pool.Length} cards)");
         var export = System.Environment.GetEnvironmentVariable("AA_CHAOS_STRESS_EXPORT");
         if (!string.IsNullOrWhiteSpace(export))
             File.WriteAllText(export, JsonSerializer.Serialize(pool.ToDictionary(
@@ -109,8 +110,10 @@ public static partial class CombatSmoke
             await CardPileCmd.AddGeneratedCardToCombat(chosen, PileType.Hand, _owner);
             var upgradeCard = await Card([Op("I:Upgrade"), Op("N:B", 3)]);
             await CardPileCmd.Add(upgradeCard, PileType.Draw, CardPilePosition.Top);
-            selector.PrepareToSelect([chosen]);
-            await PlayAndTrace(await Card([Op("I:PlayTopCardAndExhaust"), Op("N:B", 4)]), $"nested-autoplay-{round}");
+            // Native Upgrade auto-selects a sole candidate. Scope the scripted choice to this play so
+            // an unused choice cannot leak into the next round.
+            using (RunManager.Instance.CardSelectorStack.PushSelector(_owner, new FixedHandSelector(chosen)))
+                await PlayAndTrace(await Card([Op("I:PlayTopCardAndExhaust"), Op("N:B", 4)]), $"nested-autoplay-{round}");
             Check(chosen.IsUpgraded && upgradeCard.Pile?.Type == PileType.Exhaust, "nested autoplay/selection completed");
 
             CardModel[] statuses = [combat.CreateCard<Dazed>(_owner), combat.CreateCard<Burn>(_owner)];

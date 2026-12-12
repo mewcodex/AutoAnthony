@@ -104,7 +104,7 @@ internal sealed record ChaosHistorySnapshotRestore(
 
 public static class ChaosPoolSnapshot
 {
-    public const string ModVersion = "0.3.174";
+    public const string ModVersion = "0.3.190";
     private const int SchemaVersion = 10;
     // Schema 1-4 predate the stable all-pool/run-mode layout. They remain readable for historical card display,
     // but resuming one as a live run now regenerates the pool instead of retaining increasingly fragile gameplay
@@ -1099,6 +1099,39 @@ public static class ChaosPoolSnapshot
 
     private static string NonEmpty(string? saved, string fallback) => string.IsNullOrWhiteSpace(saved) ? fallback : saved;
 
+    // v115 removed the leading damage atom from both recipes. The old index can now name
+    // a different effect or no effect at all. Move only the matching text reference and
+    // keep the saved execution spec, including rolled amounts, X sources and upgrades.
+    private static string? RestoreLocalizationId(GeneratorOperation operation, OperationRuntimeSpec spec) =>
+        operation.LocalizationId switch
+        {
+            "necrobinder/fear/1" when operation.Template == "T:Apply"
+                && spec is { Opcode: "apply_power", Variant: "vulnerable", Target: "selected_enemy" }
+                => "necrobinder/fear/0",
+            "fool/steadycadence/1" when operation.Template == "F:ForEachMelody"
+                && spec is { Opcode: "trigger", Trigger.Kind: "melody_types" }
+                => "fool/steadycadence/0",
+            "fool/steadycadence/2" when operation.Template == "N:Draw"
+                && spec is { Opcode: "draw_cards", Variant: "immediate" }
+                => "fool/steadycadence/1",
+            _ => operation.LocalizationId
+        };
+
+    private static OperationLocalizedText? SavedLocalization(GeneratorOperation operation, OperationRuntimeSpec spec)
+    {
+        if (operation.Template == "NCR:AddVoidToSelectedHandCard" && spec.Values.Count == 0)
+            return OperationLocalizedText.LegacyHandEthereal;
+
+        // A reused catalog index can change trigger semantics without changing the generic
+        // trigger/event opcode. Prefer the original Fool contract in that case.
+        if (ComponentLocalizationApi.TryGet(operation.LocalizationId, out var text)
+            && (!CatalogRuntimeSpecRegistry.TryGet(operation.LocalizationId, out var source)
+                || source.Opcode == spec.Opcode && source.Variant == spec.Variant
+                    && source.Trigger?.Kind == spec.Trigger?.Kind && source.Trigger?.Lifetime == spec.Trigger?.Lifetime))
+            return text;
+        return FoolComponentDefinitions.Localized(operation.Template);
+    }
+
     private static ChaosCardDefinition HydrateRuntimeSpecs(ChaosCardDefinition definition, bool requirePersisted)
     {
         if (definition.Card?.Operations is null)
@@ -1120,7 +1153,11 @@ public static class ChaosPoolSnapshot
 
         var operations = definition.Card.Operations.Select((operation, index) =>
         {
-            var hydrated = operation with { RuntimeSpec = specs[index] };
+            var hydrated = operation with
+            {
+                RuntimeSpec = specs[index],
+                LocalizationId = RestoreLocalizationId(operation, specs[index])
+            };
             if (hydrated.LocalizedText is not null) return hydrated;
             if (specs[index] is { Opcode: "template_self_action", Variant: "n_select_hand_card" })
                 return hydrated with { LocalizedText = OperationLocalizedText.HandCardSelection };
@@ -1129,9 +1166,7 @@ public static class ChaosPoolSnapshot
             // A native rework can reuse the same card/atom index for a different operation. Matching value-slot
             // names alone is insufficient (old Expertise's Draw+Retain and new Draw both expose "draw").
             // Keep the saved operation and rebuild its old prose instead of silently borrowing the new effect.
-            if (ComponentLocalizationApi.TryGet(hydrated.LocalizationId, out var registeredLocalization)
-                && (!CatalogRuntimeSpecRegistry.TryGet(hydrated.LocalizationId, out var currentSource)
-                    || currentSource.Opcode == specs[index].Opcode && currentSource.Variant == specs[index].Variant))
+            if (SavedLocalization(hydrated, specs[index]) is { } registeredLocalization)
             {
                 try
                 {
@@ -1142,6 +1177,8 @@ public static class ChaosPoolSnapshot
                     // original one-card template onto it.
                     var localized = DerivativeSlotCatalog.RestoreSourceCountLocalization(hydrated,
                         registeredLocalization, specs[index]);
+                    if (specs[index].Flags.Contains("melody_subset_slot"))
+                        localized = FoolMelodySubset.BindLabels(localized, specs[index]);
                     localized.Validate(specs[index]);
                     var registeredEnglish = localized.RenderEnglish(specs[index])
                         ?? EnglishCardDescriptionRenderer.OperationText(hydrated);
@@ -1311,7 +1348,10 @@ public static class ChaosPoolSnapshot
             // v114 removed these source effects, not their persisted generated-card contracts.
             "F:CreateTheShot", "F:DiscardShootToHand", "F:DiscardToDrawTop",
             "F:ExhaustShoot", "F:IfKi", "F:IfWahKi", "F:NextCardFree",
-            "F:DamagePerMelodyCard", "F:MelodyReplay", "F:DislodgeAll"
+            "F:DamagePerMelodyCard", "F:MelodyReplay", "F:DislodgeAll",
+            // The v115 replacements have different lifetimes or triggers.
+            "F:ReplayWahCho", "F:ShotVulnerable", "F:UntilNonMinionDies",
+            "F:OnFirstArrowDislodged", "F:UpgradeRandomHand"
         ]);
         return templates;
     }

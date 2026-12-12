@@ -1,11 +1,11 @@
-"""Materialize the manually reviewed v114 Fool decomposition (never infer component boundaries)."""
+"""Materialize the manually reviewed v115 Fool decomposition (never infer component boundaries)."""
 from __future__ import annotations
 import json, re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT.parent / "proj/114/MegaCrit.Sts2.Core.Models.Cards"
-LOCALES = ROOT.parent / "export/114/localization"
+SOURCE = ROOT.parent / "proj/115/MegaCrit.Sts2.Core.Models.Cards"
+LOCALES = ROOT.parent / "export/115/localization"
 DEFINITIONS: dict[str, dict] = {}
 
 
@@ -74,7 +74,8 @@ for key, zh, en, kind in [
     ("OnKiGained","每当你获得叽旋律时，","Whenever you gain the Ki Melody,","ki_melody_gained"),
     ("OnAllMelodies","每当你集齐三种旋律时，","Whenever you gain all three Melodies,","all_melodies_gained"),
     ("OnArrowImpaled","每当你的箭矢扎穿一名敌人时，","Whenever your Arrow Impales an enemy,","arrow_impaled"),
-    ("OnFirstArrowDislodged","每回合第一次让你的箭矢松脱时，","The first time your Arrow is Dislodged each turn,","first_arrow_dislodged_each_turn")]:
+    ("OnFirstArrowDislodged","每回合第一次让你的箭矢松脱时，","The first time your Arrow is Dislodged each turn,","first_arrow_dislodged_each_turn"),
+    ("OnArrowDislodged","每当你使一支箭矢松脱时，","Whenever you Dislodge an Arrow,","arrow_dislodged")]:
     trigger(key, zh, en, kind)
 trigger("WhenThisDislodgesArrow", "如果这张牌让你的箭矢松脱，", "If this card Dislodges your Arrow,", "this_card_dislodges_arrow", persistent=False)
 trigger("WhileDiscardArrowShot", "每当你发射一支箭矢时，如果这张牌在你的弃牌堆中，", "Whenever you Shoot an Arrow, if this card is in your discard pile,", "arrow_shot_if_self_in_discard", persistent=False)
@@ -102,10 +103,13 @@ define("OnlyCardsThisTurn", "你在本回合只能再打出[[amount]]张牌。",
 define("ArrowSlots", "额外获得[[amount]]支箭矢。", "Gain [[amount]] additional Arrows.", slots=(("amount",1),), flags=("api_power_foundation",))
 define("MelodyReplay", "本回合你打出的下[[amount]]张“哇”、“啾”或“叽”牌会被额外打出一次。", "The next [[amount]] Wah, Cho, or Ki cards you play this turn are played an additional time.", opcode="apply_power", variant="ki_verse", slots=(("amount",1),))
 melody_subset("ReplayWahCho", "本回合你打出的下[[amount]]张[[melodies]]牌会被额外打出一次。", "The next [[amount]] [[melodies]] cards you play this turn are played an additional time.", 3, opcode="apply_power", variant="ki_verse", slots=(("amount",1),), flags=("this_turn_reference",))
+melody_subset("ReplayMelodyCards", "你接下来打出的[[amount]]张[[melodies]]牌会被额外打出一次。", "The next [[amount]] [[melodies]] cards you play are played an additional time.", 3, opcode="apply_power", variant="ki_verse_persistent", slots=(("amount",1),))
 define("Quietus", "本回合，你的下一次射击造成[[amount]]倍伤害。", "Your next Shot this turn deals [[amount]] times its damage.", opcode="apply_power", variant="quietus", slots=(("amount",2),), flags=("this_turn_reference",))
 define("Honing", "箭矢造成[[amount]]%额外伤害。", "Arrows deal [[amount]]% more damage.", opcode="apply_power", variant="honing", slots=(("amount",50),), flags=("api_power_foundation","percentage_value"))
 define("Serrated", "扎穿的敌人从你的攻击中受到的伤害增加[[amount]]%。", "Impaled enemies take [[amount]]% more damage from your Attacks.", opcode="apply_power", variant="serrated_arrows", slots=(("amount",25),), flags=("api_power_foundation","percentage_value"))
 define("ShotVulnerable", "这名敌人在本回合从射击中额外受到[[amount]]%伤害。", "The target enemy takes [[amount]]% more damage from Shots this turn.", scope="SingleEnemyOnly", target="selected_enemy", opcode="apply_power", variant="dislike_you", slots=(("amount",50),), flags=("requires_single_target","percentage_value"))
+define("NextShotVulnerable", "这名敌人从下一次射击中额外受到[[amount]]%伤害。", "The target enemy takes [[amount]]% additional damage from the next Shot.", scope="SingleEnemyOnly", target="selected_enemy", opcode="apply_power", variant="dislike_you_next_shot", slots=(("amount",50),), flags=("requires_single_target","percentage_value"))
+define("LoseAllMelodies", "失去所有旋律。", "Lose all Melodies.", flags=("api_negative",))
 define("PlayMelodyCards", "打出你手牌中的所有[[melodies]]牌。", "Play all [[melodies]] cards in your Hand.",
        slots=(("melody_mask",5,"fixed",False,False),), flags=("requires_hand_cards","melody_subset_slot"),
        text_slots=(("melodies","“哇”和“叽”","Wah and Ki"),), source_zone="hand",card_filter="melody_5")
@@ -128,6 +132,10 @@ define("UntilNonMinionDies", "在本回合中，下次有非爪牙敌人死亡�
        scope="ConditionalTrigger", opcode="trigger",variant="event",
        trigger=dict(kind="next_non_minion_enemy_death_this_turn",lifetime="this_turn_once"),
        flags=("this_turn_reference","one_shot","enemy_death_reference"))
+define("NextShotKills", "如果你的下一次射击击杀了敌人，", "If your next Shot kills an enemy,",
+       scope="ConditionalTrigger", opcode="trigger", variant="event",
+       trigger=dict(kind="next_shot_kills", lifetime="combat"),
+       flags=("one_shot","enemy_death_reference"))
 define("IncreaseAimRun", "这张牌的瞄准永久增加[[amount]]点。", "Permanently increase this card's Aim by [[amount]].",
        slots=(("amount",2),), flags=("requires_aim_anchor","permanent_growth","api_restricted"))
 
@@ -167,51 +175,51 @@ RECIPES = {
  "AllIsWell":[f("OnSadnessGenerated"),block(4,0)],
  "Anguish":[damage(6),f("DamagePerSadnessCreated",6)],
  "Archery":[start(),f("Aim",6,owner=0)],
- "ArrowStab":[damage(13),f("Aim",6)],
- "BlossomShot":[*shoot(11),f("IfShotSucceeded"),f("StretchFromDamage",owner=2)],
+ "ArrowStab":[damage(14),f("Aim",6)],
+ "BlossomShot":[*shoot(14),f("IfShotSucceeded"),f("StretchFromDamage",owner=2)],
  "BlotOutTheSky":[f("RandomShootFree",1)],
  "Bounce":[f("Stretch",8),nextturn(),return_hand(1)],
  "BowSmack":[damage(8),f("IfImpaled"),energy(1,1)],
  "Brace":[f("ForEachEnergyX","X"),f("Aim",8,owner=0)],
  "BrightenUp":[f("CreateSadness",2),f("CreateJoy",2)],
  "ChoBarbs":[block(8),f("TemporaryThorns",2)],
- "ChoChorus":[block(14),f("PlayMelodyCards",5)],
+ "ChoChorus":[block(10),f("PlayMelodyCards",5)],
  "ChoFirm":[block(5),f("IfArrow"),block(5,1)],
  "ChoKi":[block(8),f("RefundStretch")],
  "ChoLimbs":[block(5),block(5),f("CostIfWahKi",2,5)],
  "ChoReady":[block(7),f("Aim",3)],
- "Coda":[damage(40),f("CostPerMelody",2)],
+ "Coda":[damage(45),f("CostPerMelody",2)],
  "DeepStretch":[f("Stretch",7),draw(1)],
  "DefendFool":[block(5)],
- "DislikeYou":[damage(8),f("ShotVulnerable",50)],
+ "DislikeYou":[damage(8),f("NextShotVulnerable",50)],
  "DivineShot":[*shoot(40)],
  "Ecstasy":[start(),f("TransformSadnessToJoy",1,owner=0)],
  "Encore":[energy(1),draw(2),f("OnlyCardsThisTurn",1)],
  "Ennui":[start(),f("CreateSadness",1,owner=0),draw(2,0)],
- "EpicRetrieval":[damage(15),f("WhenThisDislodgesArrow"),energy(3,1)],
+ "EpicRetrieval":[damage(16),f("WhenThisDislodgesArrow"),energy(3,1)],
  "ExplosiveArrows":[f("OnArrowImpaled"),all_damage(8,0)],
  "Florescence":[f("TransformHandToTheShot",1)],
- "Growth":[block(8),f("TransformSadnessToCopy",1)],
- "HarmonicShield":[block(4),f("ForEachMelody"),block(4,1)],
+ "Growth":[block(9),f("TransformSadnessToCopy",1)],
+ "HarmonicShield":[block(5),f("ForEachMelody"),block(5,1)],
  "HeavyShot":[*shoot(16),f("AimMultiplier",3)],
  "HiddenRoots":[start(),f("Stretch",3,owner=0)],
- "HobblingShot":[*shoot(13),f("IfShotSucceeded"),weak(1,2),vulnerable(1,2)],
+ "HobblingShot":[*shoot(12),f("IfShotSucceeded"),weak(1,2),vulnerable(1,2)],
  "Honing":[f("Honing",100)],
  "Jest":[block(15),f("CreateSadness",1)],
  "KiChant":[f("LookChooseDiscard",3)],
  "KiHop":[damage(7),f("IfImpaled"),draw(2,1)],
  "KiRest":[nextturn(),energy(4,0),f("IfWahCho",3),g("N:RetainHandThisTurn","本回合保留你的手牌。","Retain your Hand this turn.",owner=2)],
- "KiVerse":[f("ReplayWahCho",1,3)],
+ "KiVerse":[f("ReplayMelodyCards",1,3)],
  "KiWhip":[damage(5),nextturn(),energy(2,1)],
  "LockedIn":[f("DrawShootToHand",1)],
  "FoolishShot":[*shoot(15)],
  "LostLute":[f("OnMelodyGained"),g("CL:PlayTopDrawCard","打出你抽牌堆顶的牌。","Play the top card of your Draw Pile.",owner=0)],
- "Lullaby":[f("OnAllMelodies"),block(12,0)],
+ "Lullaby":[f("OnAllMelodies"),block(16,0)],
  "MelodicShot":[*shoot(12),f("ExtraHitsPerMelody",1)],
  "Motif":[f("OnMelodyGained"),draw(1,0)],
  "MourningBlow":[damage(10),f("TransformThisToSadness")],
  "MythicForm":[start(),f("RandomTarot",1,owner=0)],
- "Nail":[f("IfImpaled"),damage(20,owner=0),weak(2,0),vulnerable(2,0)],
+ "Nail":[f("IfImpaled"),damage(25,owner=0),weak(2,0),vulnerable(2,0)],
  "Nock":[f("Aim",5)],
  "Optimism":[f("ExhaustSadness"),f("ForEachSadnessExhausted"),draw(1,1)],
  "PunchOfJoy":[damage(14),f("TransformSadnessToJoy",1)],
@@ -224,19 +232,19 @@ RECIPES = {
  "RhythmStrike":[damage(4),f("ExtraHitsPerMelody",1)],
  "Rummage":[draw(3),f("CreateSadness",1)],
  "SerratedArrows":[f("Serrated",50)],
- "ShowOff":[f("Aim",5),f("UntilNonMinionDies"),f("IncreaseAimRun",2,owner=1)],
+ "ShowOff":[f("Aim",5),f("NextShotKills"),f("IncreaseAimRun",3,owner=1)],
  "Simpleton":[end(),f("PlayCheapest",1,owner=0)],
  "SkyShot":[*shoot(30)],
  "SongPath":[f("OnChoGained"),block(4,0)],
  "SorrowfulStrike":[damage(13),f("CreateSadness",1)],
- "SteadyCadence":[damage(10),f("ForEachMelody"),draw(1,1)],
+ "SteadyCadence":[f("ForEachMelody"),draw(1,0),f("LoseAllMelodies")],
  "StrikeFool":[damage(6)],
- "Timber":[damage(20),g("C:ifFatal","斩杀时，","On Fatal,","ConditionalTrigger"),all_damage(30,1)],
- "TrickShot":[*shoot(12),f("IfShotSucceeded"),draw(2,2)],
- "Tune":[f("OnKiGained"),f("UpgradeRandomHand",1,owner=0)],
- "TwinShot":[*shoot(7,2)],
+ "Timber":[damage(22),g("C:ifFatal","斩杀时，","On Fatal,","ConditionalTrigger"),all_damage(30,1)],
+ "TrickShot":[*shoot(13),f("IfShotSucceeded"),draw(2,2)],
+ "Tune":[f("OnKiGained"),f("Aim",8,owner=0)],
+ "TwinShot":[*shoot(8,2)],
  "Uproot":[f("IfOwnImpaled"),f("Dislodge",owner=0),vulnerable(3,0)],
- "ViolentChord":[f("OnWahGained"),all_damage(7,0)],
+ "ViolentChord":[f("OnWahGained"),g("N:RandomD","随机对敌人造成7点伤害。","Deal 7 damage to a random enemy.",owner=0)],
  "Vitriol":[weak(2),f("CreateSadness",2)],
  "WahBlast":[all_damage(14),f("IfChoKi",6),g("M:repeat","这张牌额外造成1次伤害。","This card deals damage 1 additional time.","Modifier",1)],
  "WahCho":[block(3),damage(3)],
@@ -248,7 +256,7 @@ RECIPES = {
  "WahTouch":[damage(6),vulnerable(1)],
  "WhistlingArrows":[block(3),f("WhileDiscardArrowShot"),return_hand(1)],
  "Wrest":[f("IfOwnImpaled"),f("Dislodge",owner=0),draw(2,0)],
- "Yah":[f("OnFirstArrowDislodged"),energy(1,0)],
+ "Yah":[f("OnArrowDislodged"),energy(1,0)],
 }
 
 
@@ -258,7 +266,7 @@ def write():
     pool=(SOURCE.parent/'MegaCrit.Sts2.Core.Models.CardPools/FoolCardPool.cs').read_text(encoding='utf-8-sig')
     native={c for c in re.findall(r'ModelDb.Card<(\w+)>',pool) if 'MultiplayerOnly' not in (SOURCE/(c+'.cs')).read_text(encoding='utf-8-sig')}
     assert native==RECIPES.keys(), (native-RECIPES.keys(),RECIPES.keys()-native)
-    lines=['# Fool v114 reviewed unit operations', '',
+    lines=['# Fool v115 reviewed unit operations', '',
            'Manually reviewed component boundaries. Melody/Shoot tags are semantic tags, not keyword effects.', '',
            '| 原卡 | 费用/蓝星/类型/目标/稀有度 | unit operations | Keywords | 英文名 |',
            '|---|---|---|---|---|']
@@ -295,13 +303,13 @@ def write():
     (ROOT/'ChaosCardGenerator/Data/fool_components.json').write_text(json.dumps(list(DEFINITIONS.values()),ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     active = {op[0] for ops in RECIPES.values() for op in ops}
     legacy = [d for d in DEFINITIONS.values() if d['template'] not in active]
-    review = ["# 愚者组件拆解审阅清单（v0.114.0）", "",
+    review = ["# 愚者组件拆解审阅清单（v0.115.0）", "",
         "85 张非多人角色牌采用逐张离线拆解，复用既有伤害、格挡、抽牌、能量、状态与回合触发器。",
         f"下表列出 {len(DEFINITIONS) - len(legacy)} 个仍有原卡来源的愚者组件；数值是可填的槽位。完整原卡组合见 [拆解表](../fool_unit_operations.md)。", "",
         "## 组合规则", "",
         "- 射击是赋予 Shoot 标签的伤害 modifier。随机牌只允许射击加一条对单伤害句，关键字不计入句数；原卡精确重建保留原卡的额外效果。",
         "- 旋律是显式 Wah/Cho/Ki 标签，名称与标签共同保存。持有条件、重放、按旋律牌增伤和打出手牌均支持七个非空子集。单、双、三旋律的相对触发频率为 1、1.5、2。",
-        "- 炫技拆成瞄准、限本回合的下一次非爪牙死亡触发、永久瞄准成长。永久奖励沿用消耗／能力要求，禁止重复触发祖先和本牌复制循环。",
+        "- 炫技拆成瞄准、下一次射击击杀触发、永久瞄准成长。永久奖励沿用消耗／能力要求，禁止重复触发祖先和本牌复制循环。",
         "- 新版怒放选择手牌变化为全力射击；旧版全力射击的消耗计数公式仍用于现有存档。",
         "- 悲伤变化在出牌结束后执行，按一次性使用加悲伤代价计价，不额外叠加消耗补偿。",
         "- 产生喜悦／悲伤及变化产物使用共用衍生物／状态槽位；旋律掩码不属于可升级的数值。",

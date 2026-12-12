@@ -239,6 +239,15 @@ internal static partial class ChaosOperationExecutor
         if (operations.Any(RequiresCompositePower))
         {
             await ArmCompositePower(card, choiceContext, cardPlay.Target);
+            if (operations.Any(operation => MultiplayerCardOperations.Has(operation,
+                    MultiplayerCardOperations.TeamTrigger)))
+            {
+                foreach (var teammate in OtherLivingPlayers(card.Owner, state.Combat.State))
+                {
+                    if (!IsSameCombat(card.Owner, state.Combat)) break;
+                    await ArmCompositePower(card, choiceContext, target: null, recipient: teammate);
+                }
+            }
             ChaosDiagnostics.Trace($"[AutoAnthony] Armed trigger effect for slot {card.Definition.Slot}: {card.DynamicTitle}");
         }
 
@@ -250,9 +259,11 @@ internal static partial class ChaosOperationExecutor
     }
 
     private static async Task ArmCompositePower(ChaosCardModel card, PlayerChoiceContext choiceContext,
-        Creature? target, int activationRootIndex = -1, ChaosCompositePower? parent = null)
+        Creature? target, int activationRootIndex = -1, ChaosCompositePower? parent = null,
+        Player? recipient = null)
     {
         var operations = card.Generated.Operations;
+        recipient ??= card.Owner;
         var power = (ChaosCompositePower)ModelDb.Power<ChaosCompositePower>().ToMutable();
         power.ActivationRootIndex = activationRootIndex;
         var permanent = activationRootIndex >= 0
@@ -260,7 +271,7 @@ internal static partial class ChaosOperationExecutor
                 || OperationRuntimeSpecCompiler.RequireStructured(operations[activationRootIndex]).Trigger?.Lifetime == "combat"
             : card.Type == CardType.Power
                 || operations.Any(operation => operation.Template is "CL:AfterTurns" or "CL:DieOnUnblockedAttack");
-        var sourceDeckIndex = parent?.SourceDeckIndex ?? (card.DeckVersion is { } deckVersion
+        var sourceDeckIndex = parent?.SourceDeckIndex ?? (recipient == card.Owner && card.DeckVersion is { } deckVersion
             ? card.Owner.Deck.Cards.ToList().FindIndex(candidate => ReferenceEquals(candidate, deckVersion)) : -1);
         power.ConfigureTinkered(card.Generated.Character, card.Definition.Slot, card.IsUpgraded, permanent,
             card.ResolvedSpecialXValue, card.ResolvedEnergyXValue, card.ResolvedStarXValue,
@@ -270,17 +281,41 @@ internal static partial class ChaosOperationExecutor
         if (parent is not null) power.RollingDamageGrowth = parent.RollingDamageGrowth;
         // A listener installed by a delayed/event trigger is already past the originating card's OnPlay.
         // Its first real card-play event must not be discarded as the arming card's completion callback.
-        if (activationRootIndex >= 0) power.IgnoreArmingCardPlay = false;
+        if (activationRootIndex >= 0 || recipient != card.Owner) power.IgnoreArmingCardPlay = false;
         var applyingCard = parent is null ? card : parent.SourceCombatCard;
-        await PowerCmd.Apply(choiceContext, power, card.Owner.Creature, 1m, card.Owner.Creature,
+        await PowerCmd.Apply(choiceContext, power, recipient.Creature, 1m, card.Owner.Creature,
             applyingCard);
     }
 
-    internal static async Task ExecuteTriggered(ChaosCompositePower power, int triggerIndex, PlayerChoiceContext choiceContext,
+    internal static Task ExecuteTriggered(ChaosCompositePower power, int triggerIndex, PlayerChoiceContext choiceContext,
         CardPlay? sourcePlay = null, CardModel? eventCard = null, Creature? eventCreature = null, decimal eventAmount = 0)
+        => power.Owner.Player is { } owner
+            ? ExecuteTriggeredForPlayer(power, owner, triggerIndex, choiceContext, sourcePlay, eventCard, eventCreature,
+                eventAmount, onlyPartyRewards: false)
+            : Task.CompletedTask;
+
+    internal static async Task ShareTriggeredRewards(ChaosCompositePower power, int triggerIndex,
+        PlayerChoiceContext choiceContext, CardPlay? sourcePlay, CardModel? eventCard, Creature? eventCreature,
+        decimal eventAmount)
     {
-        var owner = power.Owner.Player;
-        if (owner is null || power.CombatState is not { } combat) return;
+        if (power.Owner.Player is not { } owner || power.CombatState is not { } combat) return;
+        var origin = (combat, CombatManager.Instance.CurrentCombatId);
+        foreach (var teammate in OtherLivingPlayers(owner, combat))
+        {
+            if (!IsSameCombat(owner, origin) || CombatManager.Instance.IsOverOrEnding) break;
+            if (!teammate.Creature.IsAlive) continue;
+            var recipientContext = ChaosChoiceContext.Resolve(choiceContext, teammate.NetId);
+            using var recipientScope = ChaosChoiceContext.Enter(recipientContext);
+            await ExecuteTriggeredForPlayer(power, teammate, triggerIndex, recipientContext, sourcePlay, eventCard,
+                eventCreature, eventAmount, onlyPartyRewards: true);
+        }
+    }
+
+    private static async Task ExecuteTriggeredForPlayer(ChaosCompositePower power, Player owner, int triggerIndex,
+        PlayerChoiceContext choiceContext, CardPlay? sourcePlay, CardModel? eventCard, Creature? eventCreature,
+        decimal eventAmount, bool onlyPartyRewards)
+    {
+        if (power.CombatState is not { } combat) return;
         var origin = (combat, CombatManager.Instance.CurrentCombatId);
         ChaosCardModel? source;
         if (string.IsNullOrEmpty(power.ProfileId))
@@ -309,8 +344,8 @@ internal static partial class ChaosOperationExecutor
             var payload = power.SourceTinkeredDefinitionPayload;
             if (payload.Length > 0)
                 source.ApplyCapturedDefinitionSnapshot(power.Definition.Card, payload);
-            var deckVersion = power.SourceCombatCard?.DeckVersion as ChaosCardModel;
-            deckVersion ??= (uint)power.SourceDeckIndex < (uint)owner.Deck.Cards.Count
+            var deckVersion = onlyPartyRewards ? null : power.SourceCombatCard?.DeckVersion as ChaosCardModel;
+            deckVersion ??= !onlyPartyRewards && (uint)power.SourceDeckIndex < (uint)owner.Deck.Cards.Count
                             && owner.Deck.Cards[power.SourceDeckIndex] is ChaosCardModel indexed
                             && MatchesSource(indexed, power)
                 ? indexed
@@ -329,8 +364,8 @@ internal static partial class ChaosOperationExecutor
             var sourceTarget = power.SourceTargetCombatId < 0
                 ? null
                 : combat.GetCreature((uint)power.SourceTargetCombatId);
-            await ExecuteTriggered(source, triggerIndex, choiceContext, sourcePlay, eventCard, eventCreature,
-                eventAmount, sourceTarget);
+            await ExecuteTriggeredEffects(source, triggerIndex, choiceContext, sourcePlay, eventCard, eventCreature,
+                eventAmount, sourceTarget, onlyPartyRewards);
         }
         finally
         {
@@ -355,14 +390,22 @@ internal static partial class ChaosOperationExecutor
         }
     }
 
-    internal static async Task ExecuteTriggered(ChaosCardModel source, int triggerIndex, PlayerChoiceContext choiceContext,
+    internal static Task ExecuteTriggered(ChaosCardModel source, int triggerIndex, PlayerChoiceContext choiceContext,
         CardPlay? sourcePlay = null, CardModel? eventCard = null, Creature? eventCreature = null, decimal eventAmount = 0,
-        Creature? sourceTarget = null)
+        Creature? sourceTarget = null) =>
+        ExecuteTriggeredEffects(source, triggerIndex, choiceContext, sourcePlay, eventCard, eventCreature, eventAmount,
+            sourceTarget, onlyPartyRewards: false);
+
+    private static async Task ExecuteTriggeredEffects(ChaosCardModel source, int triggerIndex,
+        PlayerChoiceContext choiceContext, CardPlay? sourcePlay, CardModel? eventCard, Creature? eventCreature,
+        decimal eventAmount, Creature? sourceTarget, bool onlyPartyRewards)
     {
         var owner = source.Owner;
         var operations = source.Generated.Operations;
         var linkedOperations = Enumerable.Range(triggerIndex + 1, operations.Count - triggerIndex - 1)
             .Where(index => operations[index].Parameters.TryGetValue("triggerIndex", out var linked) && linked == triggerIndex)
+            .Where(index => !onlyPartyRewards
+                || MultiplayerCardOperations.Has(operations[index], MultiplayerCardOperations.PartyRewards))
             .ToArray();
         var unresolvedEventTargetOperations = linkedOperations
             .Where(index => !RequiresCompositePower(operations[index]))
@@ -621,7 +664,7 @@ internal static partial class ChaosOperationExecutor
             : selectedEffect.Template == "R:CopySelectedColorlessCard"
                 ? candidate => candidate.VisualCardPool.IsColorless
             : selectedEffect.Template == "NCR:AddVoidToSelectedHandCard"
-                ? candidate => !candidate.Keywords.Contains(CardKeyword.Ethereal)
+                ? candidate => !candidate.GetKeywordsWithSources(KeywordSources.Local).Contains(CardKeyword.Ethereal)
                 : selectedEffect.Template == "NCR:AddRetainToSelectedHandCard"
                     ? candidate => !candidate.Keywords.Contains(CardKeyword.Retain)
                     : null;
@@ -700,6 +743,27 @@ internal static partial class ChaosOperationExecutor
         // as Inferno are unpowered, so never restore that obsolete Strength/Vigor contribution onto a Power.
         if (card.Type != CardType.Power)
             amount += card.CapturedExternalDamageBonus(index);
+
+        if (MultiplayerCardOperations.Has(operation, MultiplayerCardOperations.AllPlayers)
+            && (runtimeSpec.Opcode == "create_copy" || operation.Template == "NCR:CreateCopyInDiscard"))
+        {
+            var count = runtimeSpec.Opcode == "create_copy" ? ExecutableOperationCount(operation, amount) : 1;
+            var pile = runtimeSpec.DestinationZone == "hand" ? PileType.Hand : PileType.Discard;
+            var original = runtimeSpec.Variant is "referenced_card" or "referenced_attack"
+                ? ReferencedCard(operation, state) : card;
+            if (original is not null)
+            {
+                foreach (var recipient in LivingPlayersIncludingOwner(card, combatState))
+                {
+                    if (!IsSameCombat(card.Owner, state.Combat)) break;
+                    var copies = PrepareCombatCards(combatState, recipient, count,
+                        () => original.CreateCloneForPlayer(recipient));
+                    UpgradeGeneratedCards(card, index, copies);
+                    await AddGeneratedCardsToCombat(card, copies, pile, operation);
+                }
+            }
+            return;
+        }
 
         // All of these operations mean “create the slotted derivative in Hand”. Dispatch by the stable producer
         // operation rather than by the derivative's localized name/native class, so Ultimate Chaos substitutions
@@ -933,8 +997,8 @@ internal static partial class ChaosOperationExecutor
             {
                 var count = ExecutableOperationCount(card.Generated.Operations[operationIndex], amount);
                 if (count == 0) return true;
-                var candidates = RandomCombatGenerationCandidates(ModelDb.CardPool<ColorlessCardPool>()
-                        .GetUnlockedCards(card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
+                var candidates = ModelDb.CardPool<ColorlessCardPool>()
+                    .GetUnlockedCards(card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint)
                     .Where(candidate => candidate.Id != card.Id);
                 var generated = CardFactory.GetDistinctForCombat(card.Owner, candidates, count,
                     card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
@@ -1382,11 +1446,8 @@ internal static partial class ChaosOperationExecutor
             {
                 var count = ExecutableOperationCount(operation, amount);
                 if (count == 0) return;
-                var candidates = RandomCombatGenerationCandidates(card.Owner.Character.CardPool.GetUnlockedCards(
-                    card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
-                    .Where(candidate => candidate.Type == CardType.Attack);
-                var generated = CardFactory.GetForCombat(card.Owner, candidates, count,
-                    card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
+                var candidates = CurrentCharacterCards(card).Where(candidate => candidate.Type == CardType.Attack);
+                var generated = GetCombatCardsWithReplacement(card.Owner, candidates, count);
                 UpgradeGeneratedCards(card, operationIndex, generated);
                 foreach (var created in generated)
                     await CardPileCmd.AddGeneratedCardToCombat(created, PileType.Hand, card.Owner);
@@ -1396,8 +1457,8 @@ internal static partial class ChaosOperationExecutor
             {
                 var count = ExecutableOperationCount(operation, amount);
                 if (count == 0) return;
-                var candidates = RandomCombatGenerationCandidates(ModelDb.CardPool<ColorlessCardPool>()
-                        .GetUnlockedCards(card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
+                var candidates = ModelDb.CardPool<ColorlessCardPool>()
+                    .GetUnlockedCards(card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint)
                     .Where(candidate => candidate.Id != card.Id);
                 var generated = CardFactory.GetDistinctForCombat(card.Owner, candidates, count,
                     card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
@@ -1410,11 +1471,9 @@ internal static partial class ChaosOperationExecutor
             {
                 var count = ExecutableOperationCount(operation, amount);
                 if (count == 0) return;
-                var candidates = RandomCombatGenerationCandidates(card.Owner.Character.CardPool.GetUnlockedCards(
-                        card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
+                var candidates = CurrentCharacterCards(card)
                     .Where(candidate => candidate.EnergyCost is { Canonical: 0, CostsX: false });
-                var generated = CardFactory.GetForCombat(card.Owner, candidates, count,
-                    card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
+                var generated = GetCombatCardsWithReplacement(card.Owner, candidates, count);
                 UpgradeGeneratedCards(card, operationIndex, generated);
                 foreach (var created in generated)
                     await CardPileCmd.AddGeneratedCardToCombat(created, PileType.Hand, card.Owner);
@@ -1493,10 +1552,10 @@ internal static partial class ChaosOperationExecutor
             }
             case "CL:ChooseFromRandomDrawCards":
             {
-                var optionCount = ExecutableGeneratedCardCount(amount);
+                var optionCount = GeneratedCardChoiceCandidateCount(amount);
                 if (optionCount == 0) return;
                 var options = PileType.Draw.GetPile(card.Owner).Cards.ToList().StableShuffle(
-                    card.Owner.RunState.Rng.CombatCardSelection).Take(Math.Min(optionCount, 4)).ToHashSet();
+                    card.Owner.RunState.Rng.CombatCardSelection).Take(optionCount).ToHashSet();
                 var selected = (await SelectFromCombatPileIfAny(choiceContext, PileType.Draw.GetPile(card.Owner),
                     card.Owner, new CardSelectorPrefs(SelectionPrompt("DISCARD_TO_HAND"), 1), options.Contains)).FirstOrDefault();
                 if (selected is not null) await CardPileCmd.Add(selected, PileType.Hand);
@@ -1675,8 +1734,8 @@ internal static partial class ChaosOperationExecutor
                 var count = ExecutableOperationCount(operation, amount);
                 if (count == 0) return;
                 var generated = CardFactory.GetDistinctForCombat(card.Owner,
-                    RandomCombatGenerationCandidates(ModelDb.CardPool<ColorlessCardPool>().GetUnlockedCards(
-                        card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint)), count,
+                    ModelDb.CardPool<ColorlessCardPool>().GetUnlockedCards(
+                        card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint), count,
                     card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
                 UpgradeGeneratedCards(card, operationIndex, generated);
                 await CardPileCmd.AddGeneratedCardsToCombat(generated, PileType.Hand, card.Owner);
@@ -1858,10 +1917,7 @@ internal static partial class ChaosOperationExecutor
             {
                 var count = ExecutableOperationCount(operation, amount);
                 if (count == 0) return;
-                var pool = RandomCombatGenerationCandidates(card.Owner.Character.CardPool.GetUnlockedCards(
-                        card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
-                    .Where(candidate => candidate.Rarity is not (CardRarity.Basic or CardRarity.Ancient))
-                    .ToArray();
+                var pool = CurrentCharacterCards(card);
                 var generated = CardFactory.GetDistinctForCombat(card.Owner, pool, count,
                     card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
                 UpgradeGeneratedCards(card, operationIndex, generated);
@@ -2067,9 +2123,20 @@ internal static partial class ChaosOperationExecutor
 
     private static void ApplyKeywordToSelected(GeneratorOperation operation, ChaosExecutionState state, CardKeyword keyword)
     {
-        if (operation.CardTargetSlot is { } slot && state.CardSlots.TryGetValue(slot, out var selected)
-            && !selected.Keywords.Contains(keyword))
-            CardCmd.ApplyKeyword(selected, keyword);
+        if (operation.CardTargetSlot is not { } slot) return;
+        if (state.CardSelections.TryGetValue(slot, out var selection))
+        {
+            foreach (var selected in selection)
+                ApplyLocalKeyword(selected, keyword);
+        }
+        else if (state.CardSlots.TryGetValue(slot, out var eventCard))
+            ApplyLocalKeyword(eventCard, keyword);
+    }
+
+    private static void ApplyLocalKeyword(CardModel card, CardKeyword keyword)
+    {
+        if (!card.GetKeywordsWithSources(KeywordSources.Local).Contains(keyword))
+            CardCmd.ApplyKeyword(card, keyword);
     }
 
     private static Dictionary<PowerModel, int> CaptureTargetDebuffs(Creature target)
@@ -2152,15 +2219,29 @@ internal static partial class ChaosOperationExecutor
         var combat = CaptureCombatSelection(owner);
         if (combat.State is not { } state || count <= 0 || !CanContinueCombatSelection(owner, combat)) return;
         var upgraded = DerivativeIsUpgraded(card, operationIndex);
-        var cards = PrepareCombatCards(state, owner, count,
-            () => ChaosDerivativeResolver.Create(state, owner, operation, upgraded));
-        if (!CanContinueCombatSelection(owner, combat))
+        var recipients = MultiplayerCardOperations.Has(operation, MultiplayerCardOperations.AllPlayers)
+            ? LivingPlayersIncludingOwner(card, state) : [owner];
+        foreach (var recipient in recipients)
         {
-            foreach (var prepared in cards) ChaosCardMaterializer.ReleaseUnplacedCombatCard(state, owner, prepared);
-            return;
+            if (!CanContinueCombatSelection(owner, combat)) return;
+            var cards = PrepareCombatCards(state, recipient, count,
+                () => ChaosDerivativeResolver.Create(state, recipient, operation, upgraded));
+            if (!CanContinueCombatSelection(owner, combat))
+            {
+                foreach (var prepared in cards) ChaosCardMaterializer.ReleaseUnplacedCombatCard(state, recipient, prepared);
+                return;
+            }
+            await AddGeneratedCardsToCombat(card, cards, pile, operation, position ?? CardPilePosition.Bottom);
         }
-        await AddGeneratedCardsToCombat(card, cards, pile, operation, position ?? CardPilePosition.Bottom);
     }
+
+    internal static Player[] OtherLivingPlayers(Player owner, ICombatState? combat) => combat is null
+        ? [] : combat.GetTeammatesOf(owner.Creature)
+            .Where(creature => creature.IsAlive && creature.Player is not null && creature.Player != owner)
+            .Select(creature => creature.Player!).OrderBy(player => player.NetId).ToArray();
+
+    private static Player[] LivingPlayersIncludingOwner(ChaosCardModel card, ICombatState combat) =>
+        [card.Owner, .. OtherLivingPlayers(card.Owner, combat)];
 
     private static CardModel[] PrepareCombatCards(ICombatState combat, Player owner, int count, Func<CardModel> create)
     {
@@ -2323,8 +2404,7 @@ internal static partial class ChaosOperationExecutor
             {
                 var count = ExecutableOperationCount(operation, amount);
                 if (count == 0) return;
-                var powers = RandomCombatGenerationCandidates(card.Owner.Character.CardPool.GetUnlockedCards(
-                        card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
+                var powers = CurrentCharacterCards(card)
                     .Where(candidate => candidate.Type == CardType.Power);
                 var generated = CardFactory.GetDistinctForCombat(card.Owner, powers, count,
                     card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
@@ -2607,8 +2687,7 @@ internal static partial class ChaosOperationExecutor
         }
         if (operation.Template == "I:ProxyAtomic_WhiteNoise")
         {
-            var powers = RandomCombatGenerationCandidates(card.Owner.Character.CardPool.GetUnlockedCards(
-                    card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
+            var powers = CurrentCharacterCards(card)
                 .Where(candidate => candidate.Type == CardType.Power);
             var generated = CardFactory.GetDistinctForCombat(card.Owner, powers, 1,
                 card.Owner.RunState.Rng.CombatCardGeneration).ToArray();
@@ -2627,29 +2706,24 @@ internal static partial class ChaosOperationExecutor
             if (!CanContinueCombatSelection(card.Owner, selectionCombat)) return;
             IEnumerable<CardModel> pool;
             if (operation.Template == "I:ProxyAtomic_Quasar")
-                pool = RandomCombatGenerationCandidates(ModelDb.CardPool<ColorlessCardPool>().GetUnlockedCards(
-                    card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint));
+                pool = ModelDb.CardPool<ColorlessCardPool>().GetUnlockedCards(
+                    card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint);
             else if (operation.Template == "CL:ProxyAtomic_Splash")
             {
                 var pools = card.Owner.UnlockState.CharacterCardPools.ToList();
                 if (pools.Count > 1) pools.Remove(card.Owner.Character.CardPool);
-                pool = RandomCombatGenerationCandidates(pools.SelectMany(candidate => candidate.GetUnlockedCards(
-                        card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint)))
+                pool = pools.SelectMany(candidate => candidate.GetUnlockedCards(
+                        card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint))
                     .Where(candidate => candidate.Type == CardType.Attack);
             }
             else
-                pool = RandomCombatGenerationCandidates(card.Owner.Character.CardPool.GetUnlockedCards(
-                    card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint));
+                pool = CurrentCharacterCards(card);
 
-            // FromChooseACardScreen throws for four or more cards. New definitions are capped during generation,
-            // and this runtime clamp keeps pre-cap snapshots safe without regenerating the saved card.
             var candidateCount = GeneratedCardChoiceCandidateCount(card.OperationAmount(operationIndex));
             if (candidateCount == 0) return;
             var generated = CardFactory.GetDistinctForCombat(card.Owner, pool, candidateCount,
                 card.Owner.RunState.Rng.CombatCardGeneration).ToList();
-            // A requested nonzero choice can still produce no legal combat cards after unlock/multiplayer filters.
-            // Never open a choice holder with an empty list: the base UI waits for a selection that cannot exist.
-            if (!HasGeneratedCardChoiceCandidates(candidateCount, generated.Count)) return;
+            if (generated.Count == 0) return;
             UpgradeGeneratedCards(card, operationIndex, generated);
             CardModel? selected;
             if (choiceContext is ThrowingPlayerChoiceContext)
@@ -2662,6 +2736,7 @@ internal static partial class ChaosOperationExecutor
                     : SelectAutomatically(card.Owner, generated, new CardSelectorPrefs(
                         SelectionPrompt("SELECT_HAND_CARD"), 1)).FirstOrDefault();
             }
+            // The compact picker accepts at most three cards. The native grid can show the full larger list.
             else if (generated.Count <= 3)
                 selected = await AwaitCombatSelection(CardSelectCmd.FromChooseACardScreen(choiceContext,
                     generated, card.Owner, canSkip: true), card.Owner, selectionCombat);
@@ -3124,7 +3199,7 @@ internal static partial class ChaosOperationExecutor
             created = Enumerable.Range(0, count).Select(_ => referencedCard.CreateClone());
         else if (spec.Opcode == "create_card" && spec.Variant == "current_character_random")
             created = CardFactory.GetDistinctForCombat(card.Owner,
-                RandomCombatGenerationCandidates(CurrentCharacterCards(card)), count,
+                CurrentCharacterCards(card), count,
                 card.Owner.RunState.Rng.CombatCardGeneration);
         var materialized = created.ToArray();
         UpgradeGeneratedCards(card, operationIndex, materialized);
@@ -3362,7 +3437,7 @@ internal static partial class ChaosOperationExecutor
         {
             var count = ExecutableOperationCount(operation, amount);
             if (count == 0) return;
-            var attackPool = RandomCombatGenerationCandidates(CurrentCharacterCards(card))
+            var attackPool = CurrentCharacterCards(card)
                 .Where(candidate => candidate.Type == CardType.Attack).ToArray();
             ChaosDiagnostics.Trace($"[AutoAnthony] Random Attack pool contains {attackPool.Length} card(s) before combat-generation filtering.");
             var created = CardFactory.GetDistinctForCombat(card.Owner, attackPool, count,
@@ -3514,7 +3589,7 @@ internal static partial class ChaosOperationExecutor
             // independent attack hits through the same execution path.
             var modifierSpec = EffectiveRuntimeSpec(card, index);
             if (modifier.Template == "F:ExtraHitsPerMelody")
-                additionalHits += modifierAmount * MelodyCmd.MelodiesThisTurn(card.Owner) * dependencyRepeats;
+                additionalHits += modifierAmount * MelodyCmd.MelodyCount(card.Owner) * dependencyRepeats;
             else if (modifier.Template == "F:DoubleAgainstImpaled")
             {
                 if (state.Target is not null && ArrowCmd.CreatureIsImpaledByArrow(state.Target)) damage *= 2;
@@ -3905,7 +3980,7 @@ internal static partial class ChaosOperationExecutor
         return ConditionMatches(card, card.Generated.Operations[triggerIndex], state);
     }
 
-    private static GeneratorOperation? DependencyPrefix(ChaosCardModel card, int effectIndex)
+    internal static GeneratorOperation? DependencyPrefix(ChaosCardModel card, int effectIndex)
     {
         if (effectIndex <= 0) return null;
         var prefix = card.Generated.Operations[effectIndex - 1];
@@ -4025,19 +4100,14 @@ internal static partial class ChaosOperationExecutor
         return pool.GetUnlockedCards(card.Owner.UnlockState, card.Owner.RunState.CardMultiplayerConstraint);
     }
 
-    /// <summary>
-    /// Random in-combat card creation must not turn run-persistent restricted effects (healing, maximum HP, gold,
-    /// potions, or permanent card growth) into repeatable resources.  Vanilla cards keep vanilla behaviour; this
-    /// filter only removes generated AutoAnthony definitions whose operation list contains such an effect.
-    /// </summary>
-    private static IEnumerable<CardModel> RandomCombatGenerationCandidates(IEnumerable<CardModel> candidates) =>
-        candidates.Where(CanBeRandomlyGeneratedInCombat);
-
-    internal static bool CanBeRandomlyGeneratedInCombat(CardModel candidate) =>
-        candidate is not ChaosCardModel chaos || CanBeRandomlyGeneratedInCombat(chaos.Generated.Operations);
-
-    internal static bool CanBeRandomlyGeneratedInCombat(IReadOnlyList<GeneratorOperation> operations) =>
-        !operations.Any(CardEffectRules.IsRestrictedEffect);
+    private static CardModel[] GetCombatCardsWithReplacement(Player owner, IEnumerable<CardModel> candidates, int count)
+    {
+        // The native repeatable factory assumes it has a candidate for every draw.
+        var eligible = CardFactory.FilterForCombat(candidates).Where(card => card.IsAllowedInRun(owner.RunState)).ToArray();
+        return eligible.Length == 0
+            ? []
+            : CardFactory.GetForCombat(owner, eligible, count, owner.RunState.Rng.CombatCardGeneration).ToArray();
+    }
 
     /// <summary>
     /// CardSelectCmd reserves and begins a multiplayer choice before it checks whether a hand/pile has any legal
@@ -4350,7 +4420,7 @@ internal static partial class ChaosOperationExecutor
     private static LocString SelectionPrompt(string key) => new("cards", $"AUTO_ANTHONY.{key}");
 
     private static bool IsLingeringTrigger(GeneratorOperation operation) => operation.Scope == OperationScope.ConditionalTrigger
-        && (operation.Template is "F:UntilNonMinionDies" or "F:WhenThisDislodgesArrow" or "F:WhileDiscardArrowShot"
+        && (operation.Template is "F:UntilNonMinionDies" or "F:NextShotKills" or "F:WhenThisDislodgesArrow" or "F:WhileDiscardArrowShot"
             or "C:untilTurnEnd" or "C:untilTurnEndCardDrawn" or "C:after" or "C:for"
             or "C:grantNextAttacksThisTurn" or "C:grantNextAttack" or "C:untilTurnEndCardPlayed"
             or "C:untilTurnEndAttackPlayed" or "C:untilTurnEndAttackReceived"
@@ -4361,7 +4431,7 @@ internal static partial class ChaosOperationExecutor
             or "CL:AtNextTurnStart");
 
     private static bool IsCompositePowerTrigger(GeneratorOperation operation) => operation.Scope == OperationScope.ConditionalTrigger
-        && (operation.Template is "F:UntilNonMinionDies" or "C:untilTurnEnd" or "C:untilTurnEndCardDrawn" or "C:for"
+        && (operation.Template is "F:UntilNonMinionDies" or "F:NextShotKills" or "C:untilTurnEnd" or "C:untilTurnEndCardDrawn" or "C:for"
             or "C:grantNextAttacksThisTurn" or "C:grantNextAttack" or "C:untilTurnEndCardPlayed"
             or "C:untilTurnEndAttackPlayed" or "C:untilTurnEndAttackReceived"
             or "C:VulnerableEnemyDamageReductionThisTurn"
@@ -4414,7 +4484,7 @@ internal static partial class ChaosOperationExecutor
     {
         // Most card-reference operations select one card and use their number for a different purpose (notably
         // "play the selected Skill N times"). Only batch operations interpret their amount as selection count.
-        if (operation.Template == "R:PutSelectedHandCardsOnDraw")
+        if (operation.Template is "R:PutSelectedHandCardsOnDraw" or "NCR:AddVoidToSelectedHandCard")
             // Glimmer's native PutBack=1 is implicit in this component. Missing numeric slots are not X=0.
             return SkipsCardSelectionAtZero(operation, amount) ? 0 : Math.Max(1, amount);
         if (operation.Template == "CL:TransformSelectedHandCards")
@@ -4429,6 +4499,7 @@ internal static partial class ChaosOperationExecutor
         if (amount > 0
             || operation.Template is not ("R:PlaySelectedSkillMultipleTimes"
                 or "R:PutSelectedHandCardsOnDraw"
+                or "NCR:AddVoidToSelectedHandCard"
                 or "CL:TransformSelectedHandCards"))
             return false;
         return OperationRuntimeSpecCompiler.RequireStructured(operation).Values.Any(value =>
@@ -4455,9 +4526,8 @@ internal static partial class ChaosOperationExecutor
             return ExecutableGeneratedCardCount(amount);
         return operation.Template == "D:CreateTwoWoundsInDiscard" ? 2 : 1;
     }
-    internal static int GeneratedCardChoiceCandidateCount(int amount) => Math.Clamp(amount, 0, 4);
-    internal static bool HasGeneratedCardChoiceCandidates(int requestedCount, int generatedCount) =>
-        GeneratedCardChoiceCandidateCount(requestedCount) > 0 && generatedCount > 0;
+    internal static int GeneratedCardChoiceCandidateCount(int amount) =>
+        Math.Clamp(amount, 0, NumericGenerationTuning.MaximumCardActionCount);
     internal static int RandomDrawAutoplayLimit(int amount) => Math.Max(0, amount);
     internal static int RandomHandAutoplayLimit(int amount) => Math.Max(0, amount);
     /// <summary>

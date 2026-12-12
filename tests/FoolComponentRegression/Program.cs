@@ -8,7 +8,7 @@ static void Require(bool condition, string message)
 
 static GeneratorOperation Operation(ComponentAtom atom, int? owner = null) => new(
     atom.Template, atom.Scope, atom.ChineseText,
-    owner is { } index ? new Dictionary<string, int> { ["triggerIndex"] = index } : [],
+    owner is { } index ? new Dictionary<string, int> { ["triggerIndex"] = index } : new Dictionary<string, int>(),
     RequiresSingleTarget: atom.RequiresSingleTarget,
     RuntimeSpec: atom.RuntimeSpec, LocalizedText: atom.LocalizedText);
 
@@ -51,6 +51,36 @@ if (args.FirstOrDefault() == "--native-upgrades")
 // collide only on the resulting template and verify the losing candidate cannot reserve names or an exact key.
 var finishCard = typeof(ComponentAssemblyGenerator).GetMethod("TryFinalizeUniqueCard",
     BindingFlags.Instance | BindingFlags.NonPublic)!;
+if (args.Contains("--passive-budget"))
+{
+    var whistle = fool.Recipes.Single(card => card.Id == "WhistlingArrows");
+    var block = Operation(whistle.Atoms[0]);
+    var listener = Operation(whistle.Atoms[1]);
+    var returns = Operation(whistle.Atoms[2], 1);
+    var attack = catalogs.SelectMany(catalog => catalog.Atoms).First(atom => atom.Template == "T:D");
+    var necrobinder = catalogs.Single(catalog => catalog.Character == GeneratedCharacter.Necrobinder);
+    var ostyDamage = Operation(necrobinder.Atoms.First(atom => atom.Template == "NCR:OstyAllDamage"), 1);
+    var orbCheck = Operation(catalogs.Single(catalog => catalog.Character == GeneratedCharacter.Defect)
+        .Atoms.First(atom => atom.Template == "D:IfHasFrost"), 1);
+
+    bool Finalizes(params GeneratorOperation[] operations)
+    {
+        var assembler = new ComponentAssemblyGenerator(new Random(3182), GeneratedCharacter.Fool,
+            new HashSet<string>(), new HashSet<string>());
+        var card = new GeneratedCard(whistle.Cost, GeneratedCardType.Skill, TargetMode.Other,
+            whistle.OriginalRarity, "", [], operations, Character: GeneratedCharacter.Fool);
+        return (bool)finishCard.Invoke(assembler, [card, 0, null, null, false, (double)whistle.Cost])!;
+    }
+
+    Require(Finalizes(block, listener, returns), "The native discard-to-hand payoff was rejected.");
+    Require(!Finalizes(block, listener, orbCheck, ostyDamage), "A pile listener fired damage without a card move.");
+    Require(!Finalizes(block, listener, returns, Operation(attack, 1)),
+        "A return payoff made a separate background attack legal.");
+    Require(!Finalizes(listener, Operation(whistle.Atoms[2], 0)),
+        "A passive-only template cleared the active budget floor.");
+    Console.WriteLine("PASS: card movement and active-share requirements for passive effects.");
+    return;
+}
 var melodyFixture = new GeneratedCard(1, GeneratedCardType.Skill, TargetMode.Other, GeneratedRarity.Common,
     "", [], [Operation(fool.Atoms.First(atom => atom.Template == "N:B"))],
     Character: GeneratedCharacter.Fool);
@@ -59,7 +89,7 @@ bool TryFinish(int seed, HashSet<string> keys, HashSet<string> chinese, HashSet<
 {
     var generator = new ComponentAssemblyGenerator(new Random(seed), GeneratedCharacter.Fool, chinese, english,
         usedEffectSignatures: keys);
-    object?[] arguments = [melodyFixture, 0, null, null, true];
+    object?[] arguments = [melodyFixture, 0, null, null, true, null];
     var success = (bool)finishCard.Invoke(generator, arguments)!;
     duplicateFailures = (int)arguments[1]!;
     completed = arguments[3] as GeneratedCard;
@@ -131,14 +161,14 @@ foreach (var native in NativeCardDecompositionApi.Cards.Where(card => card.Pool 
         $"Fool native upgrade could not reconstruct: {native.ClassName}: {string.Join(',', unsupported)}.");
 var showOff = fool.Recipes.Single(recipe => recipe.Id == "ShowOff");
 Require(showOff.Atoms.Select(atom => atom.Template).SequenceEqual(
-    ["F:Aim", "F:UntilNonMinionDies", "F:IncreaseAimRun"]), "Permanent Aim growth was not split.");
+    ["F:Aim", "F:NextShotKills", "F:IncreaseAimRun"]), "Permanent Aim growth was not split.");
 Require(showOff.TriggerOwners.SequenceEqual([-1, -1, 1]), "Growth lost its one-shot owner.");
 Require(showOff.Tags.Contains(CardTag.Exhaust), "Native Show Off must retain Exhaust.");
 
 var oneShot = Operation(showOff.Atoms[1]);
 var growth = Operation(showOff.Atoms[2], 0);
-Require(OperationRuntimeSpecCompiler.GetOrCompile(oneShot).Trigger?.Lifetime == "this_turn_once",
-    "The permanent-growth gate must expire after this turn or its first success.");
+Require(OperationRuntimeSpecCompiler.GetOrCompile(oneShot).Trigger is { Kind: "next_shot_kills", Lifetime: "combat" },
+    "The permanent-growth gate must wait across turns and resolve on the next Shot.");
 Require(CardEffectRules.IsRestrictedEffect(showOff.Atoms[2]) && CardEffectRules.IsRestrictedEffect(growth),
     "Permanent Aim growth did not enter the common restricted-effect policy.");
 Require(CardEffectRules.IsPersistentPowerFoundation(growth), "Restricted growth cannot establish a Power.");
@@ -216,7 +246,9 @@ Require(OperationRuntimeSpecCompiler.TryReplaceFixedValue(damage, "damage", arro
 Require(arrowCenter > 6 && Math.Abs(WholeValue([arrow, sampledArrowDamage]) - WholeValue([damage])) <= 55d,
     "Arrow sampling uses ordinary damage numbers and relies on floor repair instead of its own marginal price.");
 var twinHost = Array.FindIndex(twinShot, CardEffectRules.IsEnemyDamage);
-Require(OperationRuntimeSpecCompiler.TryReplaceFixedValue(twinShot[twinHost], "damage", 8, out var strongerTwin),
+var twinDamage = OperationRuntimeSpecCompiler.StaticLiteralValue(twinShot[twinHost], "damage", 0);
+Require(twinDamage == 8, "Twin Shot must use its v115 base damage.");
+Require(OperationRuntimeSpecCompiler.TryReplaceFixedValue(twinShot[twinHost], "damage", twinDamage + 1, out var strongerTwin),
     "Twin Shot fixture has no damage slot.");
 var strongerTwinOperations = twinShot.ToArray();
 strongerTwinOperations[twinHost] = strongerTwin;
@@ -224,7 +256,7 @@ Require(Math.Abs(WholeValue(strongerTwinOperations) - WholeValue(twinShot) - 110
     "Multi-hit Arrow upgrades no longer price their actual two-hit marginal damage.");
 Console.WriteLine("PASS: native Foolish/Quick/Twin Shot budget anchors; ordinary damage unchanged; multi-hit upgrade marginal value.");
 foreach (var melody in fool.Atoms.Where(atom => new[] { "F:PlayMelodyCards", "F:IfWahCho", "F:IfChoKi",
-    "F:CostIfWahKi", "F:ReplayWahCho", "F:DamagePerChoKiCard" }.Contains(atom.Template)).DistinctBy(atom => atom.Template))
+    "F:CostIfWahKi", "F:ReplayMelodyCards", "F:DamagePerChoKiCard" }.Contains(atom.Template)).DistinctBy(atom => atom.Template))
 for (var mask = 1; mask <= 7; mask++)
 {
     var selected = FoolMelodySubset.WithMask(melody, mask);

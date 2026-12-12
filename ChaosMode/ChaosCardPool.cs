@@ -82,8 +82,7 @@ public sealed class ChaosFoolCardPool : CardPoolModel
 
 public static class ChaosCardRegistry
 {
-    public const int Count = ChaosRunDefinitions.TotalCount * 4 + ChaosRunDefinitions.SilentTotalCount
-        + ChaosRunDefinitions.ColorlessCount + ChaosRunDefinitions.FoolTotalCount;
+    public static int Count => ChaosRunDefinitions.SupportedPools.Sum(character => TypesFor(character).Count);
     public static IReadOnlyList<Type> Types { get; } = typeof(ChaosCard000).Assembly.GetTypes()
         .Where(type => !type.IsAbstract && type.BaseType == typeof(ChaosCardModel) && type.Name.StartsWith("ChaosCard", StringComparison.Ordinal))
         .OrderBy(type => type.Name, StringComparer.Ordinal)

@@ -265,7 +265,7 @@ public static class CardTextStyle
                     "将你弃牌堆的一张随机攻击牌放入你的手牌", StringComparison.Ordinal);
         }
 
-        return NormalizeCommon(text);
+        return MultiplayerCardOperations.Render(operation, NormalizeCommon(text), chinese: true);
     }
 
     /// <summary>For legacy callers that do not have an operation template.</summary>

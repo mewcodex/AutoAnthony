@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-# Run the actual four production lifecycle methods with minimal engine/event stubs (PowerShell 7).
+# Run the production lifetimes with a controlled schedule. Test-MayhemPhase checks how the schedule is built.
 $source = Get-Content (Join-Path $PSScriptRoot '../ChaosMode/ChaosCompositePower.cs') -Raw
 $start = $source.IndexOf('    public override async Task AfterSideTurnStart(')
 $end = $source.IndexOf('    public override async Task AfterCardExhausted(', $start)
@@ -28,8 +28,8 @@ public record Spec(Trigger Trigger);
 public static class OperationRuntimeSpecCompiler { public static Spec RequireStructured(Op op)=>new(new(op.Template,op.Lifetime)); }
 public static class ChaosOperationExecutor {public static bool RequiresCompositePower(Op op)=>true;}
 public static class CardEffectRules {public static bool IsNextAttackGrantTrigger(Op op)=>op.Template is "next_attack" or "next_attacks_this_turn";}
-public record CardData(Op[] Operations);
-public record DefinitionData(CardData Card);
+public record Schedule(bool RepeatedNextTurnNeedsChoice, bool NextTurnNeedsChoice, List<int> SideStart,
+    List<int> PlayerSetup, List<int> AutoPrePlay, bool HasFirstCardReplay = false);
 public abstract class Base {
  public virtual Task AfterSideTurnStart(CombatSide side,IReadOnlyList<Creature> participants,ICombatState state)=>Task.CompletedTask;
  public virtual Task AfterPlayerTurnStart(PlayerChoiceContext context,Player player)=>Task.CompletedTask;
@@ -46,25 +46,29 @@ public class Power : Base {
  public bool OwnerTurnEffectsExpired,DefensiveTurnEffectsExpired,NextAttackTriggerAvailable,NextAttackReplayAvailable,NextAttackFreeAvailable,LegacyBomb;
  public int Removals,_remainingTurnTriggers,_attacksPlayedThisTurn,_cardsPlayedTowardTrigger,_delayedTurns,NextAttackTriggersRemaining;
  public List<Op> Extra=new();
- public DefinitionData Definition=>new(new(EffectivePowerOperations()));
+ public HashSet<int> ConsumedFoolDeathTriggers=new();
  public HashSet<string> Choices=new();
  public Dictionary<string,int> Fired=new();
- public Op[] EffectiveDescriptionOperations()=>[];
- public Op[] EffectivePowerOperations()=>new Op[]{new("next_turn_start"),new("next_turns_start"),new("turns_elapsed")}
+ public IReadOnlyList<Op> EffectivePowerOperations()=>new Op[]{new("next_turn_start"),new("next_turns_start"),new("turns_elapsed")}
   .Concat(Permanent && !LegacyBomb?new[]{new Op("turn_start")}:Array.Empty<Op>()).Concat(Extra).ToArray();
- public bool HasTriggerWithLinkedEffect(Op[] ops,string trigger,string effect)=>false;
- public string TriggerKind(Op op)=>op.Template;
- public bool StartTriggerNeedsPlayerChoice(params string[] kinds)=>kinds.Any(Choices.Contains);
+ public bool OwnsOperation(int index)=>true;
+ public IEnumerable<Op> OwnedOperations()=>EffectivePowerOperations();
+ public bool HasTrigger(string kind)=>OwnedOperations().Any(op=>op.Template==kind);
+ public Schedule GetTurnStartSchedule() {
+  var indices = OwnedOperations().Select((op,index)=>(op,index))
+      .Where(pair=>pair.op.Template=="turn_start").Select(pair=>pair.index).ToList();
+  var choice=Choices.Contains("turn_start");
+  return new(Choices.Contains("next_turns_start"),Choices.Contains("next_turn_start"),
+      choice?[]:indices,choice?indices:[],[]);
+ }
  public Task FireTriggers(string kind,PlayerChoiceContext context) {
   if(Removed)throw new Exception("Trigger after removal: "+kind);
   if(Choices.Contains(kind) && context is ThrowingPlayerChoiceContext)throw new Exception("Missing player-choice context");
   Fired[kind]=Fired.GetValueOrDefault(kind)+1; return Task.CompletedTask;
  }
- public async Task FireTriggersAny(string[] kinds,PlayerChoiceContext context, bool autoPrePlay = false)
+ public async Task FireTriggerIndices(List<int> indices,PlayerChoiceContext context)
  {
-  foreach(var kind in kinds)
-   if(EffectivePowerOperations().Any(operation=>operation.Template==kind))
-    await FireTriggers(kind,context);
+  foreach(var index in indices) await FireTriggers(EffectivePowerOperations()[index].Template,context);
  }
 '@
 $tests = @'

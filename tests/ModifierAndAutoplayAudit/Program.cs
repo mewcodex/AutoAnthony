@@ -64,12 +64,12 @@ foreach(var template in new[]{"D:AutoPlayRandomAttackFromDraw","I:AutoPlayRandom
 var scaleMethod=typeof(ComponentAssemblyGenerator).GetMethod("ScaleWholeCardNumericRewardsCore",
     BindingFlags.NonPublic|BindingFlags.Static)!;
 var playPackage=new List<GeneratorOperation>{Amount(host,25),Amount(Operation("R:PlaySelectedSkillMultipleTimes"),2)};
-if(!(bool)scaleMethod.Invoke(null,[playPackage,0.96d,false,GeneratedCharacter.Regent,false])!
+if(!(bool)scaleMethod.Invoke(null,[playPackage,0.96d,false,GeneratedCharacter.Regent,false,null])!
     || OperationRuntimeSpecCompiler.PrimaryStaticLiteralValue(playPackage[1],0)!=2)
     throw new Exception("A mild correction collapsed two free plays to one");
 var bonusPackage=new List<GeneratorOperation>{Amount(host,10),Operation("R:ForEachGeneratedCardCombat"),
     Amount(Operation("R:BonusPerGeneratedCardThisCombat"),2)};
-if(!(bool)scaleMethod.Invoke(null,[bonusPackage,0.96d,false,GeneratedCharacter.Regent,false])!
+if(!(bool)scaleMethod.Invoke(null,[bonusPackage,0.96d,false,GeneratedCharacter.Regent,false,null])!
     || OperationRuntimeSpecCompiler.PrimaryStaticLiteralValue(bonusPackage[2],0)!=2
     || OperationRuntimeSpecCompiler.PrimaryStaticLiteralValue(bonusPackage[0],0)!=9)
     throw new Exception("Stalled rounding did not choose the single closest-valued step");

@@ -133,6 +133,7 @@ public static class FoolComponentDefinitions
             "F:ArrowSlots" => amount * 2600,
             "F:MelodyReplay" => amount * 2400,
             "F:ReplayWahCho" => (int)(amount * 1200d * FoolMelodySubset.FrequencyMultiplier(FoolMelodySubset.Mask(spec, 3))),
+            "F:ReplayMelodyCards" => (int)(amount * 1700d * FoolMelodySubset.FrequencyMultiplier(FoolMelodySubset.Mask(spec, 3))),
             "F:Quietus" => amount * 1200,
             "F:PlayMelodyCards" => (int)(2300d * FoolMelodySubset.FrequencyMultiplier(FoolMelodySubset.Mask(spec, 5))),
             "F:RandomTarot" => amount * 2400,
@@ -141,9 +142,8 @@ public static class FoolComponentDefinitions
             "F:TransformThisToSadness" => 500,
             "F:ExhaustShoot" => 1800,
             "F:CreateTheShot" => amount * 150,
-            // Show Off: 1-Energy rare with Exhaust, immediate Aim 5, and permanent Aim +2 behind a
-            // low-probability one-shot death gate. The gate's 0.10 frequency is applied by the shared pipeline.
-            "F:IncreaseAimRun" => amount * 12_000,
+            // Permanent Aim is priced before the one-shot kill probability is applied.
+            "F:IncreaseAimRun" => amount * 2_600,
             // These are host-dependent modifiers; the whole-card calculation replaces this sampling prior.
             "F:RefundStretch" or "F:StretchFromDamage" or "F:SplashDamage" => 600,
             "F:AimMultiplier" or "F:DoubleAgainstImpaled" or "F:ExtraHitsPerMelody"

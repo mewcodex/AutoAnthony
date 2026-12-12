@@ -4,6 +4,7 @@ using AutoAnthony;
 using ChaosCardGenerator;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Runs;
@@ -142,7 +143,9 @@ internal static class HistoryOptimizationSmoke
 
             // Previous code recalculated a signature on SaveRunHistory and re-saved the settings file even
             // though the settings row only checked whether the profile had a completion record.
-            var settingsPath = Path.Combine(OS.GetUserDataDir(), "AutoAnthony", "settings.json");
+            var storage = ModStorage.For("AutoAnthony");
+            var settingsPath = Path.Combine((string)AccessTools.Field(typeof(ModStorage), "_dataDir").GetValue(storage)!,
+                "settings.json");
             var settingsBeforeSave = File.ReadAllText(settingsPath);
             var settingsWriteTime = File.GetLastWriteTimeUtc(settingsPath);
             var ordinary = new RunHistory { Seed = "AA_NATIVE_UNMODDED_HISTORY_WRITE", StartTime = 9900000011 };

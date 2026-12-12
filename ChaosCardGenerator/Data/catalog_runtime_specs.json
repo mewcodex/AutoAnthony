@@ -7482,7 +7482,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 13,
+          "BaseValue": 14,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -7557,7 +7557,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 11,
+          "BaseValue": 14,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -7977,7 +7977,7 @@
       "Values": [
         {
           "Id": "block",
-          "BaseValue": 14,
+          "BaseValue": 10,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -8321,7 +8321,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 40,
+          "BaseValue": 45,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -8483,7 +8483,7 @@
     "Spec": {
       "SchemaVersion": 1,
       "Opcode": "apply_power",
-      "Variant": "dislike_you",
+      "Variant": "dislike_you_next_shot",
       "Target": "selected_enemy",
       "SourceZone": "none",
       "DestinationZone": "none",
@@ -8797,7 +8797,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 15,
+          "BaseValue": 16,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -9017,7 +9017,7 @@
       "Values": [
         {
           "Id": "block",
-          "BaseValue": 8,
+          "BaseValue": 9,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -9076,7 +9076,7 @@
       "Values": [
         {
           "Id": "block",
-          "BaseValue": 4,
+          "BaseValue": 5,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -9130,7 +9130,7 @@
       "Values": [
         {
           "Id": "block",
-          "BaseValue": 4,
+          "BaseValue": 5,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -9303,7 +9303,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 13,
+          "BaseValue": 12,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -9702,15 +9702,14 @@
     "Spec": {
       "SchemaVersion": 1,
       "Opcode": "apply_power",
-      "Variant": "ki_verse",
+      "Variant": "ki_verse_persistent",
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
       "CardFilter": "melody_3",
       "Flags": [
         "api_beneficial",
-        "melody_subset_slot",
-        "this_turn_reference"
+        "melody_subset_slot"
       ],
       "Values": [
         {
@@ -9929,7 +9928,7 @@
       "Values": [
         {
           "Id": "block",
-          "BaseValue": 12,
+          "BaseValue": 16,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -10209,7 +10208,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 20,
+          "BaseValue": 25,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -10914,14 +10913,13 @@
       "CardFilter": "any",
       "Flags": [
         "enemy_death_reference",
-        "one_shot",
-        "this_turn_reference"
+        "one_shot"
       ],
       "Values": [],
       "Condition": null,
       "Trigger": {
-        "Kind": "next_non_minion_enemy_death_this_turn",
-        "Lifetime": "this_turn_once",
+        "Kind": "next_shot_kills",
+        "Lifetime": "combat",
         "ThresholdSlot": null,
         "DurationSlot": null
       }
@@ -10946,7 +10944,7 @@
       "Values": [
         {
           "Id": "amount",
-          "BaseValue": 2,
+          "BaseValue": 3,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -11170,34 +11168,6 @@
     "Id": "fool/steadycadence/0",
     "Spec": {
       "SchemaVersion": 1,
-      "Opcode": "deal_damage",
-      "Variant": "selected",
-      "Target": "selected_enemy",
-      "SourceZone": "none",
-      "DestinationZone": "none",
-      "CardFilter": "any",
-      "Flags": [
-        "has_numeric_literal",
-        "printed_damage_value"
-      ],
-      "Values": [
-        {
-          "Id": "damage",
-          "BaseValue": 10,
-          "Source": "fixed",
-          "Offset": 0,
-          "Upgradable": true,
-          "Explicit": true
-        }
-      ],
-      "Condition": null,
-      "Trigger": null
-    }
-  },
-  {
-    "Id": "fool/steadycadence/1",
-    "Spec": {
-      "SchemaVersion": 1,
       "Opcode": "trigger",
       "Variant": "event",
       "Target": "self",
@@ -11218,7 +11188,7 @@
     }
   },
   {
-    "Id": "fool/steadycadence/2",
+    "Id": "fool/steadycadence/1",
     "Spec": {
       "SchemaVersion": 1,
       "Opcode": "draw_cards",
@@ -11246,6 +11216,24 @@
           "Explicit": true
         }
       ],
+      "Condition": null,
+      "Trigger": null
+    }
+  },
+  {
+    "Id": "fool/steadycadence/2",
+    "Spec": {
+      "SchemaVersion": 1,
+      "Opcode": "fool_action",
+      "Variant": "loseallmelodies",
+      "Target": "self",
+      "SourceZone": "none",
+      "DestinationZone": "none",
+      "CardFilter": "any",
+      "Flags": [
+        "api_negative"
+      ],
+      "Values": [],
       "Condition": null,
       "Trigger": null
     }
@@ -11295,7 +11283,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 20,
+          "BaseValue": 22,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -11403,7 +11391,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 12,
+          "BaseValue": 13,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -11494,20 +11482,19 @@
     "Id": "fool/tune/1",
     "Spec": {
       "SchemaVersion": 1,
-      "Opcode": "fool_action",
-      "Variant": "upgraderandomhand",
+      "Opcode": "apply_power",
+      "Variant": "aim",
       "Target": "self",
       "SourceZone": "none",
       "DestinationZone": "none",
       "CardFilter": "any",
       "Flags": [
-        "api_beneficial",
-        "count_unit_reference"
+        "api_beneficial"
       ],
       "Values": [
         {
           "Id": "amount",
-          "BaseValue": 1,
+          "BaseValue": 8,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -11556,7 +11543,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 7,
+          "BaseValue": 8,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -11674,16 +11661,15 @@
     "Spec": {
       "SchemaVersion": 1,
       "Opcode": "deal_damage",
-      "Variant": "all",
-      "Target": "all_enemies",
+      "Variant": "random",
+      "Target": "random_enemy",
       "SourceZone": "none",
       "DestinationZone": "none",
       "CardFilter": "any",
       "Flags": [
-        "all_enemies_reference",
         "has_numeric_literal",
         "printed_damage_value",
-        "scalable_reward_wording"
+        "random_enemy_reference"
       ],
       "Values": [
         {
@@ -12459,7 +12445,7 @@
       "Values": [],
       "Condition": null,
       "Trigger": {
-        "Kind": "first_arrow_dislodged_each_turn",
+        "Kind": "arrow_dislodged",
         "Lifetime": "combat",
         "ThresholdSlot": null,
         "DurationSlot": null
@@ -17530,7 +17516,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 8,
+          "BaseValue": 9,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -18168,7 +18154,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 8,
+          "BaseValue": 4,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -19007,34 +18993,6 @@
     "Id": "necrobinder/fear/0",
     "Spec": {
       "SchemaVersion": 1,
-      "Opcode": "deal_damage",
-      "Variant": "selected",
-      "Target": "selected_enemy",
-      "SourceZone": "none",
-      "DestinationZone": "none",
-      "CardFilter": "any",
-      "Flags": [
-        "has_numeric_literal",
-        "printed_damage_value"
-      ],
-      "Values": [
-        {
-          "Id": "damage",
-          "BaseValue": 7,
-          "Source": "fixed",
-          "Offset": 0,
-          "Upgradable": true,
-          "Explicit": true
-        }
-      ],
-      "Condition": null,
-      "Trigger": null
-    }
-  },
-  {
-    "Id": "necrobinder/fear/1",
-    "Spec": {
-      "SchemaVersion": 1,
       "Opcode": "apply_power",
       "Variant": "vulnerable",
       "Target": "selected_enemy",
@@ -19050,7 +19008,7 @@
       "Values": [
         {
           "Id": "amount",
-          "BaseValue": 1,
+          "BaseValue": 2,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,
@@ -21097,9 +21055,22 @@
       "DestinationZone": "none",
       "CardFilter": "any",
       "Flags": [
-        "count_unit_reference"
+        "apply_status_reference",
+        "count_unit_reference",
+        "has_numeric_literal",
+        "requires_hand_cards",
+        "scalable_reward_wording"
       ],
-      "Values": [],
+      "Values": [
+        {
+          "Id": "amount",
+          "BaseValue": 1,
+          "Source": "fixed",
+          "Offset": 0,
+          "Upgradable": true,
+          "Explicit": true
+        }
+      ],
       "Condition": null,
       "Trigger": null
     }
@@ -21685,7 +21656,7 @@
       "Values": [
         {
           "Id": "damage",
-          "BaseValue": 8,
+          "BaseValue": 12,
           "Source": "fixed",
           "Offset": 0,
           "Upgradable": true,

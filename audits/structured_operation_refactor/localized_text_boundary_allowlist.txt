@@ -734,6 +734,15 @@ renderer|ChaosCardGenerator/EnglishCardDescriptionRenderer.cs|var upgradedDeriva
 renderer|ChaosCardGenerator/EnglishCardDescriptionRenderer.cs|var values = Regex.Matches(chineseText, @"(?<!X\+)\d+")
 renderer|ChaosCardGenerator/EnglishCardDescriptionRenderer.cs|var values = Regex.Matches(chineseText, @"\d+").Cast<Match>().Select(match => match.Value).ToArray();
 renderer|ChaosCardGenerator/FoolComponentRules.cs|return atom with { RuntimeSpec = selected, LocalizedText = text, ChineseText = text.RenderChinese(selected) };
+renderer|ChaosCardGenerator/MultiplayerCardGenerator.cs|EnglishDescription: EnglishCardDescriptionRenderer.Render(operations), Character: character,
+renderer|ChaosCardGenerator/MultiplayerCardGenerator.cs|new(atom.Template, atom.Scope, atom.ChineseText, new Dictionary<string, int>(),
+renderer|ChaosCardGenerator/MultiplayerCardGenerator.cs|return slotted with { ChineseText = bound.RenderChinese(spec), LocalizedText = bound };
+renderer|ChaosCardGenerator/MultiplayerCardOperations.cs|: text.Replace("your hand", "each player's hand", StringComparison.OrdinalIgnoreCase)
+renderer|ChaosCardGenerator/MultiplayerCardOperations.cs|: text.StartsWith("Draw ", StringComparison.OrdinalIgnoreCase) ? "each player draws " + text[5..]
+renderer|ChaosCardGenerator/MultiplayerCardOperations.cs|: text.StartsWith("Gain ", StringComparison.OrdinalIgnoreCase) ? "each player gains " + text[5..]
+renderer|ChaosCardGenerator/MultiplayerCardOperations.cs|: text.TrimEnd('.') + ", then put this card into " + en + ".";
+renderer|ChaosCardGenerator/MultiplayerCardOperations.cs|? text.Replace("你的手牌", "每名玩家的手牌").Replace("你的抽牌堆", "每名玩家的抽牌堆")
+renderer|ChaosCardGenerator/MultiplayerCardOperations.cs|? text.TrimEnd('。') + "，然后将此牌放入一名随机队友的" + zh + "。"
 renderer|ChaosCardGenerator/OperationLocalizedText.cs|var match = Regex.Match(english,
 renderer|ChaosCardGenerator/OperationLocalizedText.cs|var matches = Regex.Matches(text, $@"\b{Regex.Escape(candidate.Text)}\b",
 renderer|ChaosCardGenerator/OrbSlotCatalog.cs|: result.BindTextSlot("orb_output", original.ChineseName + "充能球", original.EnglishName)
@@ -1000,6 +1009,7 @@ validation|ChaosCardGenerator/RandomCardGenerator.cs|+ $"{card.ChineseDescriptio
 validation|ChaosCardGenerator/RandomCardGenerator.cs|+ generated.ChineseDescription);
 validation|ChaosCardGenerator/RandomCardGenerator.cs|+ rareFallback.ChineseDescription);
 validation|ChaosCardGenerator/RandomCardGenerator.cs||| !generated.Operations[anchorIndex].ChineseText.Contains("造成0点伤害", StringComparison.Ordinal)
+validation|ChaosCardGenerator/RandomCardGenerator.cs||| !returnThresholdCard.EnglishDescription!.Contains("Every 3 Skills you play in a turn", StringComparison.Ordinal))
 validation|ChaosCardGenerator/RandomCardGenerator.cs||| !specialX.EnglishDescription.Contains("X damage", StringComparison.Ordinal)
 validation|ChaosCardGenerator/RandomCardGenerator.cs||| !upgradedCurrentCharacterGeneration.ChineseText.Contains("升级过的随机牌", StringComparison.Ordinal))
 validation|ChaosCardGenerator/RandomCardGenerator.cs||| generated.ChineseDescription.Contains("当此牌被消耗时", StringComparison.Ordinal))

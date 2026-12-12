@@ -8980,8 +8980,8 @@
         "SemanticId": "necrobinder/blightstrike/0",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u62108\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 8 damage.",
+        "ChineseText": "\u9020\u62109\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 9 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -9345,7 +9345,7 @@
     "Id": "DeathMarch",
     "ChineseTitle": "\u6B7B\u4EA1\u884C\u519B",
     "EnglishTitle": "Death March",
-    "Cost": 1,
+    "Cost": 0,
     "StarCost": -1,
     "HasStarCostX": false,
     "Type": "Attack",
@@ -9357,8 +9357,8 @@
         "SemanticId": "necrobinder/deathmarch/0",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u62108\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 8 damage.",
+        "ChineseText": "\u9020\u62104\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 4 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -9941,7 +9941,7 @@
     "Cost": 1,
     "StarCost": -1,
     "HasStarCostX": false,
-    "Type": "Attack",
+    "Type": "Skill",
     "Target": "SingleEnemy",
     "OriginalRarity": "Common",
     "Tags": [
@@ -9950,20 +9950,10 @@
     "Atoms": [
       {
         "SemanticId": "necrobinder/fear/0",
-        "Template": "T:D",
-        "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u62107\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 7 damage.",
-        "RequiresSingleTarget": true,
-        "CardReference": "None",
-        "TriggerOwner": -1
-      },
-      {
-        "SemanticId": "necrobinder/fear/1",
         "Template": "T:Apply",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u7ED9\u4E881\u5C42\u6613\u4F24\u3002",
-        "EnglishText": "Apply 1 Vulnerable.",
+        "ChineseText": "\u7ED9\u4E882\u5C42\u6613\u4F24\u3002",
+        "EnglishText": "Apply 2 Vulnerable.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -11264,8 +11254,8 @@
         "SemanticId": "necrobinder/sculptingstrike/1",
         "Template": "NCR:AddVoidToSelectedHandCard",
         "Scope": "NonTargeted",
-        "ChineseText": "\u4E3A\u4E00\u5F20\u624B\u724C\u6DFB\u52A0\u865A\u65E0\u3002",
-        "EnglishText": "Add Ethereal to a card in your hand.",
+        "ChineseText": "\u7ED9\u4E88\u4F60\u624B\u724C\u4E2D\u76841\u5F20\u724C\u865A\u65E0\u3002",
+        "EnglishText": "Add Ethereal to 1 card in your Hand.",
         "RequiresSingleTarget": false,
         "CardReference": "HandCard",
         "TriggerOwner": -1
@@ -11630,7 +11620,7 @@
     "Id": "Sow",
     "ChineseTitle": "\u64AD\u79CD",
     "EnglishTitle": "Sow",
-    "Cost": 1,
+    "Cost": 2,
     "StarCost": -1,
     "HasStarCostX": false,
     "Type": "Attack",
@@ -11644,8 +11634,8 @@
         "SemanticId": "necrobinder/sow/0",
         "Template": "N:AllD",
         "Scope": "NonTargeted",
-        "ChineseText": "\u5BF9\u6240\u6709\u654C\u4EBA\u9020\u62108\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 8 damage to ALL enemies.",
+        "ChineseText": "\u5BF9\u6240\u6709\u654C\u4EBA\u9020\u621012\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 12 damage to ALL enemies.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -13819,7 +13809,7 @@
         "SemanticId": "regent/makeitso/1",
         "Template": "R:ReturnAfterSkillsPlayed",
         "Scope": "Independent",
-        "ChineseText": "\u6BCF\u6253\u51FA3\u5F20\u6280\u80FD\u724C\uFF0C\u5C06\u6B64\u724C\u4ECE\u5F03\u724C\u5806\u653E\u5165\u624B\u724C\u3002",
+        "ChineseText": "\u4F60\u6BCF\u5728\u4E00\u56DE\u5408\u5185\u6253\u51FA3\u5F20\u6280\u80FD\u724C\uFF0C\u5C31\u5C06\u8FD9\u5F20\u724C\u653E\u5165\u4F60\u7684\u624B\u724C\u3002",
         "EnglishText": "Every 3 Skills you play in a turn, put this into your Hand.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
@@ -16982,8 +16972,8 @@
         "SemanticId": "fool/arrowstab/0",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621013\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 13 damage.",
+        "ChineseText": "\u9020\u621014\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 14 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17029,8 +17019,8 @@
         "SemanticId": "fool/blossomshot/1",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621011\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 11 damage.",
+        "ChineseText": "\u9020\u621014\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 14 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17288,7 +17278,7 @@
     "Id": "ChoChorus",
     "ChineseTitle": "\u557E \u526F\u6B4C",
     "EnglishTitle": "Cho Chorus",
-    "Cost": 3,
+    "Cost": 2,
     "StarCost": -1,
     "HasStarCostX": false,
     "Type": "Skill",
@@ -17302,8 +17292,8 @@
         "SemanticId": "fool/chochorus/0",
         "Template": "N:B",
         "Scope": "NonTargeted",
-        "ChineseText": "\u83B7\u5F9714\u70B9\u683C\u6321\u3002",
-        "EnglishText": "Gain 14 Block.",
+        "ChineseText": "\u83B7\u5F9710\u70B9\u683C\u6321\u3002",
+        "EnglishText": "Gain 10 Block.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17506,8 +17496,8 @@
         "SemanticId": "fool/coda/0",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621040\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 40 damage.",
+        "ChineseText": "\u9020\u621045\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 45 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17611,10 +17601,10 @@
       },
       {
         "SemanticId": "fool/dislikeyou/1",
-        "Template": "F:ShotVulnerable",
+        "Template": "F:NextShotVulnerable",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u8FD9\u540D\u654C\u4EBA\u5728\u672C\u56DE\u5408\u4ECE\u5C04\u51FB\u4E2D\u989D\u5916\u53D7\u523050%\u4F24\u5BB3\u3002",
-        "EnglishText": "The target enemy takes 50% more damage from Shots this turn.",
+        "ChineseText": "\u8FD9\u540D\u654C\u4EBA\u4ECE\u4E0B\u4E00\u6B21\u5C04\u51FB\u4E2D\u989D\u5916\u53D7\u523050%\u4F24\u5BB3\u3002",
+        "EnglishText": "The target enemy takes 50% additional damage from the next Shot.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17801,8 +17791,8 @@
         "SemanticId": "fool/epicretrieval/0",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621015\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 15 damage.",
+        "ChineseText": "\u9020\u621016\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 16 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17943,8 +17933,8 @@
         "SemanticId": "fool/growth/0",
         "Template": "N:B",
         "Scope": "NonTargeted",
-        "ChineseText": "\u83B7\u5F978\u70B9\u683C\u6321\u3002",
-        "EnglishText": "Gain 8 Block.",
+        "ChineseText": "\u83B7\u5F979\u70B9\u683C\u6321\u3002",
+        "EnglishText": "Gain 9 Block.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17978,8 +17968,8 @@
         "SemanticId": "fool/harmonicshield/0",
         "Template": "N:B",
         "Scope": "NonTargeted",
-        "ChineseText": "\u83B7\u5F974\u70B9\u683C\u6321\u3002",
-        "EnglishText": "Gain 4 Block.",
+        "ChineseText": "\u83B7\u5F975\u70B9\u683C\u6321\u3002",
+        "EnglishText": "Gain 5 Block.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -17998,8 +17988,8 @@
         "SemanticId": "fool/harmonicshield/2",
         "Template": "N:B",
         "Scope": "NonTargeted",
-        "ChineseText": "\u83B7\u5F974\u70B9\u683C\u6321\u3002",
-        "EnglishText": "Gain 4 Block.",
+        "ChineseText": "\u83B7\u5F975\u70B9\u683C\u6321\u3002",
+        "EnglishText": "Gain 5 Block.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": 1
@@ -18117,8 +18107,8 @@
         "SemanticId": "fool/hobblingshot/1",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621013\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 13 damage.",
+        "ChineseText": "\u9020\u621012\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 12 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -18363,10 +18353,10 @@
     "Atoms": [
       {
         "SemanticId": "fool/kiverse/0",
-        "Template": "F:ReplayWahCho",
+        "Template": "F:ReplayMelodyCards",
         "Scope": "NonTargeted",
-        "ChineseText": "\u672C\u56DE\u5408\u4F60\u6253\u51FA\u7684\u4E0B1\u5F20\u201C\u54C7\u201D\u6216\u201C\u557E\u201D\u724C\u4F1A\u88AB\u989D\u5916\u6253\u51FA\u4E00\u6B21\u3002",
-        "EnglishText": "The next 1 Wah or Cho cards you play this turn are played an additional time.",
+        "ChineseText": "\u4F60\u63A5\u4E0B\u6765\u6253\u51FA\u76841\u5F20\u201C\u54C7\u201D\u6216\u201C\u557E\u201D\u724C\u4F1A\u88AB\u989D\u5916\u6253\u51FA\u4E00\u6B21\u3002",
+        "EnglishText": "The next 1 Wah or Cho cards you play are played an additional time.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -18425,13 +18415,15 @@
     "Id": "LockedIn",
     "ChineseTitle": "\u51DD\u795E",
     "EnglishTitle": "Locked In",
-    "Cost": 1,
+    "Cost": 0,
     "StarCost": -1,
     "HasStarCostX": false,
     "Type": "Skill",
     "Target": "Other",
     "OriginalRarity": "Uncommon",
-    "Tags": [],
+    "Tags": [
+      "Exhaust"
+    ],
     "Atoms": [
       {
         "SemanticId": "fool/lockedin/0",
@@ -18507,8 +18499,8 @@
         "SemanticId": "fool/lullaby/1",
         "Template": "N:B",
         "Scope": "NonTargeted",
-        "ChineseText": "\u83B7\u5F9712\u70B9\u683C\u6321\u3002",
-        "EnglishText": "Gain 12 Block.",
+        "ChineseText": "\u83B7\u5F9716\u70B9\u683C\u6321\u3002",
+        "EnglishText": "Gain 16 Block.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": 0
@@ -18696,8 +18688,8 @@
         "SemanticId": "fool/nail/1",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621020\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 20 damage.",
+        "ChineseText": "\u9020\u621025\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 25 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": 0
@@ -18760,9 +18752,7 @@
     "Type": "Skill",
     "Target": "Other",
     "OriginalRarity": "Rare",
-    "Tags": [
-      "Exhaust"
-    ],
+    "Tags": [],
     "Atoms": [
       {
         "SemanticId": "fool/optimism/0",
@@ -19176,10 +19166,10 @@
       },
       {
         "SemanticId": "fool/showoff/1",
-        "Template": "F:UntilNonMinionDies",
+        "Template": "F:NextShotKills",
         "Scope": "ConditionalTrigger",
-        "ChineseText": "\u5728\u672C\u56DE\u5408\u4E2D\uFF0C\u4E0B\u6B21\u6709\u975E\u722A\u7259\u654C\u4EBA\u6B7B\u4EA1\u65F6\uFF0C",
-        "EnglishText": "The next time a non-Minion enemy dies this turn,",
+        "ChineseText": "\u5982\u679C\u4F60\u7684\u4E0B\u4E00\u6B21\u5C04\u51FB\u51FB\u6740\u4E86\u654C\u4EBA\uFF0C",
+        "EnglishText": "If your next Shot kills an enemy,",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -19188,8 +19178,8 @@
         "SemanticId": "fool/showoff/2",
         "Template": "F:IncreaseAimRun",
         "Scope": "NonTargeted",
-        "ChineseText": "\u8FD9\u5F20\u724C\u7684\u7784\u51C6\u6C38\u4E45\u589E\u52A02\u70B9\u3002",
-        "EnglishText": "Permanently increase this card\u0027s Aim by 2.",
+        "ChineseText": "\u8FD9\u5F20\u724C\u7684\u7784\u51C6\u6C38\u4E45\u589E\u52A03\u70B9\u3002",
+        "EnglishText": "Permanently increase this card\u0027s Aim by 3.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": 1
@@ -19201,7 +19191,7 @@
     "Id": "Simpleton",
     "ChineseTitle": "\u50BB\u74DC",
     "EnglishTitle": "Simpleton",
-    "Cost": 2,
+    "Cost": 1,
     "StarCost": -1,
     "HasStarCostX": false,
     "Type": "Power",
@@ -19347,26 +19337,18 @@
     "Id": "SteadyCadence",
     "ChineseTitle": "\u5E73\u7A33\u97F5\u5F8B",
     "EnglishTitle": "Steady Cadence",
-    "Cost": 1,
+    "Cost": 0,
     "StarCost": -1,
     "HasStarCostX": false,
-    "Type": "Attack",
-    "Target": "SingleEnemy",
+    "Type": "Skill",
+    "Target": "Other",
     "OriginalRarity": "Uncommon",
-    "Tags": [],
+    "Tags": [
+      "Exhaust"
+    ],
     "Atoms": [
       {
         "SemanticId": "fool/steadycadence/0",
-        "Template": "T:D",
-        "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621010\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 10 damage.",
-        "RequiresSingleTarget": true,
-        "CardReference": "None",
-        "TriggerOwner": -1
-      },
-      {
-        "SemanticId": "fool/steadycadence/1",
         "Template": "F:ForEachMelody",
         "Scope": "ConditionalTrigger",
         "ChineseText": "\u4F60\u6BCF\u62E5\u6709\u4E00\u79CD\u65CB\u5F8B\uFF0C",
@@ -19376,14 +19358,24 @@
         "TriggerOwner": -1
       },
       {
-        "SemanticId": "fool/steadycadence/2",
+        "SemanticId": "fool/steadycadence/1",
         "Template": "N:Draw",
         "Scope": "NonTargeted",
         "ChineseText": "\u62BD1\u5F20\u724C\u3002",
         "EnglishText": "Draw 1 card.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
-        "TriggerOwner": 1
+        "TriggerOwner": 0
+      },
+      {
+        "SemanticId": "fool/steadycadence/2",
+        "Template": "F:LoseAllMelodies",
+        "Scope": "NonTargeted",
+        "ChineseText": "\u5931\u53BB\u6240\u6709\u65CB\u5F8B\u3002",
+        "EnglishText": "Lose all Melodies.",
+        "RequiresSingleTarget": false,
+        "CardReference": "None",
+        "TriggerOwner": -1
       }
     ]
   },
@@ -19431,8 +19423,8 @@
         "SemanticId": "fool/timber/0",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621020\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 20 damage.",
+        "ChineseText": "\u9020\u621022\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 22 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -19488,8 +19480,8 @@
         "SemanticId": "fool/trickshot/1",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u621012\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 12 damage.",
+        "ChineseText": "\u9020\u621013\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 13 damage.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -19521,7 +19513,7 @@
     "Id": "Tune",
     "ChineseTitle": "\u8C03\u97F3",
     "EnglishTitle": "Tune",
-    "Cost": 1,
+    "Cost": 2,
     "StarCost": -1,
     "HasStarCostX": false,
     "Type": "Power",
@@ -19541,10 +19533,10 @@
       },
       {
         "SemanticId": "fool/tune/1",
-        "Template": "F:UpgradeRandomHand",
+        "Template": "F:Aim",
         "Scope": "NonTargeted",
-        "ChineseText": "\u5347\u7EA7\u624B\u724C\u4E2D\u76841\u5F20\u968F\u673A\u724C\u3002",
-        "EnglishText": "Upgrade 1 random card in your Hand.",
+        "ChineseText": "\u83B7\u5F978\u70B9\u7784\u51C6\u3002",
+        "EnglishText": "Gain 8 Aim.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": 0
@@ -19580,8 +19572,8 @@
         "SemanticId": "fool/twinshot/1",
         "Template": "T:D",
         "Scope": "SingleEnemyOnly",
-        "ChineseText": "\u9020\u62107\u70B9\u4F24\u5BB32\u6B21\u3002",
-        "EnglishText": "Deal 7 damage 2 times.",
+        "ChineseText": "\u9020\u62108\u70B9\u4F24\u5BB32\u6B21\u3002",
+        "EnglishText": "Deal 8 damage 2 times.",
         "RequiresSingleTarget": true,
         "CardReference": "None",
         "TriggerOwner": -1
@@ -19638,7 +19630,7 @@
     "Id": "ViolentChord",
     "ChineseTitle": "\u66B4\u529B\u548C\u5F26",
     "EnglishTitle": "Violent Chord",
-    "Cost": 1,
+    "Cost": 0,
     "StarCost": -1,
     "HasStarCostX": false,
     "Type": "Power",
@@ -19658,10 +19650,10 @@
       },
       {
         "SemanticId": "fool/violentchord/1",
-        "Template": "N:AllD",
+        "Template": "N:RandomD",
         "Scope": "NonTargeted",
-        "ChineseText": "\u5BF9\u6240\u6709\u654C\u4EBA\u9020\u62107\u70B9\u4F24\u5BB3\u3002",
-        "EnglishText": "Deal 7 damage to ALL enemies.",
+        "ChineseText": "\u968F\u673A\u5BF9\u654C\u4EBA\u9020\u62107\u70B9\u4F24\u5BB3\u3002",
+        "EnglishText": "Deal 7 damage to a random enemy.",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": 0
@@ -20118,10 +20110,10 @@
     "Atoms": [
       {
         "SemanticId": "fool/yah/0",
-        "Template": "F:OnFirstArrowDislodged",
+        "Template": "F:OnArrowDislodged",
         "Scope": "AbilityTrigger",
-        "ChineseText": "\u6BCF\u56DE\u5408\u7B2C\u4E00\u6B21\u8BA9\u4F60\u7684\u7BAD\u77E2\u677E\u8131\u65F6\uFF0C",
-        "EnglishText": "The first time your Arrow is Dislodged each turn,",
+        "ChineseText": "\u6BCF\u5F53\u4F60\u4F7F\u4E00\u652F\u7BAD\u77E2\u677E\u8131\u65F6\uFF0C",
+        "EnglishText": "Whenever you Dislodge an Arrow,",
         "RequiresSingleTarget": false,
         "CardReference": "None",
         "TriggerOwner": -1

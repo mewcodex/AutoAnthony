@@ -40,7 +40,9 @@ try {
     $source = Join-Path $root 'package'
     New-Item -ItemType Directory -Force -Path $sdk, $workspace, $source | Out-Null
     Set-Content -LiteralPath (Join-Path $sdk 'sts2.dll') -Value 'unused by package deployment'
-    Set-Content -LiteralPath $releaseInfo -Value '{"version":"v0.114.0"}'
+    $minVersion = (Get-Content -LiteralPath (Join-Path $PackagePath 'AutoAnthony.json') -Raw | ConvertFrom-Json).min_game_version
+    $compatibleRelease = @{ version = "v$minVersion" } | ConvertTo-Json -Compress
+    Set-Content -LiteralPath $releaseInfo -Value $compatibleRelease
     Set-Content -LiteralPath (Join-Path $workspace 'workshop.json') -Value '{"changeNote":"unsubmitted"}'
     foreach ($name in $AutoAnthonyPackageFiles) {
         Copy-Item -LiteralPath (Join-Path $PackagePath $name) -Destination $source
@@ -72,7 +74,7 @@ try {
     Assert-Rejected { & $deploy -Sts2GameDir $game -UploaderRoot $uploader -PackagePath $source } 'requires STS2'
     Assert-Equal (Get-PackageFingerprint $gameTarget) $previous 'an incompatible game is unmodified'
     Assert-Equal (Get-PackageFingerprint $uploaderTarget) $previous 'an incompatible game blocks the uploader update'
-    Set-Content -LiteralPath $releaseInfo -Value '{"version":"v0.114.0"}'
+    Set-Content -LiteralPath $releaseInfo -Value $compatibleRelease
 
     $heldLock = [IO.File]::Open((Join-Path $workspace '.AutoAnthony-deploy.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     try {

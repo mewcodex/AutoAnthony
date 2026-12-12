@@ -24,7 +24,8 @@ var counter = AccessTools.Method(executor, "DynamicRepeatCount");
 var executionState = Activator.CreateInstance(assembly.GetType("AutoAnthony.ChaosExecutionState", true)!)!;
 var owner = (Player)RuntimeHelpers.GetUninitializedObject(typeof(Player));
 var otherOwner = (Player)RuntimeHelpers.GetUninitializedObject(typeof(Player));
-AccessTools.Field(typeof(Player), "_runPiles").SetValue(owner, Array.Empty<CardPile>());
+// The native Pile getter checks Deck directly before enumerating run piles.
+AccessTools.Field(typeof(Player), "<Deck>k__BackingField").SetValue(owner, new CardPile(PileType.Deck));
 AccessTools.Field(typeof(Player), "<Creature>k__BackingField").SetValue(owner,
     RuntimeHelpers.GetUninitializedObject(typeof(Creature)));
 var card = (ChaosCardModel)RuntimeHelpers.GetUninitializedObject(typeof(ChaosRegentCard000));

@@ -228,13 +228,17 @@ public static class NativeCardDecompositionApi
             atom.RequiresSingleTarget,
             RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(atom),
             LocalizedText: atom.LocalizedText,
-            LocalizationId: atom.SemanticId)).ToArray();
-        for (var index = 0; index < operations.Length; index++)
+            LocalizationId: atom.SemanticId)).ToList();
+        var selection = new CardSlotContext();
+        for (var index = 0; index < recipe.Atoms.Count; index++)
         {
             var parameters = operations[index].Parameters.ToDictionary(pair => pair.Key, pair => pair.Value);
             foreach (var (slotId, argument) in card.Components[index].Arguments)
                 if (argument.NativeBindings?.Count > 0) parameters["nativeUpgrade_" + slotId] = 1;
-            operations[index] = operations[index] with { Parameters = parameters };
+            // Trailing selectors are execution metadata. Preserve recipe indices for native variable bindings,
+            // trigger owners and upgrade actions.
+            var slot = selection.Resolve(recipe.Atoms[index].CardReference, operations);
+            operations[index] = operations[index] with { Parameters = parameters, CardTargetSlot = slot };
         }
 
         definition = OperationRuntimeSpecCompiler.Attach(new GeneratedCard(
@@ -383,10 +387,11 @@ public static class NativeCardDecompositionApi
         var operations = upgraded && definition.Upgrade is { } upgrade
             ? CardUpgradeGenerator.ApplyEffectsToOperations(definition.Operations, upgrade.Effects)
             : definition.Operations.ToArray();
-        if (operations.Length != source.Components.Count)
+        if (operations.Length < source.Components.Count || operations.Skip(source.Components.Count)
+                .Any(operation => operation.Template is not ("N_SELECT_HAND_CARD" or "N_SELECT_HAND_ATTACK")))
             throw new InvalidDataException($"Native component rendering changed the operation count for {catalogId}.");
 
-        var boundOperations = operations.Select((operation, index) =>
+        var boundOperations = operations.Take(source.Components.Count).Select((operation, index) =>
             BindNativeDynamicValues(operation, source.Components[index])).ToArray();
         var renderedChinese = CardDescriptionRenderer.Render(boundOperations);
         var renderedEnglish = EnglishCardDescriptionRenderer.Render(boundOperations);

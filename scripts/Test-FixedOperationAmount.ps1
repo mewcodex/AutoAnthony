@@ -24,6 +24,7 @@ public static class ChaosOperationExecutor {
     public static Spec EffectiveRuntimeSpec(Card card, int index) => card.Generated.Operations[index].Spec;
 }
 public class Card {
+    private void RefreshDefinitionCacheIfChanged() { }
     public Definition Generated = new(Array.Empty<Operation>());
     public Dictionary<string, Variable> DynamicVars = new();
     public int ResolveEffectSpecialXValue() => 2;

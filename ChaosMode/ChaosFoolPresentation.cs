@@ -22,6 +22,7 @@ public abstract partial class ChaosCardModel
             yield return HoverTipFactory.FromPower<ImpaledPower>();
         if (templates.Contains("F:ShootArrow") || templates.Contains("F:IfArrow") || templates.Contains("F:ArrowSlots")
             || templates.Contains("F:OnArrowImpaled") || templates.Contains("F:OnFirstArrowDislodged")
+            || templates.Contains("F:OnArrowDislodged") || templates.Contains("F:NextShotKills")
             || templates.Contains("F:WhenThisDislodgesArrow") || templates.Contains("F:Quietus")) yield return ArrowHoverTip;
         var melodies = Tags.Aggregate(0, (mask, tag) => mask | ChaosFoolMelodies.Bit(tag));
         if (templates.Overlaps(["F:ForEachMelody", "F:OnMelodyGained", "F:OnAllMelodies", "F:CostPerMelody", "F:ExtraHitsPerMelody"]))

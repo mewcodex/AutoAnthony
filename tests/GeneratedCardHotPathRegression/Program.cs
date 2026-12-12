@@ -6,6 +6,7 @@ using System.Text;
 using AutoAnthony;
 using ChaosCardGenerator;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Factories;
 using MegaCrit.Sts2.Core.HoverTips;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
@@ -79,6 +80,27 @@ if (extensions)
 var definition = new GeneratedCard(1, GeneratedCardType.Attack, TargetMode.SingleEnemy, GeneratedRarity.Common,
     "", [CardTag.Strike], [Op("T:D"), Op("N:B"), Op("NCR:OstyDamage")]);
 var card = Model(definition);
+foreach (var template in new[]
+         {
+             "N:Heal", "I:GainMaxHp", "CL:GainGold", "CL:ProxyAtomic_Alchemize", "I:AddCardReward",
+             "A:ProxyAtomic_ForbiddenGrimoire",
+             "D:IncreaseThisCardBlockRun", "NCR:IncreaseThisCardDamageRun", "F:IncreaseAimRun"
+         })
+{
+    var restricted = Model(definition with { Operations = [Op("T:D"), Op(template)] });
+    Check(!restricted.CanBeGeneratedInCombat && !CardFactory.FilterForCombat([restricted]).Any()
+          && restricted.CanBeGeneratedByModifiers,
+        $"{template} is excluded by the native combat factory while retaining modifier eligibility");
+}
+foreach (var template in new[] { "N:B", "NCR:Summon", "NCR:HealOsty", "N:TempStrength", "CL:ForEachGoldThreshold" })
+{
+    var ordinary = Model(definition with { Operations = [Op(template)] });
+    Check(ordinary.CanBeGeneratedInCombat && CardFactory.FilterForCombat([ordinary]).Single() == ordinary,
+        $"{template} remains eligible for native combat generation");
+}
+Check(!new Feed().CanBeGeneratedInCombat && !new HandOfGreed().CanBeGeneratedInCombat,
+    "native Feed and Hand of Greed keep their generation flags");
+Check(new Spur().CanBeGeneratedInCombat, "native Spur remains eligible for combat generation");
 var staleShootDefinition = definition with { Tags = [CardTag.Shoot, CardTag.Strike], Operations = [Op("T:D")] };
 var restoredStaleShoot = CardTinkeringApi.DeserializeCard(CardTinkeringApi.SerializeCard(staleShootDefinition));
 Check(restoredStaleShoot.Tags.Contains(CardTag.Shoot), "fixture preserves an old snapshot's stray Shoot tag");
@@ -90,7 +112,7 @@ Check(actualShootModel.Tags.Contains(GameTag.Shoot), "runtime derives missing Sh
 var shootMatches = new[] { staleShootModel, actualShootModel }.Where(candidate => candidate.Tags.Contains(GameTag.Shoot)).ToArray();
 Check(shootMatches.Length == 1 && ReferenceEquals(shootMatches[0], actualShootModel),
     "Shoot retrieval predicate excludes the legacy false positive");
-var metadataType = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosCardPresentationMetadata", true)!;
+var metadataType = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosCardDefinitionMetadata", true)!;
 var staleMetadata = AccessTools.Method(metadataType, "For").Invoke(null, [restoredStaleShoot])!;
 var externalTags = (IEnumerable<GameTag>)AccessTools.Property(metadataType, "ExternalTags").GetValue(staleMetadata)!;
 Check(!externalTags.Contains(GameTag.Shoot), "external profile projection filters the same stale Shoot tag");
@@ -114,8 +136,9 @@ Measure("gains_block", () => { if (card.GainsBlock) consumed++; });
 Check(card.Tags.Contains(GameTag.Strike) && card.Tags.Contains(GameTag.OstyAttack) && card.GainsBlock,
     "derived Osty/Strike tags and block flag are preserved");
 AccessTools.Field(typeof(ChaosCardModel), "_freeformDefinition").SetValue(card,
-    definition with { Tags = [], Operations = [Op("T:D")] });
-Check(!card.Tags.Any() && !card.GainsBlock, "definition replacement invalidates static metadata");
+    definition with { Tags = [], Operations = [Op("T:D"), Op("N:Heal")] });
+Check(!card.Tags.Any() && !card.GainsBlock && !card.CanBeGeneratedInCombat,
+    "definition replacement invalidates cached tags, block and combat eligibility");
 AccessTools.Field(typeof(ChaosCardModel), "_freeformDefinition").SetValue(card, definition);
 
 var cache = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosRuntimeDescriptionCache", true)!;

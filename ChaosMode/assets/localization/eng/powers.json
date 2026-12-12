@@ -6,5 +6,8 @@
   "CHAOS_NEXT_CARDS_FREE_POWER.title": "Free Cards",
   "CHAOS_NEXT_CARDS_FREE_POWER.description": "The next {Amount} cards you play cost [blue]0[/blue] {energyPrefix:energyIcons(1)}.",
   "CHAOS_MELODY_REPLAY_POWER.title": "Melody Replay",
-  "CHAOS_MELODY_REPLAY_POWER.description": "The next {Amount} {Melodies} cards you play this turn are played an additional time."
+  "CHAOS_MELODY_REPLAY_POWER.description": "The next {Amount} {Melodies} cards you play this turn are played an additional time.",
+  "CHAOS_MELODY_REPLAY_POWER.persistentDescription": "The next {Amount} {Melodies} cards you play are played an additional time.",
+  "CHAOS_SHOT_VULNERABLE_POWER.title": "Shot Vulnerability",
+  "CHAOS_SHOT_VULNERABLE_POWER.description": "This enemy takes [blue]{Amount}%[/blue] additional damage from [gold]Shots[/gold] this turn."
 }

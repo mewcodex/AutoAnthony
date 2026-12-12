@@ -383,7 +383,7 @@ public static class ChaosRunDefinitions
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (previous?.Count == CountFor(character))
+        if (previous?.Count == FullCountFor(character))
         {
             Log.Error($"[AutoAnthony] Reused the complete previous {character} pool after all deterministic "
                       + $"recovery stages failed. Last failure: {lastFailure}");
@@ -514,7 +514,7 @@ public static class ChaosRunDefinitions
 
     private static bool NeedsBuild(GeneratedCharacter character, string seed, ChaosPoolSnapshot.LiveRunOptions options) =>
         !InstalledPools.TryGetValue(character, out var cached) || cached.Seed != seed
-        || cached.Options != options || cached.Cards.Count != CountFor(character);
+        || cached.Options != options || cached.Cards.Count != FullCountFor(character);
 
     private static void Build(GeneratedCharacter character, string seed, bool ultimateChaos, bool balancedValues,
         bool randomizeNumericValues, Action<int>? progress = null)
@@ -606,7 +606,7 @@ public static class ChaosRunDefinitions
 #endif
         var random = new Random(StableSeed(character, seed));
         var poolPolicy = PoolGenerationPolicy.For(character);
-        var rarities = ExpectedRarities(character);
+        var rarities = BuiltInPoolLayout.Rarities(character);
         var omitGeneratedAncients = enforcePoolConstraints && options.PreserveOriginalCards
             && character != GeneratedCharacter.Colorless;
         var generatedRarities = omitGeneratedAncients
@@ -734,6 +734,17 @@ public static class ChaosRunDefinitions
             generatedCards = generatedCards.Concat(placeholders).ToArray();
         }
 
+        var multiplayer = MultiplayerCardGenerator.Generate(character,
+            StableSeed(character, seed + "/multiplayer-v1"), options.UltimateChaos,
+            options.NumericBalanceOptimization, options.NumericRandomMode, options.AncientFuel, generatedCards);
+        if (!ComponentPolicy.TryAuditPool(multiplayer, out multiplicityFailure))
+            throw new InvalidOperationException($"Generated {character} multiplayer pool violates component multiplicity: "
+                + multiplicityFailure);
+        for (var index = 0; index < multiplayer.Length; index++)
+            progress?.Invoke(generatedRarities.Length + index + 1);
+        generatedCards = generatedCards.Concat(multiplayer).ToArray();
+        rarities = rarities.Concat(multiplayer.Select(card => card.Rarity)).ToArray();
+
 #if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         stopwatch.Stop();
         return new GeneratedPoolCandidate(generatedCards, random, rarities, attemptsUsed,
@@ -750,10 +761,11 @@ public static class ChaosRunDefinitions
             return [];
         lock (Gate)
         {
-            if (!InstalledPools.TryGetValue(character, out var existing) || existing.Cards.Count != CountFor(character))
+            if (!InstalledPools.TryGetValue(character, out var existing) || existing.Cards.Count < CountFor(character))
                 throw new InvalidOperationException(
                     $"The {character} library preview did not provide fixed Ancient slot placeholders.");
-            return existing.Cards.TakeLast(AncientCount).Select(definition => definition.Card).ToArray();
+            return existing.Cards.Skip(CountFor(character) - AncientCount).Take(AncientCount)
+                .Select(definition => definition.Card).ToArray();
         }
     }
 
@@ -823,7 +835,7 @@ public static class ChaosRunDefinitions
 #if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
         var assemblyStopwatch = Stopwatch.StartNew();
 #endif
-        var expected = CountFor(character);
+        var expected = FullCountFor(character);
         var random = candidate.Random;
         var rarities = candidate.Rarities;
         var generatedCards = candidate.Cards;
@@ -987,7 +999,11 @@ public static class ChaosRunDefinitions
         return new Random(BinaryPrimitives.ReadInt32LittleEndian(hash) & int.MaxValue);
     }
 
-    internal static GeneratedRarity[] ExpectedRarities(GeneratedCharacter character) => BuiltInPoolLayout.Rarities(character);
+    internal static GeneratedRarity[] ExpectedRarities(GeneratedCharacter character) =>
+        BuiltInPoolLayout.Rarities(character).Concat(MultiplayerCardOperations.Rarities(character)).ToArray();
+
+    private static int FullCountFor(GeneratedCharacter character) =>
+        CountFor(character) + MultiplayerCardOperations.Rarities(character).Length;
 
     private static ArtSource[] OriginalArtSources()
     {
@@ -1557,7 +1573,7 @@ public static class ChaosRunDefinitions
         GenerationCountFor(character, _activePreserveOriginalCards);
 
     private static int GenerationCountFor(GeneratedCharacter character, bool preserveOriginalCards) =>
-        CountFor(character) - (preserveOriginalCards && character != GeneratedCharacter.Colorless ? AncientCount : 0);
+        FullCountFor(character) - (preserveOriginalCards && character != GeneratedCharacter.Colorless ? AncientCount : 0);
     public static int BasicCountFor(GeneratedCharacter character) => BuiltInPoolLayout.BasicCountFor(character);
 
     public static IReadOnlyList<ChaosCardDefinition> GetCards(GeneratedCharacter character)
@@ -1632,7 +1648,8 @@ public static class ChaosRunDefinitions
         ChaosPoolSnapshot.ClearRunPayloadCache();
     }
 
-    public static IReadOnlyList<ChaosCardDefinition> AncientCards => GetCards(GeneratedCharacter.Ironclad).TakeLast(AncientCount).ToArray();
+    public static IReadOnlyList<ChaosCardDefinition> AncientCards => GetCards(GeneratedCharacter.Ironclad)
+        .Skip(TotalCount - AncientCount).Take(AncientCount).ToArray();
 
     internal static bool ShouldUseAncientFuel(string seed)
     {

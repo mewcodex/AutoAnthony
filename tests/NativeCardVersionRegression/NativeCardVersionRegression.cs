@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
+using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Unlocks;
@@ -46,6 +47,8 @@ public static class NativeCardVersionRegression
         _started = true;
         var tree = __instance.GetTree();
         await tree.ToSignal(tree.CreateTimer(1), SceneTreeTimer.SignalName.Timeout);
+        while (NAssetLoader.Instance.IsProcessing())
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         try
         {
             var settings = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosModSettings", true)!;
@@ -147,9 +150,9 @@ public static class NativeCardVersionRegression
             CheckGeneratedLifecycle(owner);
             CheckShootTags(owner);
             CheckReworkedSourceSnapshot();
+            CheckMovedSnapshotText();
             await CheckV113ShivRetain(owner);
             CheckFoolDescriptions(owner);
-            CheckLibraryVisibility();
             CheckNativeStartingCopies();
             CheckPortraitBlur(owner);
             await CheckLibraryScreen(__instance);
@@ -288,6 +291,78 @@ public static class NativeCardVersionRegression
             "a reused native localization ID preserves the retired Draw+Retain operation and prose");
     }
 
+    private static void CheckMovedSnapshotText()
+    {
+        var hydrate = AccessTools.Method(typeof(ChaosPoolSnapshot), "HydrateRuntimeSpecs");
+        GeneratorOperation Restore(GeneratedCharacter character, GeneratorOperation operation, OperationRuntimeSpec spec)
+        {
+            var card = new GeneratedCard(1, GeneratedCardType.Skill, TargetMode.Other, GeneratedRarity.Common,
+                operation.ChineseText, [], [operation], Character: character);
+            var definition = new ChaosCardDefinition(0, card, "", "", "", "", "", [spec], []);
+            var restored = (ChaosCardDefinition)hydrate.Invoke(null, [definition, true])!;
+            return restored.Card.Operations.Single();
+        }
+
+        foreach (var (character, oldId, currentId, x) in new[]
+        {
+            (GeneratedCharacter.Necrobinder, "necrobinder/fear/1", "necrobinder/fear/0", false),
+            (GeneratedCharacter.Necrobinder, "necrobinder/fear/1", "necrobinder/fear/0", true),
+            (GeneratedCharacter.Fool, "fool/steadycadence/1", "fool/steadycadence/0", false),
+            (GeneratedCharacter.Fool, "fool/steadycadence/2", "fool/steadycadence/1", false)
+        })
+        {
+            var atom = CharacterComponentCatalogs.Get(character).Recipes.SelectMany(recipe => recipe.Atoms)
+                .Single(a => a.SemanticId == currentId);
+            var spec = OperationRuntimeSpecCompiler.GetOrCompile(atom);
+            if (x) spec = spec with { Values = [new RuntimeValueSlot("amount", 0, "special_x", 1)] };
+            var operation = new GeneratorOperation(atom.Template, atom.Scope, atom.LocalizedText!.RenderChinese(spec),
+                new Dictionary<string, int>(), LocalizationId: oldId);
+            var op = Restore(character, operation, spec);
+            Check(op.LocalizationId == currentId && op.RuntimeSpec!.StableSignature() == spec.StableSignature()
+                && op.LocalizedText!.RenderChinese(spec) == operation.ChineseText
+                && op.LocalizedText.RenderEnglish(spec) == atom.LocalizedText.RenderEnglish(spec),
+                $"moved {oldId} text resolves to {currentId}, preserving its original values (X={x})");
+        }
+
+        var arrow = new GeneratorOperation("F:OnFirstArrowDislodged", OperationScope.AbilityTrigger,
+            "每回合第一次让你的箭矢松脱时，", new Dictionary<string, int>(), LocalizationId: "fool/yah/0");
+        var oldTrigger = new OperationRuntimeSpec(1, "trigger", "event", "self", "none", "none", "any", [], [],
+            Trigger: new RuntimeTriggerSpec("first_arrow_dislodged_each_turn", "combat"));
+        var triggerText = Restore(GeneratedCharacter.Fool, arrow, oldTrigger).LocalizedText!;
+        Check(triggerText.RenderChinese(oldTrigger) == arrow.ChineseText
+            && triggerText.RenderEnglish(oldTrigger)!.Contains("Dislodged"), "retired trigger survives reused trigger ID");
+
+        var ethereal = new GeneratorOperation("NCR:AddVoidToSelectedHandCard", OperationScope.NonTargeted,
+            "为一张手牌添加虚无。", new Dictionary<string, int>(), LocalizationId: "necrobinder/sculptingstrike/1");
+        var implicitOne = new OperationRuntimeSpec(1, "template_self_action", "ncr_addvoidtoselectedhandcard",
+            "self", "none", "none", "any", [], []);
+        var handText = Restore(GeneratedCharacter.Necrobinder, ethereal, implicitOne).LocalizedText!;
+        Check(handText.RenderChinese(implicitOne) == ethereal.ChineseText
+            && handText.RenderEnglish(implicitOne)!.Contains("Ethereal"), "implicit hand target count survives migration");
+
+        var melody = CharacterComponentCatalogs.Get(GeneratedCharacter.Fool).Recipes.SelectMany(r => r.Atoms)
+            .Single(a => a.SemanticId == "fool/kirest/2");
+        for (var mask = 1; mask <= 7; mask++)
+        {
+            var rolled = FoolMelodySubset.WithMask(melody, mask);
+            var spec = OperationRuntimeSpecCompiler.GetOrCompile(rolled);
+            var operation = new GeneratorOperation(rolled.Template, rolled.Scope, rolled.ChineseText,
+                new Dictionary<string, int>(), LocalizationId: melody.SemanticId);
+            var text = Restore(GeneratedCharacter.Fool, operation, spec).LocalizedText!;
+            Check(text.RenderChinese(spec) == rolled.ChineseText
+                && text.RenderEnglish(spec) == rolled.LocalizedText!.RenderEnglish(spec), $"saved melody subset {mask}");
+        }
+
+        var orb = CharacterComponentCatalogs.Get(GeneratedCharacter.Defect).Recipes.SelectMany(r => r.Atoms)
+            .Single(a => a.SemanticId == "defect/chaos/0");
+        var orbSpec = OperationRuntimeSpecCompiler.GetOrCompile(orb);
+        var frost = new GeneratorOperation(orb.Template, orb.Scope, orb.ChineseText, new Dictionary<string, int>(),
+            OrbOutputId: "frost", LocalizationId: orb.SemanticId);
+        var orbText = Restore(GeneratedCharacter.Defect, frost, orbSpec).LocalizedText!;
+        Check(orbText.RenderChinese(orbSpec).Contains("冰霜") && orbText.RenderEnglish(orbSpec)!.Contains("Frost"),
+            "restored random orb slot retains the rolled orb");
+    }
+
     private static async Task CheckV113ShivRetain(Player owner)
     {
         var atom = CharacterComponentCatalogs.Get(GeneratedCharacter.Silent).Atoms
@@ -396,25 +471,20 @@ public static class NativeCardVersionRegression
         Check(!actual.Tags.Contains(MegaCrit.Sts2.Core.Entities.Cards.CardTag.Shoot), "removing Shoot effects invalidates the derived tag projection");
     }
 
-    private static void CheckLibraryVisibility()
+    private static void CheckLibraryVisibility(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid grid)
     {
-        var grid = new MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid();
-        try
-        {
-            for (var repeat = 0; repeat < 2; repeat++)
-            {
-                grid.RefreshVisibility();
-                var unlocked = (HashSet<ModelId>)AccessTools.Field(grid.GetType(), "_unlockedCards").GetValue(grid)!;
-                var seen = (HashSet<ModelId>)AccessTools.Field(grid.GetType(), "_seenCards").GetValue(grid)!;
-                var generated = ModelDb.AllCards.OfType<ChaosCardModel>().ToArray();
-                Check(generated.Length > 600 && generated.All(card => unlocked.Contains(card.Id)),
-                    "v113 library unlock refresh uses ModelIds for every generated slot");
-                Check(unlocked.Contains(ModelDb.Card<AncientFuel>().Id), "Ancient Fuel remains unlocked");
-                Check(seen.SetEquals(MegaCrit.Sts2.Core.Saves.SaveManager.Instance.Progress.DiscoveredCards),
-                    "library unlock refresh preserves discovery history");
-            }
-        }
-        finally { grid.Free(); }
+        // _Ready populates the library's card list before RefreshVisibility. A detached grid has no slots.
+        grid.RefreshVisibility();
+        var unlocked = (HashSet<ModelId>)AccessTools.Field(grid.GetType(), "_unlockedCards").GetValue(grid)!;
+        var seen = (HashSet<ModelId>)AccessTools.Field(grid.GetType(), "_seenCards").GetValue(grid)!;
+        var slots = Enum.GetValues<GeneratedCharacter>().SelectMany(ChaosCardRegistry.TypesFor)
+            .Select(type => ModelDb.GetId(type)).ToArray();
+        var missing = slots.Where(id => !unlocked.Contains(id)).ToArray();
+        Check(slots.Length == 649 && missing.Length == 0,
+            $"library refresh unlocks all {slots.Length} generated slots, missing {missing.Length}: {string.Join(", ", missing.Take(3))}");
+        Check(unlocked.Contains(ModelDb.Card<AncientFuel>().Id), "Ancient Fuel remains unlocked");
+        Check(seen.SetEquals(MegaCrit.Sts2.Core.Saves.SaveManager.Instance.Progress.DiscoveredCards),
+            "library unlock refresh preserves discovery history");
     }
 
     private static void CheckNativeStartingCopies()
@@ -451,6 +521,7 @@ public static class NativeCardVersionRegression
             var grid = (MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid)
                 AccessTools.Field(library.GetType(), "_grid").GetValue(library)!;
             Check(grid.VisibleCards.Any(), "card encyclopedia opens and renders, visit " + repeat);
+            CheckLibraryVisibility(grid);
             if (repeat == 0) CheckColorlessFilter(library);
             menu.SubmenuStack.Pop();
             await tree.ToSignal(tree.CreateTimer(.3), SceneTreeTimer.SignalName.Timeout);
@@ -535,12 +606,19 @@ public static class NativeCardVersionRegression
     }
 
     private static Texture2D? _testPortrait;
-    private static bool SubstitutePortrait(ref Texture2D texture, ref bool __result)
+    // Exercise the same provider discovery and cache as a loaded portrait mod. Without a provider
+    // the compatibility patch exits before the resolver is called.
+    private static class TestCardPortraitRegistry
     {
-        if (_testPortrait is null) return true;
-        texture = _testPortrait;
-        __result = true;
-        return false;
+        internal static int Hits;
+
+        public static bool TryGetTexture(string sourceType, out Texture2D texture)
+        {
+            texture = _testPortrait!;
+            if (string.IsNullOrWhiteSpace(sourceType) || texture is null) return false;
+            Hits++;
+            return true;
+        }
     }
 
     private static void CheckPortraitBlur(Player owner)
@@ -562,10 +640,6 @@ public static class NativeCardVersionRegression
             AccessTools.Field(typeof(NCard), name).SetValue(node, portrait);
         }
         var patch = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosDirectPortraitCompatibilityPatch", true)!;
-        var adapter = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosPortraitCompatibility", true)!;
-        var harmony = new Harmony("autoanthony.test-portrait-override");
-        var resolver = AccessTools.Method(adapter, "TryResolveDirectTexture");
-        harmony.Patch(resolver, prefix: new HarmonyMethod(typeof(NativeCardVersionRegression), nameof(SubstitutePortrait)));
         try
         {
             using var image = Image.CreateEmpty(128, 128, false, Image.Format.Rgba8);
@@ -574,6 +648,7 @@ public static class NativeCardVersionRegression
                 Atlas = ImageTexture.CreateFromImage(image), Region = new Rect2(16, 32, 64, 32)
             };
             AccessTools.Method(patch, "Postfix").Invoke(null, [node]);
+            Check(TestCardPortraitRegistry.Hits == 1, "direct portrait provider discovered and resolved once");
             var expected = ImageHelper.GetAtlasUvRegion(_testPortrait);
             foreach (var name in new[] { "_portrait", "_ancientPortrait" })
             {
@@ -584,11 +659,11 @@ public static class NativeCardVersionRegression
             }
             // No-change refresh must keep the same atlas without rebuilding textures.
             AccessTools.Method(patch, "Postfix").Invoke(null, [node]);
+            Check(TestCardPortraitRegistry.Hits == 1, "repeated portrait refresh reuses adapter texture");
         }
         finally
         {
             _testPortrait = null;
-            harmony.UnpatchAll(harmony.Id);
             node.Free();
         }
     }

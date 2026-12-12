@@ -404,14 +404,21 @@ internal static class EffectSelectionTuning
     }
 
     /// <summary>
-    /// Both native Exhaust-pile lifecycle clauses replay this card, while recombination may attach any compatible
-    /// payoff. Give the native companion a modest conditional prior so the original pairing remains observable
-    /// without turning either trigger into a hard-coded composite operation.
+    /// Restore some of the native occurrence prior lost when a payoff requires an existing anchor or trigger.
+    /// Compatible alternatives remain available.
     /// </summary>
-    internal static int NativeExhaustReplayCompanionWeight(IEnumerable<ComponentAtom> family,
+    internal static int NativeCompanionWeight(IEnumerable<ComponentAtom> family,
         IReadOnlyList<GeneratorOperation> previous)
     {
         if (previous.LastOrDefault() is not { } trigger) return 100;
+        if (previous.Any(operation => operation.Template == "F:Aim"))
+        {
+            if (trigger.Template == "F:NextShotKills" && family.Any(atom => atom.Template == "F:IncreaseAimRun"))
+                return 1_600;
+            if (!previous.Any(operation => operation.Template == "F:NextShotKills")
+                && family.Any(atom => atom.Template == "F:NextShotKills"))
+                return 450;
+        }
         var expectedReplay = CardEffectRules.IsExhaustPileTurnEndTrigger(trigger)
             ? "I:PlayThisCard"
             : CardEffectRules.IsExhaustPileTurnStartTrigger(trigger)
@@ -747,9 +754,8 @@ internal static class NumericGenerationTuning
         if (slot == 0 && atom.Template is "N:Draw" or "I:DrawAndBlockIfSkill" or "I:DrawWithRetain")
             return Math.Clamp(value, 1, EffectBalanceModel.IsRebootDraw(atom, previous)
                 ? MaximumCardActionCount : 4);
-        // The native compact generated-card picker supports at most three candidates. Four candidates remain a
-        // useful upper roll, but the runtime deliberately presents that case through the multiplayer-safe grid.
-        // Keep the authored value at four or below so generated snapshots cannot request an unbounded choice list.
+        // Normal rolls stay near the native three choices. Upgrades and Numeric Random mode can exceed
+        // four within the general card-count bound, and use the combat selection grid at runtime.
         if (slot == 0 && atom.Template is "CL:ProxyAtomic_Discovery" or "I:ProxyAtomic_Quasar"
                 or "CL:ProxyAtomic_Splash" or "CL:ChooseFromRandomDrawCards")
             return Math.Clamp(value, 1, 4);
@@ -1084,6 +1090,7 @@ internal static class NegativeEffectTuning
         var unitValue = customLinearValue > 0d ? customLinearValue : operation.Template switch
         {
             "F:CreateSadness" or "F:TransformThisToSadness" => 150d,
+            "F:LoseAllMelodies" => 100d,
             // Native 1-3 HP anchors imply a modest, nearly additive premium. Repeated HP loss is multiplied by
             // its expected resolutions below rather than sent through the old nonlinear severity curve.
             // Bloodletting anchors three HP at 300 Uncommon value.

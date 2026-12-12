@@ -1,6 +1,8 @@
 using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using AutoAnthony;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
@@ -192,6 +194,65 @@ Check(((CancellationTokenSource)Get(cleanupPending, "Lifetime")).IsCancellationR
 foreach(var lobby in clients.Append(oldClient)) Call("CleanUpLobby",lobby);
 Check(!services[2].Handlers.ContainsKey(preparationType),"Lobby handlers leaked after cleanup");
 Console.WriteLine("PASS: lobby registration; two-client snapshot transfer; one-time release; legacy ack; retired bootstrap; failed sends; random-seed reuse; local unready; cleanup. No game/saves modified.");
+
+var quickSl = assembly.GetType("AutoAnthony.Multiplayer.QuickSlCheckpointPayload", throwOnError: true)!;
+var pack = (Func<string, (byte[] Data, int DecodedBytes)>)AccessTools.Method(quickSl, "Encode")
+    .CreateDelegate(typeof(Func<string, (byte[], int)>));
+var unpack = AccessTools.Method(quickSl, "TryDecode");
+const int steamLimit = 512 * 1024;
+var random = new Random(114);
+var bytes = new byte[650_000];
+random.NextBytes(bytes);
+var pool = Convert.ToBase64String(bytes);
+var largeSave = "{\"seed\":\"奥斯提\",\"pool\":\"" + pool + "\"}";
+var (packed, decodedLength) = pack(largeSave);
+var digest = SHA256.HashData(packed);
+Check(packed.Length > steamLimit, "Regression fixture must still exceed the Steam limit after compression");
+object?[] readback = [packed, decodedLength, digest, null];
+Check((bool)unpack.Invoke(null, readback)! && (string?)readback[3] == largeSave,
+    "QuickSL restores the exact native JSON, including Unicode text");
+Check(!(bool)unpack.Invoke(null, [packed[..^1], decodedLength, digest, null])!, "QuickSL accepted a damaged checkpoint");
+Check(!(bool)unpack.Invoke(null, [packed, 4 * 1024 * 1024 + 1, digest, null])!, "QuickSL accepted an oversized expansion");
+
+var saveChunkType = assembly.GetType("AutoAnthony.Multiplayer.QuickSlSaveChunk", true)!;
+const int chunkBytes = 128 * 1024;
+var bytesInFirstChunk = packed[..chunkBytes];
+var saveChunk = (INetMessage)Message(saveChunkType, ("RequestId", 11u), ("TotalBytes", packed.Length),
+    ("DecodedBytes", decodedLength), ("Index", 0), ("Hash", digest), ("Data", bytesInFirstChunk));
+var saveWriter = new PacketWriter { WarnOnGrow = false };
+saveChunk.Serialize(saveWriter);
+Check(saveWriter.BytePosition < steamLimit - 1024, "QuickSL chunk fits Steam with room for packet headers");
+var saveReader = new PacketReader();
+saveReader.Reset(saveWriter.Buffer.Take(saveWriter.BytePosition).ToArray());
+var restoredChunk = (INetMessage)Activator.CreateInstance(saveChunkType)!;
+restoredChunk.Deserialize(saveReader);
+Check(((byte[])AccessTools.Field(saveChunkType, "Data").GetValue(restoredChunk)!).SequenceEqual(bytesInFirstChunk),
+    "QuickSL binary chunk changed in transit");
+
+var transport = assembly.GetType("AutoAnthony.Patches.QuickSlSaveTransport", true)!;
+var outgoingType = transport.GetNestedType("Outgoing", BindingFlags.NonPublic)!;
+var progressType = assembly.GetType("AutoAnthony.Multiplayer.QuickSlSaveProgress", true)!;
+var outgoing = Activator.CreateInstance(outgoingType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+    null, [11u, new ulong[] { 2, 3 }], null)!;
+var beginWindow = AccessTools.Method(outgoingType, "BeginWindow");
+var acknowledge = AccessTools.Method(outgoingType, "Acknowledge");
+void Ack(uint request, int chunks, ulong peer) => acknowledge.Invoke(outgoing,
+    [Message(progressType, ("RequestId", request), ("ReceivedChunks", chunks)), peer]);
+var firstWindow = (Task<bool>)beginWindow.Invoke(outgoing, [2])!;
+Ack(11, 2, 2);
+Ack(11, 2, 2);
+Ack(10, 2, 3);
+Ack(11, 2, 4);
+Check(!firstWindow.IsCompleted, "Duplicate, stale or unrelated receipts satisfied a QuickSL window");
+Ack(11, 2, 3);
+Check(await firstWindow, "QuickSL did not accept a complete window");
+var secondWindow = (Task<bool>)beginWindow.Invoke(outgoing, [4])!;
+Ack(11, 2, 2);
+Ack(11, 4, 3);
+Check(!secondWindow.IsCompleted, "A stale receipt was accepted as the final QuickSL acknowledgement");
+Ack(11, -1, 2);
+Check(!await secondWindow, "QuickSL proceeded after a player rejected the checkpoint");
+Console.WriteLine("PASS: QuickSL binary checkpoint, Steam-safe chunks, exact reconstruction and all-peer acknowledgement.");
 
 public class NetProxy : DispatchProxy {
     public ulong Id; public NetGameType Kind;

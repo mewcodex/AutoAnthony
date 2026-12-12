@@ -110,7 +110,8 @@ public static class EngineSmoke
         var restored = (IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>)readArgs[3]!;
         var beforeHash = (string)Call(snapshotType, "MultiplayerGameplayFingerprint", pools)!;
         var restoredHash = (string)Call(snapshotType, "MultiplayerGameplayFingerprint", restored)!;
-        if (restoredHash != beforeHash || restored.Values.Sum(cards => cards.Count) != 606)
+        CheckPoolLayout(restored);
+        if (restoredHash != beforeHash)
             throw new InvalidOperationException("Detached multiplayer snapshot changed gameplay.");
         AssertUnchanged();
 
@@ -157,6 +158,7 @@ public static class EngineSmoke
         try
         {
             await tree.ToSignal(tree.CreateTimer(1), SceneTreeTimer.SignalName.Timeout);
+            await WaitForMenuAssets(tree);
             var expectedFile = System.IO.Path.Combine(OS.GetUserDataDir(), "aa-0160-load-expected.json");
             if (System.Environment.GetEnvironmentVariable("AA_SMOKE_VERIFY_MIGRATED_SETTINGS") == "1")
                 VerifySettingsMigration();
@@ -236,6 +238,7 @@ public static class EngineSmoke
             {
                 if (System.Environment.GetEnvironmentVariable("AA_SMOKE_FOOL_ONLY") == "1" && character is not Fool) continue;
                 if (System.Environment.GetEnvironmentVariable("AA_SMOKE_ULTIMATE_ONLY") == "1" && !ultimate) continue;
+                await WaitForMenuAssets(tree);
                 AccessTools.Field(settings, "_ultimateChaos").SetValue(null, ultimate);
                 var player = Player.CreateForNewRun(character, UnlockState.all, 1);
                 var discovered = (ISet<ModelId>)SaveManager.Instance.Progress.DiscoveredCards;
@@ -300,6 +303,7 @@ public static class EngineSmoke
             throw new InvalidOperationException("The native preload control still has AutoAnthony patches.");
         for (var attempt = 0; attempt < 2; attempt++)
         {
+            await WaitForMenuAssets(tree);
             var player = Player.CreateForNewRun(ModelDb.Character<Fool>(), UnlockState.all, 1);
             var acts = ActModel.GetRandomList(new Rng(1, "smoke"), UnlockState.all, false).ToArray();
             GD.Print("AA_SMOKE_NATIVE_PRELOAD_BEGIN " + attempt);
@@ -320,8 +324,10 @@ public static class EngineSmoke
             throw new InvalidOperationException("Legacy settings did not preserve the persisted switches.");
         var settingsType = typeof(ChaosCardModel).Assembly.GetType("AutoAnthony.ChaosModSettings", true)!;
         AccessTools.Method(settingsType, "Save").Invoke(null, []);
-        var directory = System.IO.Path.Combine(OS.GetUserDataDir(), "AutoAnthony");
-        using var document = JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(directory, "settings.json")));
+        var storage = ModStorage.For("AutoAnthony");
+        var directory = (string)AccessTools.Field(typeof(ModStorage), "_dataDir").GetValue(storage)!;
+        using var document = JsonDocument.Parse(storage.ReadText("settings.json")
+            ?? throw new InvalidOperationException("Migrated settings missing from ModStorage."));
         if (document.RootElement.GetProperty("Enabled").GetBoolean()
             || !document.RootElement.GetProperty("ShowCardInternalIds").GetBoolean()
             || System.IO.Directory.EnumerateFiles(directory, "settings.json.*.tmp").Any())
@@ -329,15 +335,30 @@ public static class EngineSmoke
         GD.Print("AA_SMOKE_SETTINGS_MIGRATION_PASS");
     }
 
+    private static void CheckPoolLayout(IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> pools)
+    {
+        if (pools.Count != 7 || pools.Values.Sum(pool => pool.Count) != 649)
+            throw new InvalidOperationException("Expected 606 regular and 43 multiplayer slots across seven pools.");
+        foreach (var character in Enum.GetValues<GeneratedCharacter>())
+        {
+            var regularCount = ChaosRunDefinitions.CountFor(character);
+            var multiplayerCount = character switch { GeneratedCharacter.Colorless => 12, GeneratedCharacter.Fool => 6, _ => 5 };
+            var slots = pools[character];
+            if (slots.Count != regularCount + multiplayerCount || slots.Count != ChaosCardRegistry.TypesFor(character).Count
+                || slots.Where((definition, index) => definition.Slot != index || definition.Card.Character != character).Any())
+                throw new InvalidOperationException("Incorrect slot ownership or count in " + character);
+        }
+    }
+
     private static void CheckPreparedPools()
     {
         var pools = ChaosRunDefinitions.GetAllCards();
-        if (pools.Count != 7 || pools.Values.Sum(pool => pool.Count) != 606)
-            throw new InvalidOperationException("Incomplete generated pool set.");
+        CheckPoolLayout(pools);
         foreach (var (character, definitions) in pools)
         {
-            var cards = definitions.Select(definition => definition.Card).ToArray();
-            foreach (var card in cards) CardTemplateValidator.Validate(card);
+            foreach (var definition in definitions) CardTemplateValidator.Validate(definition.Card);
+            // Multiplayer-only cards must not satisfy a dependency in the solo pool.
+            var cards = definitions.Take(ChaosRunDefinitions.CountFor(character)).Select(definition => definition.Card).ToArray();
             if (cards.Select(GeneratedCardEffectIdentity.Signature).Distinct(StringComparer.Ordinal).Count() != cards.Length
                 || cards.Select(GeneratedCardEffectIdentity.TemplateSignature).Distinct(StringComparer.Ordinal).Count() != cards.Length)
                 throw new InvalidOperationException("Duplicate effects/templates in " + character);
@@ -362,7 +383,7 @@ public static class EngineSmoke
                     > starters.Count(StartingPoolConstraintResolver.ProducesStars))
                 throw new InvalidOperationException("Unsupported starter Star costs for " + character);
         }
-        GD.Print("AA_SMOKE_POOL_PASS seven pools / 606 cards, upgrades, uniqueness, starter coverage and support");
+        GD.Print("AA_SMOKE_POOL_PASS seven pools / 606 regular + 43 multiplayer cards, upgrades, uniqueness, starter coverage and support");
     }
 
     private static string Digest(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -378,9 +399,18 @@ public static class EngineSmoke
         + ":" + (card is ChaosCardModel chaos
             ? CardTinkeringApi.SerializeCard(chaos.Generated) + ":extraAim=" + chaos.ExtraAim : "native")).ToArray();
 
+    // Returning to the menu schedules another Common preload. Starting the next automated
+    // run immediately can overlap that work in Godot's headless material storage.
+    private static async Task WaitForMenuAssets(SceneTree tree)
+    {
+        while (NAssetLoader.Instance.IsProcessing())
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+    }
+
     private static async Task Continue()
     {
         var game = NGame.Instance ?? throw new InvalidOperationException("Missing game before Continue");
+        await WaitForMenuAssets(game.GetTree());
         var menu = game.MainMenu ?? throw new InvalidOperationException("Missing main menu before Continue");
         await (Task)AccessTools.Method(typeof(NMainMenu), "OnContinueButtonPressedAsync").Invoke(menu, [])!;
         if (RunManager.Instance.DebugOnlyGetState() is null || game.MainMenu is not null)

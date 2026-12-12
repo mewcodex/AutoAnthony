@@ -28,6 +28,8 @@ $rendererFiles = [System.Collections.Generic.HashSet[string]]::new([System.Strin
     'ChaosCardGenerator/DerivativeSlotCatalog.cs',
     'ChaosCardGenerator/OrbSlotCatalog.cs',
     'ChaosCardGenerator/FoolComponentRules.cs',
+    'ChaosCardGenerator/MultiplayerCardOperations.cs',
+    'ChaosCardGenerator/MultiplayerCardGenerator.cs',
     'ChaosMode/ChaosCardModel.cs',
     'ChaosMode/ChaosCompositePower.cs',
     'ChaosMode/Patches/SurpriseModePatches.cs'

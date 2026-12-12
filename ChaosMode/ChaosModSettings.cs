@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Godot;
 using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
 
 namespace AutoAnthony;
 
@@ -28,8 +29,8 @@ internal static class ChaosModSettings
         public Dictionary<int, string> HistoryOptimizationSignatures { get; set; } = [];
     }
 
-    private static readonly string SettingsPath = Path.Combine(
-        OS.GetUserDataDir(), "AutoAnthony", "settings.json");
+    private const string ModId = "AutoAnthony";
+    private const string SettingsFile = "settings.json";
     private static readonly object LoadGate = new();
     private static volatile bool _loaded;
     private static bool _enabled = true;
@@ -348,7 +349,26 @@ internal static class ChaosModSettings
             if (_loaded) return;
             try
             {
-                if (File.Exists(SettingsPath)) Apply(ParseSettings(File.ReadAllText(SettingsPath)));
+                var migrate = false;
+                try
+                {
+                    var storage = ModStorage.For(ModId);
+                    if (storage.ReadText(SettingsFile) is { } json)
+                    {
+                        Apply(ParseSettings(json));
+                        return;
+                    }
+                    migrate = !storage.Exists(SettingsFile);
+                }
+                catch (Exception exception)
+                {
+                    Log.Warn($"[AutoAnthony] Could not load ModStorage settings; checking the legacy file: {exception.Message}");
+                }
+
+                var legacyPath = Path.Combine(OS.GetUserDataDir(), ModId, SettingsFile);
+                if (!File.Exists(legacyPath)) return;
+                Apply(ParseSettings(File.ReadAllText(legacyPath)));
+                if (migrate) Save();
             }
             catch (Exception exception)
             {
@@ -386,8 +406,7 @@ internal static class ChaosModSettings
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-            AtomicTextFile.Write(SettingsPath, JsonSerializer.Serialize(
+            var json = JsonSerializer.Serialize(
                 new SettingsData
                 {
                     Enabled = _enabled,
@@ -408,7 +427,8 @@ internal static class ChaosModSettings
                     SurpriseModePro = _surpriseModePro,
                     HistoryOptimizationSignatures = new Dictionary<int, string>(_historyOptimizationSignatures)
                 },
-                new JsonSerializerOptions { WriteIndented = true }));
+                new JsonSerializerOptions { WriteIndented = true });
+            ModStorage.For(ModId).WriteText(SettingsFile, json);
         }
         catch (Exception exception)
         {

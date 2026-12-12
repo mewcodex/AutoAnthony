@@ -13,6 +13,7 @@ namespace AutoAnthony;
 public sealed class ChaosMelodyReplayPower : PowerModel
 {
     internal int Mask { get; set; }
+    internal bool ThisTurn { get; set; }
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
     public override PowerInstanceType InstanceType => PowerInstanceType.Instanced;
@@ -21,7 +22,9 @@ public sealed class ChaosMelodyReplayPower : PowerModel
     {
         get
         {
-            var description = base.Description;
+            var description = ThisTurn ? base.Description
+                : new LocString("powers", "CHAOS_MELODY_REPLAY_POWER.persistentDescription");
+            description.Add("Amount", Amount);
             var (chinese, english) = FoolMelodySubset.Labels(Mask == 0 ? 7 : Mask);
             description.Add("Melodies", LocManager.Instance?.Language is "zhs" or "zht" ? chinese : english);
             return description;
@@ -41,6 +44,6 @@ public sealed class ChaosMelodyReplayPower : PowerModel
     public override async Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side,
         IEnumerable<Creature> participants)
     {
-        if (participants.Contains(Owner)) await PowerCmd.Remove(this);
+        if (ThisTurn && participants.Contains(Owner)) await PowerCmd.Remove(this);
     }
 }

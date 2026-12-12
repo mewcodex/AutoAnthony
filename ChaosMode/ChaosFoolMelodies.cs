@@ -12,7 +12,7 @@ internal static class ChaosFoolMelodies
     internal static bool Matches(CardModel card, int mask) => card.Tags.Any(tag => (Bit(tag) & mask) != 0);
 
     internal static bool HasMelody(Player player, int mask) =>
-        (mask & 1) != 0 && MelodyCmd.PlayedWahThisTurn(player)
-        || (mask & 2) != 0 && MelodyCmd.PlayedChoThisTurn(player)
-        || (mask & 4) != 0 && MelodyCmd.PlayedKiThisTurn(player);
+        (mask & 1) != 0 && MelodyCmd.HasWahMelody(player)
+        || (mask & 2) != 0 && MelodyCmd.HasChoMelody(player)
+        || (mask & 4) != 0 && MelodyCmd.HasKiMelody(player);
 }

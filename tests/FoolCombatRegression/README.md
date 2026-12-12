@@ -1,7 +1,7 @@
 # Fool real-engine combat regression
 
-Test-only plugin for a disposable v113 game copy. The initializer refuses any user-data directory that does not
-contain `AutoAnthonyV113Smoke-20261112`. Never install it in the normal game or a player profile.
+Test-only plugin for a disposable v0.115.0 game copy. The safety check still requires the historical marker
+`AutoAnthonyV113Smoke-20261112` in the isolated user-data directory. Never install it in the normal game or a player profile.
 
 Build after AutoAnthony:
 
@@ -41,6 +41,15 @@ independent hit and a payoff per previous hit. Its independent hit must not affe
 `AA_NESTED_AUTOPLAY_ONLY=1` waits for the opening draw, then runs a generated Havoc-like card into a generated
 Armaments-like card under the native noninteractive context. It also checks a registered per-player selector and
 an existing Exhaust-on-next-play flag on an ordinary draw-pile autoplay. `AA_NESTED_AUTOPLAY_COMPLETE` marks success.
+
+`AA_CHEAPEST_AUTOPLAY_ONLY=1` checks Simpleton-style autoplay with Ascender's Bane, a discounted Skill, a newly
+generated 0-cost card and an X-cost card. `AA_CHEAPEST_AUTOPLAY_COMPLETE` marks success.
+
+`AA_V115_MELODIES_ONLY=1` checks clearing and rebuilding melodies in the same turn, and the duration of old
+generated turn effects under v115.
+
+`AA_V115_SETTINGS_PROBE=migrate` imports a seeded legacy settings file and changes the internal-ID toggle.
+Relaunch the same test profile with `AA_V115_SETTINGS_PROBE=relaunch` to check ModStorage precedence.
 
 `AA_NESTED_ATTACK_ORDINALS=1` applies two generated Powers, then uses a native after-play hook to finish a
 second Attack while another listener is still processing the first. It checks that the actual first and

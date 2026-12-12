@@ -14,6 +14,8 @@ dotnet run --project tests/LibraryActivationCompatibility -c Release `
 
 Modes: `none`, `base`, `ritsu`, `both`. `--aa-first` reverses the selected patch installation order.
 `--patch-all` checks installation of every AutoAnthony Harmony patch and exits before pool tests.
+`--multiplayer-cards` generates all seven pools, runs Massive Scroll's native reward factory with one and two
+players, and checks shared copies, teammate destinations and single-owner Powers with party triggers or payoffs.
 `--generate` runs the real constrained balanced generator and portrait-source assignment for all six pools,
 then emits a SHA-256 digest of the complete definitions. Without it, fixed generated definitions isolate routing.
 

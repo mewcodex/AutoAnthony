@@ -56,7 +56,7 @@ public abstract partial class ChaosCardModel
         {
             var operation = Generated.Operations[index];
             if (operation.Template == "F:CostPerMelody")
-                reduction += OperationAmount(index) * MelodyCmd.MelodiesThisTurn(Owner);
+                reduction += OperationAmount(index) * MelodyCmd.MelodyCount(Owner);
             else if (operation.Template == "F:CostIfWahKi"
                      && ChaosFoolMelodies.HasMelody(Owner, FoolMelodySubset.Mask(operation)))
                 reduction += OperationAmount(index);

@@ -19,13 +19,11 @@ public record ChaosCardDefinition(int Slot);
 public static class Log { public static void Info(string message) {} }
 public static class ChaosRunDefinitions {
     public static GeneratedCharacter[] SupportedPools = [GeneratedCharacter.Ironclad];
-    public static bool AncientFuelActive, ActiveUltimateChaos, ActiveReplaceStartingCards,
-        ActiveNumericBalanceOptimization, ActiveNumericRandomMode, ActivePreserveOriginalCards;
+    public static int CurrentOptions;
 }
 public static class CacheProbe {
     private record CachedRunPayload(GeneratedCharacter[] ActiveCharacters, string Seed,
-        bool AncientFuel, bool UltimateChaos, bool ReplaceStartingCards, bool NumericBalanceOptimization,
-        bool NumericRandomMode, bool PreserveOriginalCards,
+        int Options,
         IReadOnlyList<IReadOnlyList<ChaosCardDefinition>> PoolReferences, string Payload, string RestoredPayload = null);
     static readonly object PayloadCacheGate = new();
     static CachedRunPayload _cachedRunPayload;
@@ -33,7 +31,7 @@ public static class CacheProbe {
     static string GetOrCreateRunPayload(IReadOnlyCollection<GeneratedCharacter> chars, string seed,
         IReadOnlyDictionary<GeneratedCharacter,IReadOnlyList<ChaosCardDefinition>> pools, out bool rebuilt) {
         rebuilt = true;
-        _cachedRunPayload = new(NormalizeCharacters(chars),seed,false,false,false,false,false,false,
+        _cachedRunPayload = new(NormalizeCharacters(chars),seed,ChaosRunDefinitions.CurrentOptions,
             ChaosRunDefinitions.SupportedPools.Select(c=>pools[c]).ToArray(),"current");
         return "current";
     }
@@ -45,6 +43,9 @@ public static class CacheProbe {
             || !IsCachedRunPayload(chars,"seed",pools,"current")
             || IsCachedRunPayload(chars,"different",pools,"validated-older-encoding")
             || IsCachedRunPayload(chars,"seed",pools,"unvalidated")) throw new Exception("Cache identity");
+        ChaosRunDefinitions.CurrentOptions++;
+        if (IsCachedRunPayload(chars,"seed",pools,"current")) throw new Exception("Stale settings accepted");
+        ChaosRunDefinitions.CurrentOptions--;
         pools[chars[0]] = pools[chars[0]].ToArray();
         if (IsCachedRunPayload(chars,"seed",pools,"validated-older-encoding")) throw new Exception("Stale pool accepted");
         PrimeRunPayload(chars,"seed",pools);

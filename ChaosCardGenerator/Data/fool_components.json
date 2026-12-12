@@ -567,6 +567,28 @@
     "cardFilter": "any"
   },
   {
+    "template": "F:OnArrowDislodged",
+    "chineseTemplate": "每当你使一支箭矢松脱时，",
+    "englishTemplate": "Whenever you Dislodge an Arrow,",
+    "scope": "AbilityTrigger",
+    "opcode": "trigger",
+    "variant": "event",
+    "target": "self",
+    "flags": [
+      "repeated_or_multiplicative"
+    ],
+    "values": [],
+    "condition": null,
+    "trigger": {
+      "kind": "arrow_dislodged",
+      "lifetime": "combat"
+    },
+    "textSlots": [],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "any"
+  },
+  {
     "template": "F:WhenThisDislodgesArrow",
     "chineseTemplate": "如果这张牌让你的箭矢松脱，",
     "englishTemplate": "If this card Dislodges your Arrow,",
@@ -1293,6 +1315,48 @@
     "cardFilter": "melody_3"
   },
   {
+    "template": "F:ReplayMelodyCards",
+    "chineseTemplate": "你接下来打出的[[amount]]张[[melodies]]牌会被额外打出一次。",
+    "englishTemplate": "The next [[amount]] [[melodies]] cards you play are played an additional time.",
+    "scope": "NonTargeted",
+    "opcode": "apply_power",
+    "variant": "ki_verse_persistent",
+    "target": "self",
+    "flags": [
+      "melody_subset_slot"
+    ],
+    "values": [
+      {
+        "id": "amount",
+        "baseValue": 1,
+        "source": "fixed",
+        "upgradable": true,
+        "explicit": true,
+        "offset": 0
+      },
+      {
+        "id": "melody_mask",
+        "baseValue": 3,
+        "source": "fixed",
+        "upgradable": false,
+        "explicit": false,
+        "offset": 0
+      }
+    ],
+    "condition": null,
+    "trigger": null,
+    "textSlots": [
+      {
+        "id": "melodies",
+        "chineseValue": "“哇”或“啾”",
+        "englishValue": "Wah or Cho"
+      }
+    ],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "melody_3"
+  },
+  {
     "template": "F:Quietus",
     "chineseTemplate": "本回合，你的下一次射击造成[[amount]]倍伤害。",
     "englishTemplate": "Your next Shot this turn deals [[amount]] times its damage.",
@@ -1400,6 +1464,54 @@
         "offset": 0
       }
     ],
+    "condition": null,
+    "trigger": null,
+    "textSlots": [],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "any"
+  },
+  {
+    "template": "F:NextShotVulnerable",
+    "chineseTemplate": "这名敌人从下一次射击中额外受到[[amount]]%伤害。",
+    "englishTemplate": "The target enemy takes [[amount]]% additional damage from the next Shot.",
+    "scope": "SingleEnemyOnly",
+    "opcode": "apply_power",
+    "variant": "dislike_you_next_shot",
+    "target": "selected_enemy",
+    "flags": [
+      "requires_single_target",
+      "percentage_value"
+    ],
+    "values": [
+      {
+        "id": "amount",
+        "baseValue": 50,
+        "source": "fixed",
+        "upgradable": true,
+        "explicit": true,
+        "offset": 0
+      }
+    ],
+    "condition": null,
+    "trigger": null,
+    "textSlots": [],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "any"
+  },
+  {
+    "template": "F:LoseAllMelodies",
+    "chineseTemplate": "失去所有旋律。",
+    "englishTemplate": "Lose all Melodies.",
+    "scope": "NonTargeted",
+    "opcode": "fool_action",
+    "variant": "loseallmelodies",
+    "target": "self",
+    "flags": [
+      "api_negative"
+    ],
+    "values": [],
     "condition": null,
     "trigger": null,
     "textSlots": [],
@@ -1726,6 +1838,29 @@
     "trigger": {
       "kind": "next_non_minion_enemy_death_this_turn",
       "lifetime": "this_turn_once"
+    },
+    "textSlots": [],
+    "sourceZone": "none",
+    "destinationZone": "none",
+    "cardFilter": "any"
+  },
+  {
+    "template": "F:NextShotKills",
+    "chineseTemplate": "如果你的下一次射击击杀了敌人，",
+    "englishTemplate": "If your next Shot kills an enemy,",
+    "scope": "ConditionalTrigger",
+    "opcode": "trigger",
+    "variant": "event",
+    "target": "self",
+    "flags": [
+      "one_shot",
+      "enemy_death_reference"
+    ],
+    "values": [],
+    "condition": null,
+    "trigger": {
+      "kind": "next_shot_kills",
+      "lifetime": "combat"
     },
     "textSlots": [],
     "sourceZone": "none",

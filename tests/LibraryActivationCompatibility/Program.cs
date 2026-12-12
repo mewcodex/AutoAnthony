@@ -11,6 +11,16 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.CardPools;
 using MegaCrit.Sts2.Core.Models.Characters;
+using MegaCrit.Sts2.Core.Models.Relics;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Ascension;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Factories;
+using MegaCrit.Sts2.Core.Unlocks;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
 
@@ -21,9 +31,22 @@ var mode = args[2];
 var reverse = args.Contains("--aa-first");
 var gameVersion = JsonDocument.Parse(File.ReadAllText(Path.Combine(gameLib, "..", "release_info.json")))
     .RootElement.GetProperty("version").GetString()!.TrimStart('v');
+var ritsuRoot = Path.Combine(workshop, "3747602295");
+var ritsuTarget = gameVersion;
+if (mode is "ritsu" or "both")
+{
+    // A compatible host does not necessarily have a same-version folder. RitsuLib 0.6.19
+    // uses its 0.114.0 runtime on 0.115.0; only select versions shipped in its manifest.
+    using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(ritsuRoot, "ritsulib-variants.manifest")));
+    var host = Version.Parse(gameVersion);
+    ritsuTarget = manifest.RootElement.GetProperty("variants").EnumerateArray()
+        .Select(entry => Version.Parse(entry.GetProperty("compatTarget").GetString()!))
+        .Where(version => version <= host).Max()?.ToString()
+        ?? throw new InvalidOperationException($"No installed RitsuLib runtime supports {host}.");
+    Console.WriteLine($"RitsuLib host={host}, runtime={ritsuTarget}");
+}
 var paths = new[] { gameLib, Path.Combine(workshop, "3737335127", "BaseLib"),
-    Path.Combine(workshop, "3747602295", "shared"),
-    Path.Combine(workshop, "3747602295", "compat", gameVersion) };
+    Path.Combine(ritsuRoot, "shared"), Path.Combine(ritsuRoot, "compat", ritsuTarget) };
 AssemblyLoadContext.Default.Resolving += (_, name) => paths.Select(path => Path.Combine(path, name.Name + ".dll"))
     .Where(File.Exists).Select(AssemblyLoadContext.Default.LoadFromAssemblyPath).FirstOrDefault();
 var aa = typeof(ChaosCardModel).Assembly;
@@ -148,6 +171,203 @@ void Libraries()
 if (reverse) { AaPatches(); Libraries(); } else { Libraries(); AaPatches(); }
 if (args.Contains("--patch-all")) return;
 AccessTools.Method(typeof(ChaosRunDefinitions), "CaptureOriginalColorlessCards").Invoke(null, null);
+if (args.Contains("--multiplayer-cards"))
+{
+    var characters = Enum.GetValues<GeneratedCharacter>();
+    var pools = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
+    const string seed = "AA_MULTIPLAYER_CARDS_03183";
+    foreach (var character in characters)
+    {
+        var generated = (IReadOnlyList<ChaosCardDefinition>)AccessTools.Method(typeof(ChaosRunDefinitions), "GenerateDefinitions")
+            .Invoke(null, [character, seed, false, true, false, true, null])!;
+        var ordinary = ChaosRunDefinitions.CountFor(character);
+        var expectedMultiplayer = character switch { GeneratedCharacter.Colorless => 12, GeneratedCharacter.Fool => 6, _ => 5 };
+        Check(generated.Count == ordinary + expectedMultiplayer
+            && generated.Take(ordinary).All(definition => !definition.Card.Operations.Any(op =>
+                op.RuntimeSpec!.Flags.Any(flag => flag.StartsWith("aa_", StringComparison.Ordinal))))
+            && generated.Skip(ordinary).All(definition => definition.Card.Operations.Count(op =>
+                op.RuntimeSpec!.Flags.Any(flag => flag.StartsWith("aa_", StringComparison.Ordinal))) == 1),
+            $"{character}: exact multiplayer quota and separate ordinary slots");
+        Check(generated.Skip(ordinary).SelectMany(definition => definition.Card.Operations)
+            .Where(op => op.RuntimeSpec!.Flags.Any(flag => flag.StartsWith("aa_pass_to", StringComparison.Ordinal)))
+            .All(op => op.Template == "I:IncreaseDamageThisCombat"),
+            $"{character}: passing cards only use repeatable combat damage growth");
+        pools.Add(character, generated);
+        defs[character] = Pool(generated);
+    }
+    foreach (var type in native.GetTypes().Where(type => !type.IsAbstract && !type.ContainsGenericParameters
+                 && (type.IsSubclassOf(typeof(RelicModel)) || type.IsSubclassOf(typeof(RunModel))
+                     || type.IsSubclassOf(typeof(BadgeModel)) || type.IsSubclassOf(typeof(ActModel)))))
+        Canonical(type);
+    AccessTools.Field(typeof(ModelDb), "_allEncounters").SetValue(null, Array.Empty<EncounterModel>());
+    AccessTools.Field(typeof(ModelDb), "_badges").SetValue(null, new List<BadgeModel>());
+    ModelDb.Inject(typeof(ChaosCompositePower));
+    ModelDb.Inject(typeof(ChaosPoolSnapshotModifier));
+    ModelDb.Inject(typeof(MegaCrit.Sts2.Core.Models.Enchantments.Inky));
+    h.Patch(AccessTools.Method(typeof(Player), "PopulateStartingRelics"),
+        prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.Skip)));
+
+    var originalPools = pools.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<ChaosCardDefinition>)
+        pair.Value.Take(ChaosRunDefinitions.CountFor(pair.Key)).ToArray());
+    string Payload(IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> source) =>
+        ChaosPoolSnapshot.ToSerializableModifier(GeneratedCharacter.Ironclad, seed, source).Props!.strings!
+            .Single(property => property.name == "PoolSnapshot").value;
+    var legacy = ChaosPoolSnapshot.RestoreAll(Payload(originalPools), GeneratedCharacter.Ironclad, seed, pools,
+        out var recovery, logFailures: false);
+    Check(recovery.RegeneratedCards == 43 && recovery.RestoredCards == originalPools.Values.Sum(pool => pool.Count)
+        && legacy.Values.Sum(pool => pool.Count) == pools.Values.Sum(pool => pool.Count),
+        "legacy snapshots recover only the appended multiplayer slots");
+    _ = ChaosPoolSnapshot.RestoreAll(Payload(pools), GeneratedCharacter.Ironclad, seed, pools,
+        out var roundtrip, logFailures: false);
+    Check(roundtrip.RegeneratedCards == 0 && roundtrip.RestoredCards == pools.Values.Sum(pool => pool.Count),
+        $"multiplayer slots and structured flags survive the save snapshot ({roundtrip.Failure ?? "no errors"})");
+
+    void CheckRewards(bool multiplayer)
+    {
+        var player = Player.CreateForNewRun(ModelDb.Character<Ironclad>(), UnlockState.all, 11);
+        var teammate = Player.CreateForNewRun(ModelDb.Character<Defect>(), UnlockState.all, 22);
+        var run = RunState.CreateForNewRun(multiplayer ? [player, teammate] : [player], [], [],
+            GameMode.Standard, false, 0, seed);
+        AccessTools.PropertySetter(typeof(RunManager), "State").Invoke(RunManager.Instance, [run]);
+        AccessTools.PropertySetter(typeof(RunManager), "AscensionManager")
+            .Invoke(RunManager.Instance, [new AscensionManager(run.GameMode, run.AscensionLevel)]);
+        AccessTools.Method(typeof(ChaosRunDefinitions), "SetActiveCharacters")
+            .Invoke(null, [new[] { GeneratedCharacter.Ironclad, GeneratedCharacter.Defect }]);
+        var scroll = ModelDb.Relic<MassiveScroll>();
+        var options = new CardCreationOptions([player.Character.CardPool, ModelDb.CardPool<ColorlessCardPool>()],
+            CardCreationSource.Other, CardRarityOddsType.RegularEncounter,
+            card => card.MultiplayerConstraint == CardMultiplayerConstraint.MultiplayerOnly);
+        var candidates = options.GetPossibleCards(player).ToArray();
+        Check(scroll.IsAllowed(run) == multiplayer, $"Massive Scroll native availability with {run.Players.Count} player(s)");
+        Check(candidates.Length == (multiplayer ? 17 : 0) && candidates.All(card => card is ChaosCardModel),
+            $"Massive Scroll candidate count with {run.Players.Count} player(s)");
+        if (!multiplayer) return;
+        var reward = CardFactory.CreateForReward(player, 3, options).Select(result => result.Card).ToArray();
+        Check(reward.Length == 3 && reward.All(card => card is ChaosCardModel
+            && card.MultiplayerConstraint == CardMultiplayerConstraint.MultiplayerOnly),
+            "Massive Scroll's native CardFactory selects three generated multiplayer cards");
+
+        var combat = new CombatState(runState: run);
+        foreach (var participant in run.Players)
+        {
+            participant.Creature.CombatState = combat;
+            participant.ResetCombatState();
+            combat.AddPlayer(participant);
+        }
+
+        h.Patch(AccessTools.Method(typeof(CombatManager), "get_IsOverOrEnding"),
+            prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.False)));
+        h.Patch(AccessTools.Method(typeof(CreatureCmd), nameof(CreatureCmd.TriggerAnim)),
+            prefix: new HarmonyMethod(typeof(MultiplayerCardsFixture), nameof(MultiplayerCardsFixture.SkipAnimation)));
+        h.Patch(AccessTools.Method(typeof(CardPileCmd), nameof(CardPileCmd.AddGeneratedCardsToCombat)),
+            prefix: new HarmonyMethod(typeof(MultiplayerCardsFixture), nameof(MultiplayerCardsFixture.RecordGeneratedCards)));
+        h.Patch(AccessTools.Method(typeof(PowerCmd), nameof(PowerCmd.Apply),
+                [typeof(PlayerChoiceContext), typeof(PowerModel), typeof(Creature), typeof(decimal),
+                    typeof(Creature), typeof(CardModel), typeof(bool)]),
+            prefix: new HarmonyMethod(typeof(MultiplayerCardsFixture), nameof(MultiplayerCardsFixture.RecordPower)));
+        var executor = aa.GetType("AutoAnthony.ChaosOperationExecutor", true)!;
+        var execute = AccessTools.Method(executor, "Play");
+        ChaosCardModel CreateWithFlag(string prefix, GeneratedCharacter character, Player owner,
+            Func<GeneratorOperation, bool>? filter = null)
+        {
+            var selected = pools[character].Skip(ChaosRunDefinitions.CountFor(character)).First(definition =>
+                definition.Card.Operations.Any(op => op.RuntimeSpec!.Flags.Any(flag =>
+                    flag.StartsWith(prefix, StringComparison.Ordinal)) && (filter is null || filter(op))));
+            var canonical = ChaosCardRegistry.Canonical(character, selected.Slot);
+            foreach (var field in new[] { "_editorDefinitionPayload", "_freeformDefinitionPayload", "_tinkeredDefinitionPayload" })
+                AccessTools.Field(typeof(ChaosCardModel), field).SetValue(canonical, string.Empty);
+            var card = (ChaosCardModel)combat.CreateCard(canonical, owner);
+            PileType.Play.GetPile(owner).AddInternal(card, silent: true);
+            return card;
+        }
+        static CardPlay PlayEvent(ChaosCardModel card) => new()
+        {
+            Card = card, Player = card.Owner, Target = null, PlayIndex = 0, PlayCount = 1,
+            IsAutoPlay = false, ResultPile = PileType.Discard,
+            Resources = new ResourceInfo { EnergySpent = card.Generated.Cost, EnergyValue = card.Generated.Cost,
+                StarsSpent = 0, StarValue = 0 }
+        };
+
+        var passing = CreateWithFlag("aa_pass_to", GeneratedCharacter.Ironclad, player);
+        var passLocation = (CardLocation)AccessTools.Method(typeof(ChaosCardModel), "GetResultLocationForCardPlay")
+            .Invoke(passing, null)!;
+        Check(passLocation.player == teammate && passLocation.pileType is PileType.Hand or PileType.Draw or PileType.Discard,
+            "native play result location passes the original card to the teammate");
+        void CheckSharedCreation(ChaosCardModel shared, string message)
+        {
+            MultiplayerCardsFixture.Generated.Clear();
+            var sharedIndex = shared.Generated.Operations.Select((op, index) => (op, index))
+                .Single(entry => entry.op.RuntimeSpec!.Flags.Contains("aa_all_players")).index;
+            var executionState = Activator.CreateInstance(aa.GetType("AutoAnthony.ChaosExecutionState", true)!)!;
+            AccessTools.PropertySetter(executionState.GetType(), "Combat").Invoke(executionState,
+                [((ICombatState)combat, CombatManager.Instance.CurrentCombatId)]);
+            ((Task)AccessTools.Method(executor, "Execute").Invoke(null, [shared, sharedIndex,
+                new BlockingPlayerChoiceContext(), PlayEvent(shared), executionState])!)
+                .GetAwaiter().GetResult();
+            Check(MultiplayerCardsFixture.Generated.Select(card => card.Owner).ToHashSet().SetEquals([player, teammate]),
+                message);
+            if (shared.Generated.Operations[sharedIndex].DerivativeEnchantmentId == "inky")
+                Check(MultiplayerCardsFixture.Generated.All(card =>
+                    card.Enchantment is MegaCrit.Sts2.Core.Models.Enchantments.Inky),
+                    "shared Ink Shivs keep their enchantment for both players");
+        }
+        CheckSharedCreation(CreateWithFlag("aa_all_players", GeneratedCharacter.Ironclad, player),
+            "shared copy operation generates separate card instances for both players");
+        var producer = characters.First(character => pools[character].Any(definition =>
+            definition.Card.Operations.Any(op => op.DerivativeId is not null
+                && op.RuntimeSpec!.Flags.Contains("aa_all_players"))));
+        CheckSharedCreation(CreateWithFlag("aa_all_players", producer, player, op => op.DerivativeId is not null),
+            "shared derivative operation generates separate tokens for both players");
+        h.Patch(AccessTools.Method(executor, "ExecuteWithResolvedTarget"),
+            prefix: new HarmonyMethod(typeof(MultiplayerCardsFixture), nameof(MultiplayerCardsFixture.RecordPayoff)));
+        var context = new BlockingPlayerChoiceContext();
+        (ChaosCardModel Card, ChaosCompositePower Power) ArmPartyPower(string flag)
+        {
+            var character = characters.First(character => pools[character].Any(definition =>
+                definition.Card.Operations.Any(op => op.RuntimeSpec!.Flags.Contains(flag))));
+            var card = CreateWithFlag(flag, character, player);
+            MultiplayerCardsFixture.Powers.Clear();
+            ((Task)execute.Invoke(null, [card, context, PlayEvent(card)])!).GetAwaiter().GetResult();
+            var powers = MultiplayerCardsFixture.Powers.Where(entry => entry.Power is ChaosCompositePower).ToArray();
+            Check(powers.Length == 1 && powers[0].Target == player.Creature, $"{flag} arms only the caster's Power");
+            var power = (ChaosCompositePower)powers.Single().Power;
+            power.ApplyInternal(player.Creature, 1, silent: true);
+            power.AfterCardPlayed(context, PlayEvent(card)).GetAwaiter().GetResult();
+            MultiplayerCardsFixture.PayoffOwners.Clear();
+            return (card, power);
+        }
+        var (observerCard, observerPower) = ArmPartyPower("aa_party_events");
+        var kind = observerCard.Generated.Operations[0].RuntimeSpec!.Trigger!.Kind;
+        var eventCanonical = kind == "attack_played"
+            ? (CardModel)Canonical(typeof(MegaCrit.Sts2.Core.Models.Cards.StrikeIronclad))
+            : (CardModel)Canonical(typeof(MegaCrit.Sts2.Core.Models.Cards.DefendIronclad));
+        var eventCard = combat.CreateCard(eventCanonical, teammate);
+        var partyEvent = kind switch
+        {
+            "card_drawn" => observerPower.AfterCardDrawn(context, eventCard, true),
+            "card_exhausted" => observerPower.AfterCardExhausted(context, eventCard, false),
+            _ => observerPower.AfterCardPlayed(context, new CardPlay
+            {
+                Card = eventCard, Player = teammate, Target = null, PlayIndex = 0, PlayCount = 1,
+                IsAutoPlay = false, ResultPile = PileType.Discard,
+                Resources = new ResourceInfo { EnergySpent = 0, EnergyValue = 0, StarsSpent = 0, StarValue = 0 }
+            })
+        };
+        partyEvent.GetAwaiter().GetResult();
+        Check(MultiplayerCardsFixture.PayoffOwners.SequenceEqual([player]),
+            "a teammate's matching action resolves the owner's Power exactly once");
+
+        var (_, sharingPower) = ArmPartyPower("aa_party_rewards");
+        ((Task)AccessTools.Method(typeof(ChaosCompositePower), "FireTriggerAt")
+            .Invoke(sharingPower, [0, context, null, null, null, 0m])!).GetAwaiter().GetResult();
+        Check(MultiplayerCardsFixture.PayoffOwners.SequenceEqual([player, teammate]),
+            "the owner's trigger resolves the shared payoff once for each living player");
+    }
+    CheckRewards(false);
+    CheckRewards(true);
+    CheckRewards(false);
+    return;
+}
 if (args.Contains("--generate"))
 {
     AccessTools.Method(typeof(ChaosRunDefinitions), "CaptureOriginalColorlessCards").Invoke(null, null);
@@ -161,7 +381,8 @@ if (args.Contains("--generate"))
     {
         var generated = (IReadOnlyList<ChaosCardDefinition>)AccessTools.Method(typeof(ChaosRunDefinitions), "GenerateDefinitions")
             .Invoke(null, [character, "LIBRARY_COMPATIBILITY_20261030", false, true, false, true, null])!;
-        Check(generated.Count == ChaosRunDefinitions.CountFor(character), $"{character} actually generates a complete balanced pool");
+        Check(generated.Count == ChaosCardRegistry.TypesFor(character).Count,
+            $"{character} actually generates a complete balanced pool");
         actual.AddRange(generated);
         defs[character] = Pool(generated);
         currentPools.Add(character, generated);
@@ -170,7 +391,7 @@ if (args.Contains("--generate"))
     // v0.113 adds one Colorless Rare at the end. Reproduce the previous complete snapshot shape and verify
     // selective recovery preserves every old card rather than silently replacing its saved gameplay definition.
     var previousPools = currentPools.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<ChaosCardDefinition>)
-        (pair.Key == GeneratedCharacter.Colorless ? pair.Value.Take(52).ToArray() : pair.Value.ToArray()));
+        pair.Value.Take(pair.Key == GeneratedCharacter.Colorless ? 52 : ChaosRunDefinitions.CountFor(pair.Key)).ToArray());
     GeneratorOperation Legacy(string template, OperationScope scope, string chinese, string english)
     {
         var operation = new GeneratorOperation(template, scope, chinese, new Dictionary<string, int>());
@@ -216,7 +437,7 @@ if (args.Contains("--generate"))
     var payload = saved.Props!.strings!.Single(property => property.name == "PoolSnapshot").value;
     var recovered = ChaosPoolSnapshot.RestoreAll(payload, GeneratedCharacter.Ironclad,
         "LIBRARY_COMPATIBILITY_20261030", currentPools, out var recovery, logFailures: false);
-    Check(recovery.RestoredCards == actual.Count - 1 && recovery.RegeneratedCards == 1,
+    Check(recovery.RestoredCards == actual.Count - 44 && recovery.RegeneratedCards == 44,
         "previous 52-card Colorless snapshot recovers exactly the one new Rare slot");
     Check(previousPools.All(pair => pair.Value.All(card =>
             GeneratedCardEffectIdentity.Signature(card.Card)
@@ -321,4 +542,38 @@ public static class Hooks
 {
     public static bool Skip() => false;
     public static bool False(ref bool __result) { __result = false; return false; }
+}
+
+public static class MultiplayerCardsFixture
+{
+    public static readonly List<CardModel> Generated = [];
+    public static readonly List<(PowerModel Power, Creature Target)> Powers = [];
+    public static readonly List<Player> PayoffOwners = [];
+
+    public static bool SkipAnimation(ref Task __result)
+    {
+        __result = Task.CompletedTask;
+        return false;
+    }
+
+    public static bool RecordGeneratedCards(IEnumerable<CardModel> cards, ref Task<IReadOnlyList<CardPileAddResult>> __result)
+    {
+        Generated.AddRange(cards);
+        __result = Task.FromResult<IReadOnlyList<CardPileAddResult>>([]);
+        return false;
+    }
+
+    public static bool RecordPower(PowerModel power, Creature target, ref Task __result)
+    {
+        Powers.Add((power, target));
+        __result = Task.CompletedTask;
+        return false;
+    }
+
+    public static bool RecordPayoff(ChaosCardModel card, ref Task __result)
+    {
+        PayoffOwners.Add(card.Owner);
+        __result = Task.CompletedTask;
+        return false;
+    }
 }

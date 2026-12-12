@@ -135,7 +135,7 @@ public static class FoolMelodySubset
     public static int Mask(GeneratorOperation operation) => Mask(OperationRuntimeSpecCompiler.GetOrCompile(operation),
         operation.Template switch
         {
-            "F:IfWahCho" or "F:ReplayWahCho" => 3,
+            "F:IfWahCho" or "F:ReplayWahCho" or "F:ReplayMelodyCards" => 3,
             "F:IfWahKi" or "F:CostIfWahKi" or "F:PlayMelodyCards" => 5,
             "F:IfChoKi" or "F:DamagePerChoKiCard" => 6,
             "F:IfKi" => 4,
@@ -154,16 +154,24 @@ public static class FoolMelodySubset
 
     public static ComponentAtom WithMask(ComponentAtom atom, int mask)
     {
+        if (mask is < 1 or > 7) throw new ArgumentOutOfRangeException(nameof(mask));
         var spec = OperationRuntimeSpecCompiler.GetOrCompile(atom);
         if (!spec.Flags.Contains("melody_subset_slot")) throw new ArgumentException("Not a melody subset slot.", nameof(atom));
         var selected = spec with { CardFilter = $"melody_{mask}", Values = spec.Values.Select(value =>
             value.Id == "melody_mask" ? value with { BaseValue = mask, Upgradable = false, Explicit = false } : value).ToArray() };
-        var (zh, en) = Labels(mask, spec.Condition is not null || spec.Flags.Contains("self_cost_reduction"));
-        var text = (atom.LocalizedText ?? FoolComponentDefinitions.Localized(atom.Template)
-            ?? throw new InvalidOperationException("Melody subset localization is missing."))
-            .WithTextSlotValue("melodies", zh, en);
+        var text = BindLabels(atom.LocalizedText ?? FoolComponentDefinitions.Localized(atom.Template)
+            ?? throw new InvalidOperationException("Melody subset localization is missing."), selected);
         text.Validate(selected);
         return atom with { RuntimeSpec = selected, LocalizedText = text, ChineseText = text.RenderChinese(selected) };
+    }
+
+    // Only the numeric selector is persisted in a run. Use it for both newly rolled and restored text.
+    internal static OperationLocalizedText BindLabels(OperationLocalizedText text, OperationRuntimeSpec spec)
+    {
+        var mask = Mask(spec);
+        if (mask == 0) return text;
+        var (zh, en) = Labels(mask, spec.Condition is not null || spec.Flags.Contains("self_cost_reduction"));
+        return text.WithTextSlotValue("melodies", zh, en);
     }
 
     public static (string Chinese, string English) Labels(int mask, bool referenceMelodyStatus = false)

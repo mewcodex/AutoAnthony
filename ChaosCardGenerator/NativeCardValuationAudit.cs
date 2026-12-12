@@ -170,7 +170,7 @@ internal static class NativeCardValuationAudit
         var hasPrintedResourceCost = valuationEnergyCost != 0 || recipe.StarCost > 0
             || recipe.Cost < 0 || recipe.HasStarCostX;
         var full = Evaluate(resolvedOperations, recipe.Tags, hasPrintedResourceCost, recipe.Type,
-            recipe.OriginalRarity, character, recipe.Cost < 0 ? 1 : recipe.Cost);
+            recipe.OriginalRarity, character, recipe.Cost < 0 ? 1 : recipe.Cost, effectiveCost);
         var target = GeneratorTargetCenter(recipe, resolvedOperations, effectiveCost);
         var ratio = full.Normalized / Math.Max(1d, target);
         var cardKey = $"{character}:{recipe.Id}";
@@ -215,7 +215,7 @@ internal static class NativeCardValuationAudit
         {
             var retained = RemoveOperations(resolvedOperations, group.Indices);
             var without = Evaluate(retained, recipe.Tags, hasPrintedResourceCost, recipe.Type,
-                recipe.OriginalRarity, character, recipe.Cost < 0 ? 1 : recipe.Cost);
+                recipe.OriginalRarity, character, recipe.Cost < 0 ? 1 : recipe.Cost, effectiveCost);
             var currentMarginal = full.Normalized - without.Normalized;
             var impliedMarginal = target - without.Normalized;
             var marginalRatio = ComparableRatio(currentMarginal, impliedMarginal);
@@ -243,7 +243,7 @@ internal static class NativeCardValuationAudit
         {
             var reducedTags = recipe.Tags.Where(candidate => candidate != tag).ToArray();
             var without = Evaluate(resolvedOperations, reducedTags, hasPrintedResourceCost, recipe.Type,
-                recipe.OriginalRarity, character, recipe.Cost < 0 ? 1 : recipe.Cost);
+                recipe.OriginalRarity, character, recipe.Cost < 0 ? 1 : recipe.Cost, effectiveCost);
             var currentMarginal = full.Normalized - without.Normalized;
             var impliedMarginal = target - without.Normalized;
             var marginalRatio = ComparableRatio(currentMarginal, impliedMarginal);
@@ -328,7 +328,7 @@ internal static class NativeCardValuationAudit
 
     private static Evaluation Evaluate(IReadOnlyList<GeneratorOperation> operations,
         IReadOnlyCollection<CardTag> tags, bool hasPrintedResourceCost, GeneratedCardType type,
-        GeneratedRarity rarity, GeneratedCharacter character, int baseEnergyCost)
+        GeneratedRarity rarity, GeneratedCharacter character, int baseEnergyCost, double effectiveCost)
     {
         var positive = EffectBalanceModel.EstimatedPositiveCardValue(operations,
             hasPrintedResourceCost, type, tags, baseEnergyCost);
@@ -336,8 +336,9 @@ internal static class NativeCardValuationAudit
             hasPrintedResourceCost, type, character);
         var linearDownside = NegativeEffectTuning.TotalLinearCompensationValue(operations, rarity);
         var power = ComponentAssemblyGenerator.PowerOneShotBudgetFactor(operations, type);
-        var normalized = EffectBalanceModel.EstimatedNetCardValue(operations,
-                hasPrintedResourceCost, type, tags, rarity, character, baseEnergyCost)
+        var normalized = EffectBalanceModel.EstimateActivePassiveValue(operations,
+                PassiveCardEffects.Classify(operations), effectiveCost,
+                hasPrintedResourceCost, type, tags, rarity, character, baseEnergyCost).Total
             / Math.Max(1d, power);
         return new Evaluation(positive, downside, power, linearDownside, normalized);
     }

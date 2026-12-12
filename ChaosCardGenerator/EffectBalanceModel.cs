@@ -118,6 +118,11 @@ internal static class EffectBalanceModel
     // effectively the 1,400 center of that shell. Keep the one-shot operation linear; trigger ancestry owns cadence.
     private const int RightmostOrbPassiveValue = 467;
     private const int OstyHealValuePerPoint = 180;
+    // Snap implies about 0.79 of the full Osty hit price after the Retain rider. Rattle implies about 0.84.
+    // Use the same rounded availability for explicit gates, implicit Osty effects and their damage modifiers.
+    internal const double OstyAvailability = 0.85d;
+    internal const double ArrowShotsPerTurn = 0.60d;
+    internal const double DiscardShareForArrowTrigger = 0.50d;
     // Kept internal so the offline native-card audit can expose the exact coefficient which participates in the
     // generator-facing valuation.  The audit must never replace this with a peer-card residual coefficient.
     internal const double RollingGrowthQuadraticCoefficient = 0.592831541218638d;
@@ -227,7 +232,7 @@ internal static class EffectBalanceModel
         // Bodyguard (5 alone), Afterlife (6 + Exhaust), Pull Aggro (4 + Block 7) and Reanimate (20 + Exhaust)
         // imply roughly 120/300/177/194 value per point. Their robust center is about 180. X variants use the same
         // resolved amount, and the whole-card envelope remains responsible for rarity/cost scaling.
-        if (atom.Template == "NCR:Summon") return first * SummonValuePerPoint;
+        if (atom.Template is "NCR:Summon" or "NCR:ApplyPower_SicEmPower") return first * SummonValuePerPoint;
         if (atom.Template == "NCR:SummonX")
         {
             // Dirge has two independent numeric slots: a fixed Summon amount and an X-backed action count.
@@ -721,6 +726,7 @@ internal static class EffectBalanceModel
             "attack_received" => 2.5d,
             "fatal" => FatalTriggerFrequency,
             "next_non_minion_enemy_death_this_turn" => 0.10d,
+            "next_shot_kills" => 0.16d,
             "arrow_available" or "this_card_shot_arrow" => 0.7d,
             "target_impaled" or "target_own_arrow" => FoolComponentDefinitions.ImpaledFrequency,
             "melody_subset" => FoolComponentDefinitions.MelodyConditionFrequency(FoolMelodySubset.Mask(spec)),
@@ -732,12 +738,15 @@ internal static class EffectBalanceModel
             "all_melodies_gained" => 0.4d,
             "arrow_impaled" => 0.6d,
             "first_arrow_dislodged_each_turn" => 0.5d,
+            "arrow_dislodged" => 0.65d,
             "sadness_generated" => 0.6d,
             "sadness_exhausted_by_this_card" => 1.5d,
             "energy_x_count" => spec.Values.FirstOrDefault(value => value.Id == "count") is { Source: "fixed" } xCount
                 ? Math.Max(0, xCount.BaseValue + xCount.Offset) : 3d,
             "this_card_dislodges_arrow" => 0.5d,
-            "arrow_shot_if_self_in_discard" => 0.3d,
+            "arrow_shot" => ArrowShotsPerTurn,
+            "arrow_shot_if_self_in_discard" => ArrowShotsPerTurn * DiscardShareForArrowTrigger,
+            "osty_alive" => OstyAvailability,
             "hand_empty" => 0.16d,
             "target_has_poison" => 0.55d,
             "target_has_vulnerable" => 0.62d,
@@ -846,12 +855,12 @@ internal static class EffectBalanceModel
             "C:NextTurnStart" or "R:NextTurn" or "NCR:NextTurn" or "CL:AtNextTurnStart" => NextTurnValueMultiplier,
             "NCR:IfOstyAttackedThisTurn" => 0.55d,
             "NCR:IfDoomAppliedThisTurn" => 0.45d,
-            "NCR:IfOstyAlive" => 0.85d,
+            "NCR:IfOstyAlive" => OstyAvailability,
             "NCR:IfFirstPlayThisTurn" => 0.82d,
             "C:grantNextAttacksThisTurn" => Math.Clamp(threshold, 1, 3),
             "C:grantNextAttack" => 1d,
             "NCR:ForEachEtherealPlayedCombat" => 2d,
-            "NCR:ForEachCardDrawnThisTurn" => 4.8d,
+            "NCR:ForEachCardDrawnThisTurn" => 1.5d, // Death March excludes the opening draw.
             "NCR:ForEachDoomThreshold" => 2d,
             "NCR:ForEachOstyAttackThisTurn" => 1.2d,
             "NCR:ForEachExhaustedSoul" => 2.25d,
@@ -960,7 +969,7 @@ internal static class EffectBalanceModel
             "C:NextTurnStart" or "R:NextTurn" or "NCR:NextTurn" or "CL:AtNextTurnStart" => NextTurnValueMultiplier,
             "NCR:IfOstyAttackedThisTurn" => 0.55d,
             "NCR:IfDoomAppliedThisTurn" => 0.45d,
-            "NCR:IfOstyAlive" => 0.85d,
+            "NCR:IfOstyAlive" => OstyAvailability,
             // Almost every first hand-play succeeds, but replays/copies later in the turn may fail this gate.
             // Treat it as a sub-one-shot cadence rather than the generic difficult-condition 0.45 estimate.
             "NCR:IfFirstPlayThisTurn" => 0.82d,
@@ -969,7 +978,7 @@ internal static class EffectBalanceModel
             "C:grantNextAttack" => 1d,
             // Count-based dependency prefixes use their expected live count, not a generic condition chance.
             "NCR:ForEachEtherealPlayedCombat" => 2d,
-            "NCR:ForEachCardDrawnThisTurn" => 4.8d,
+            "NCR:ForEachCardDrawnThisTurn" => 1.5d,
             "NCR:ForEachDoomThreshold" => 2d,
             "NCR:ForEachOstyAttackThisTurn" => 1.2d,
             "NCR:ForEachExhaustedSoul" => 2.25d,
@@ -1063,6 +1072,17 @@ internal static class EffectBalanceModel
     {
         var trigger = LinkedTrigger(previous);
         if (trigger is null) return 100;
+        var triggerIndex = ResolveLinkedTriggerIndex(previous, trigger);
+        var localScale = LocalPayoffScalePercent(previous, trigger, triggerIndex);
+        // Preserve the calibrated one-trigger scale and compensate for every gate above it. Keep the initial
+        // sample finite for very rare combinations. The final envelope still uses the full probability.
+        var ancestorResolutions = LinkedResolutionMultiplier(trigger, triggerIndex, previous);
+        return (int)Math.Round(localScale / Math.Max(0.25d, ancestorResolutions), MidpointRounding.AwayFromZero);
+    }
+
+    private static int LocalPayoffScalePercent(IReadOnlyList<GeneratorOperation> previous,
+        GeneratorOperation trigger, int triggerIndex)
+    {
         // Mind Blast is a multiplier by the entire live draw pile. Its printed number is a per-card coefficient,
         // not an ordinary one-shot damage amount, so it receives only a small fraction of a normal damage line.
         if (trigger.Template == "CL:ForEachDrawPileCard") return 10;
@@ -1070,6 +1090,9 @@ internal static class EffectBalanceModel
         if (trigger.Template == "C:grantNextAttacksThisTurn")
             return CardEffectRules.NextAttackGrantCount(trigger) switch { 1 => 100, 2 => 60, _ => 42 };
         if (trigger.Template == "C:grantNextAttack") return 100;
+        if (trigger.Template == "NCR:IfOstyAlive")
+            return HasFixedSummonInResolution(triggerIndex, previous,
+                trigger.Parameters.GetValueOrDefault("triggerIndex", -1)) ? 100 : ReciprocalPercent(OstyAvailability);
         if (trigger.Template is "A:whenEnergyCostAtLeast" or "NCR:WheneverHighCostCardPlayed")
         {
             var threshold = Math.Clamp(OperationRuntimeSpecCompiler.StaticLiteralValue(
@@ -1082,7 +1105,6 @@ internal static class EffectBalanceModel
         if (CardEffectRules.IsNextTurnStartTrigger(trigger)
             || CardEffectRules.IsNextTurnsStartTrigger(trigger))
             return ReciprocalPercent(RelativeTriggerFrequency(trigger));
-        var triggerIndex = ResolveLinkedTriggerIndex(previous, trigger);
         var rawFrequency = RelativeTriggerFrequency(trigger);
         var contextualDependency = CardEffectRules.IsDependencyPrefix(trigger)
             || trigger.Template is "C:forEach" or "C:forEachExhaustedCard"
@@ -1184,7 +1206,13 @@ internal static class EffectBalanceModel
             GeneratedRarity.Ancient => 20,
             _ => 0
         };
-        var triggerScale = PayoffScalePercent(previous);
+        var triggerScale = (double)PayoffScalePercent(previous);
+        if (atom.Scope != OperationScope.Modifier && CardEffectRules.RequiresPreexistingLivingOsty(atom.Template))
+        {
+            var trigger = LinkedTrigger(previous);
+            triggerScale /= OstyAvailabilityMultiplier(atom.Template, previous.Count, previous,
+                trigger is null ? -1 : ResolveLinkedTriggerIndex(previous, trigger));
+        }
         // Drawing from a repeatable trigger is materially stronger than drawing the same number of cards once:
         // it supplies recurring card advantage and can feed the engine that caused the trigger.  The whole-card
         // estimator below prices that compounding value explicitly; reduce the printed center by the inverse
@@ -1481,6 +1509,58 @@ internal static class EffectBalanceModel
         GeneratedRarity rarity, GeneratedCharacter? character = null, int? baseEnergyCost = null)
     {
         var positive = EstimatedPositiveCardValue(operations, hasPrintedResourceCost, cardType, tags, baseEnergyCost);
+        return NetValue(positive, operations, hasPrintedResourceCost, cardType, tags, rarity, character);
+    }
+
+    internal static ActivePassiveCardValue EstimateActivePassiveValue(IReadOnlyList<GeneratorOperation> operations,
+        PassiveCardEffects? passive, double effectiveCost, bool hasPrintedResourceCost, GeneratedCardType cardType,
+        IReadOnlyCollection<CardTag>? tags, GeneratedRarity rarity, GeneratedCharacter? character,
+        int? baseEnergyCost)
+    {
+        if (passive is null)
+            return new(EstimatedNetCardValue(operations, hasPrintedResourceCost, cardType, tags, rarity,
+                character, baseEnergyCost), 0d);
+
+        var activeReward = 0d;
+        var passiveReward = 0d;
+        var replayFrequency = 0d;
+        foreach (var (operation, index) in PositiveRewardOperations(operations, hasPrintedResourceCost, cardType, tags))
+        {
+            if (passive.Contains(index))
+            {
+                var frequency = PassiveCardEffects.ReplayFrequency(operation, operations);
+                if (frequency > 0d)
+                {
+                    replayFrequency += frequency;
+                    continue;
+                }
+                passiveReward += ContextualCardLevelRewardValue(operation, index, operations,
+                    hasPrintedResourceCost, cardType, tags, baseEnergyCost);
+            }
+            else
+            {
+                activeReward += ContextualCardLevelRewardValue(operation, index, operations,
+                    hasPrintedResourceCost, cardType, tags, baseEnergyCost);
+            }
+        }
+
+        // A replay resolves the on-play payload and its costs. It does not award keyword value or repeat
+        // independent listeners just because those listeners are printed on the same card.
+        var keywordReward = EstimatedPositiveKeywordValue(tags);
+        var active = NetValue(activeReward + keywordReward,
+            passive.SelectOperations(operations, passive: false),
+            hasPrintedResourceCost, cardType, tags, rarity, character);
+        var replayPayload = Math.Max(0d, active) * activeReward / Math.Max(1d, activeReward + keywordReward);
+        var passiveValue = NetValue(passiveReward + replayPayload * replayFrequency,
+            passive.SelectOperations(operations, passive: true),
+            hasPrintedResourceCost, cardType, null, rarity, character);
+        return new(active, passiveValue * PassiveCardEffects.ReferenceScale(rarity, effectiveCost), activeReward > 0d);
+    }
+
+    private static double NetValue(double positive, IReadOnlyList<GeneratorOperation> operations,
+        bool hasPrintedResourceCost, GeneratedCardType cardType, IReadOnlyCollection<CardTag>? tags,
+        GeneratedRarity rarity, GeneratedCharacter? character)
+    {
         var linearCost = NegativeEffectTuning.TotalLinearCompensationValue(operations, rarity);
         // Use the same rounded percentage that historically expanded WholeCardBudgetBounds. This makes the
         // refactor distribution-neutral while moving the complete downside calculation to the card-value side.
@@ -1605,8 +1685,10 @@ internal static class EffectBalanceModel
     /// </summary>
     internal static double EstimatedDamagePackageValue(IReadOnlyList<GeneratorOperation> operations)
     {
-        var damageHosts = operations.Where(CardEffectRules.IsEnemyDamage).ToArray();
-        var hostDamage = damageHosts.Sum(operation => (double)EstimatedEffectValue(operation));
+        var hostDamage = operations.Select((operation, index) => (operation, index))
+            .Where(item => CardEffectRules.IsEnemyDamage(item.operation))
+            .Sum(item => EstimatedEffectValue(item.operation)
+                * OstyAvailabilityMultiplier(item.operation, item.index, operations));
         if (hostDamage <= 0d) return 0d;
         var extraHits = operations.Select((operation, index) => (operation, index))
             .Where(item => IsStaticExtraDamageHits(item.operation))
@@ -1614,7 +1696,7 @@ internal static class EffectBalanceModel
         var dynamicTotalHits = operations.Select((operation, index) => (operation, index))
             .Sum(item => ExpectedDynamicHitTotal(item.operation, item.index, operations));
         var dynamicExtraHits = dynamicTotalHits > 0d ? Math.Max(0d, dynamicTotalHits - 1d) : 0d;
-        return hostDamage + (extraHits + dynamicExtraHits) * damageHosts.Sum(AddedHitValue);
+        return hostDamage + (extraHits + dynamicExtraHits) * SumAvailableAddedHitValue(operations);
     }
 
     internal static double MixedDamageBlockScale(double damageValue, double blockValue)
@@ -1662,16 +1744,18 @@ internal static class EffectBalanceModel
                     && !CardEffectRules.IsCopyThisCardToDiscard(item.operation))
                 .Sum(item => CappedCardLevelRewardValue(item.operation, item.index, operations, baseEnergyCost))
                 + EstimatedPositiveKeywordValue(tags);
-            return Math.Max(0d, copiedPayload) * CopyThisCardValuation.OrdinaryCopyPayloadMultiplier;
+            return Math.Max(0d, copiedPayload) * CopyThisCardValuation.OrdinaryCopyPayloadMultiplier
+                * MultiplayerCardOperations.ValueFactor(operation, operationIndex, operations);
         }
         return CappedCardLevelRewardValue(operation, operationIndex, operations, baseEnergyCost);
     }
 
     private static double CappedCardLevelRewardValue(GeneratorOperation operation, int operationIndex,
         IReadOnlyList<GeneratorOperation> operations, int? baseEnergyCost) =>
-        CardEffectRules.IsSelfCostReduction(operation)
+        (CardEffectRules.IsSelfCostReduction(operation)
             ? SelfCostReductionValuation.Value(operation, operationIndex, operations, baseEnergyCost)
-            : EstimatedCardLevelRewardValue(operation, operationIndex, operations);
+            : EstimatedCardLevelRewardValue(operation, operationIndex, operations))
+        * MultiplayerCardOperations.ValueFactor(operation, operationIndex, operations);
 
     /// <summary>
     /// Applies a whole-card reward floor to Rare and Ancient cards. Every positive operation contributes to the
@@ -1841,7 +1925,7 @@ internal static class EffectBalanceModel
             // Echoing Slash repeats its actual all-enemy Damage packet, including targeting and on-hit adaptation.
             // Roughly 0.45 kills from the first wave preserves the native card's former ~700 rider without giving
             // an unrelated fixed value to a modifier attached to a 2-damage or 30-damage host.
-            return operations.Where(CardEffectRules.IsEnemyDamage).Sum(AddedHitValue) * 0.45d;
+            return SumAvailableAddedHitValue(operations) * 0.45d;
         if (TryDependentNumericIncrease(operation, out _, out _))
         {
             // A point added to "this card's Damage/Block" is not a self-contained point. It is copied onto every
@@ -1875,7 +1959,7 @@ internal static class EffectBalanceModel
         if (IsStaticExtraDamageHits(atom))
         {
             var extraHits = ExpectedContextualExtraDamageHits(operation, operationIndex, operations);
-            return extraHits * operations.Where(CardEffectRules.IsEnemyDamage).Sum(AddedHitValue);
+            return extraHits * SumAvailableAddedHitValue(operations);
         }
         var linkedResolutions = LinkedResolutionMultiplier(operation, operationIndex, operations);
         var resolutionValue = value * linkedResolutions;
@@ -1935,7 +2019,7 @@ internal static class EffectBalanceModel
                 resolutionValue += Math.Max(0, distinctTypes - 1) * 675d;
             }
         }
-        return resolutionValue;
+        return resolutionValue * OstyAvailabilityMultiplier(operation, operationIndex, operations);
     }
 
     private static int ExhaustedAttackTransferCount(int operationIndex,
@@ -1967,7 +2051,8 @@ internal static class EffectBalanceModel
         var futureApplications = Math.Max(0d,
             resolutions * resolutions * RollingGrowthQuadraticCoefficient);
         var growth = Math.Max(1, OperationRuntimeSpecCompiler.PrimaryStaticLiteralValue(operation, 1));
-        return growth * futureApplications * DamageValuePerPrintedPoint(hostEntry.candidate);
+        return growth * futureApplications * DamageValuePerPrintedPoint(hostEntry.candidate)
+            * OstyAvailabilityMultiplier(hostEntry.candidate, hostEntry.index, operations);
     }
 
     /// <summary>
@@ -1988,7 +2073,7 @@ internal static class EffectBalanceModel
         if (modifierIndices.Length == 0 || operationIndex != modifierIndices[0]) return true;
         var expectedTotalHits = modifierIndices.Sum(index =>
             ExpectedDynamicHitTotal(operations[index], index, operations));
-        var inheritedHitValue = operations.Where(CardEffectRules.IsEnemyDamage).Sum(AddedHitValue);
+        var inheritedHitValue = SumAvailableAddedHitValue(operations);
         value = Math.Max(0d, expectedTotalHits - 1d) * inheritedHitValue;
         return true;
     }
@@ -2024,6 +2109,11 @@ internal static class EffectBalanceModel
         var damagePerHit = Math.Max(0, (damageSlot?.BaseValue ?? 1) + (damageSlot?.Offset ?? 0));
         return (damagePerHit + 1d) * DamageValueMultiplier(operation) * 100d;
     }
+
+    private static double SumAvailableAddedHitValue(IReadOnlyList<GeneratorOperation> operations) => operations
+        .Select((operation, index) => (operation, index))
+        .Where(item => CardEffectRules.IsEnemyDamage(item.operation))
+        .Sum(item => AddedHitValue(item.operation) * OstyAvailabilityMultiplier(item.operation, item.index, operations));
 
     private static double DamageValuePerPrintedPoint(GeneratorOperation operation)
     {
@@ -2308,7 +2398,11 @@ internal static class EffectBalanceModel
                 var resolvedHits = (dynamicTotalHits > 0d ? dynamicTotalHits : intrinsicHits) + staticExtraHits;
                 perPoint = Math.Max(0d, resolvedHits) * DamageValueMultiplier(host) * 100d;
             }
-            inheritedPerPoint += perPoint * LinkedResolutionMultiplier(host, hostIndex, operations);
+            var availability = OstyAvailabilityMultiplier(host, hostIndex, operations);
+            if (!CardEffectRules.RequiresPreexistingLivingOsty(host.Template)
+                && CardEffectRules.RequiresPreexistingLivingOsty(operation.Template))
+                availability = OstyAvailabilityMultiplier(operation, operationIndex, operations);
+            inheritedPerPoint += perPoint * LinkedResolutionMultiplier(host, hostIndex, operations) * availability;
         }
         return inheritedPerPoint <= 0d ? 1d : Math.Max(0.10d, inheritedPerPoint / referenceValue);
     }
@@ -2325,7 +2419,45 @@ internal static class EffectBalanceModel
                 }
         return operationIndex >= 0 && operationIndex < operations.Count
             ? LinkedResolutionMultiplier(operation, operationIndex, operations, downside: true)
+                * OstyAvailabilityMultiplier(operation, operationIndex, operations)
             : 1d;
+    }
+
+    private static double OstyAvailabilityMultiplier(GeneratorOperation operation, int index,
+        IReadOnlyList<GeneratorOperation> operations) => OstyAvailabilityMultiplier(operation.Template,
+        index, operations, operation.Parameters.GetValueOrDefault("triggerIndex", -1));
+
+    private static double OstyAvailabilityMultiplier(string template, int index,
+        IReadOnlyList<GeneratorOperation> operations, int ownerIndex)
+    {
+        if (template == "NCR:IfOstyAlive" || !CardEffectRules.RequiresPreexistingLivingOsty(template)) return 1d;
+
+        for (var parent = ownerIndex; parent >= 0 && parent < index;)
+        {
+            var trigger = operations[parent];
+            var spec = OperationRuntimeSpecCompiler.GetOrCompile(trigger);
+            if (spec.Condition?.Kind == "osty_alive" || spec.Trigger?.Kind == "osty_alive") return 1d;
+            var next = trigger.Parameters.GetValueOrDefault("triggerIndex", -1);
+            if (next >= parent) break;
+            parent = next;
+        }
+
+        return HasFixedSummonInResolution(index, operations, ownerIndex) ? 1d : OstyAvailability;
+    }
+
+    // A summon on play cannot guarantee that Osty will still be alive when an unrelated later event resolves.
+    private static bool HasFixedSummonInResolution(int index, IReadOnlyList<GeneratorOperation> operations,
+        int ownerIndex)
+    {
+        for (var prior = index - 1; prior >= 0; prior--)
+        {
+            var operation = operations[prior];
+            if (operation.Parameters.GetValueOrDefault("triggerIndex", -1) != ownerIndex) continue;
+            if (operation.Template == "NCR:KillOsty") break;
+            if (operation.Template == "NCR:Summon"
+                && (prior == 0 || !CardEffectRules.IsDependencyPrefix(operations[prior - 1]))) return true;
+        }
+        return false;
     }
 
     private static double LinkedResolutionMultiplier(GeneratorOperation operation, int operationIndex,
@@ -2357,7 +2489,8 @@ internal static class EffectBalanceModel
             // one ordinary zero-cost Uncommon card despite not being available in every hand.
             return 1.04d;
 
-        var frequency = RelativeTriggerFrequency(trigger);
+        var frequency = trigger.Template == "NCR:IfOstyAlive" && HasFixedSummonInResolution(triggerIndex,
+            operations, trigger.Parameters.GetValueOrDefault("triggerIndex", -1)) ? 1d : RelativeTriggerFrequency(trigger);
         double resolutions;
         if (CardEffectRules.IsDependencyPrefix(trigger)
             || trigger.Template is "C:forEach" or "C:forEachExhaustedCard"
@@ -2379,7 +2512,13 @@ internal static class EffectBalanceModel
                 PersistentResolutionCap(trigger));
         }
         else if (HasRepeatedOrMultiplicativePayoff(trigger))
-            resolutions = Math.Clamp(ExpectedTriggerResolutions(trigger), 0.5d, 3.5d);
+        {
+            // The discard-shot estimate already includes the time spent in the required pile. Preserve it
+            // through valuation while keeping the existing calibration of unrelated repeated effects.
+            var minimum = OperationRuntimeSpecCompiler.GetOrCompile(trigger).Trigger?.Kind
+                == "arrow_shot_if_self_in_discard" ? 0d : 0.5d;
+            resolutions = Math.Clamp(ExpectedTriggerResolutions(trigger), minimum, 3.5d);
+        }
         else
             // One-shot difficult conditions already receive a larger printed payoff from PayoffScalePercent.
             resolutions = Math.Clamp(frequency, 0.05d, 1d);
@@ -3119,6 +3258,27 @@ internal static class EffectBalanceModel
         double NativeValue(GeneratedCharacter character, string cardId) =>
             EstimatedPositiveCardValue(NativeOperations(character, cardId));
 
+        var discardShot = NativeOperations(GeneratedCharacter.Fool, "WhistlingArrows")[1];
+        var orbGate = NativeOperations(GeneratedCharacter.Defect, "Hailstorm")
+            .Single(operation => operation.Template == "D:IfHasFrost");
+        var ostyArea = NativeOperations(GeneratedCharacter.Necrobinder, "HighFive")[0];
+        var explicitOsty = NativeOperations(GeneratedCharacter.Necrobinder, "BoneShards")[0];
+        var underFirstTrigger = new Dictionary<string, int> { ["triggerIndex"] = 0 };
+        var linkedOstyArea = ostyArea with { Parameters = underFirstTrigger };
+        var nestedShot = new[] { discardShot, orbGate with { Parameters = underFirstTrigger }, linkedOstyArea };
+        var areaValue = EstimatedEffectValue(ostyArea);
+        var nestedValue = EstimatedPositiveCardValue(nestedShot);
+        var explicitlyGatedValue = EstimatedPositiveCardValue([explicitOsty, linkedOstyArea]);
+        var afterSummonValue = EstimatedPositiveCardValue([summonOne, ostyArea]) - EstimatedEffectValue(summonOne);
+        if (RelativeTriggerFrequency(discardShot) != ArrowShotsPerTurn * DiscardShareForArrowTrigger
+            || PayoffScalePercent(nestedShot[..2]) != 400
+            || Math.Abs(nestedValue - areaValue * 0.62d * 0.30d * OstyAvailability) > 0.001d
+            || Math.Abs(explicitlyGatedValue - areaValue * OstyAvailability) > 0.001d
+            || Math.Abs(afterSummonValue - areaValue) > 0.001d)
+            throw new InvalidOperationException("Nested shot and Osty availability no longer follow their complete trigger chain. "
+                + $"Shot={RelativeTriggerFrequency(discardShot)}, scale={PayoffScalePercent(nestedShot[..2])}, "
+                + $"area={areaValue}, nested={nestedValue}, gated={explicitlyGatedValue}, after summon={afterSummonValue}.");
+
         // The same three-hit package must have the same price whether generated as a count plus Damage,
         // restored as a native Damage/count/modifier recipe, or restored as a standalone legacy modifier.
         var radiate = NativeOperations(GeneratedCharacter.Regent, "Radiate");
@@ -3226,8 +3386,9 @@ internal static class EffectBalanceModel
             (GeneratedCharacter.Necrobinder, "PullFromBelow", 1_100d),
             (GeneratedCharacter.Regent, "LunarBlast", 900d),
             (GeneratedCharacter.Regent, "Radiate", 1705d),
-            (GeneratedCharacter.Necrobinder, "Rattle", 1_660d),
-            (GeneratedCharacter.Necrobinder, "DeathMarch", 2_720d),
+            (GeneratedCharacter.Necrobinder, "Rattle", 1_660d * OstyAvailability),
+            (GeneratedCharacter.Necrobinder, "SicEm", 500d * OstyAvailability + 3 * SummonValuePerPoint * 0.8d),
+            (GeneratedCharacter.Necrobinder, "DeathMarch", 1_000d),
             (GeneratedCharacter.Ironclad, "ExpectAFight", 4_600d),
             (GeneratedCharacter.Silent, "Speedster", 3_100d),
             (GeneratedCharacter.Silent, "PhantomBlades", 1_900d),
@@ -3238,8 +3399,8 @@ internal static class EffectBalanceModel
             (GeneratedCharacter.Defect, "Barrage", 1_700d),
             (GeneratedCharacter.Defect, "Loop", 1_401d),
             (GeneratedCharacter.Regent, "HeavenlyDrill", 1_340d),
-            (GeneratedCharacter.Necrobinder, "Unleash", 1_100d),
-            (GeneratedCharacter.Necrobinder, "Protector", 2_200d),
+            (GeneratedCharacter.Necrobinder, "Unleash", 1_100d * OstyAvailability),
+            (GeneratedCharacter.Necrobinder, "Protector", 2_200d * OstyAvailability),
             (GeneratedCharacter.Necrobinder, "NoEscape", 1_600d),
             (GeneratedCharacter.Silent, "PreciseCut", 1_300d),
             (GeneratedCharacter.Colorless, "Stratagem", 750d),

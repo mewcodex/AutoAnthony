@@ -1,5 +1,8 @@
 # Native-card decomposition for Card Tinkering
 
+This is the original v111 implementation plan. For current data and integration examples, see the
+[native catalog](NATIVE_REFERENCE_CATALOG.md) and [v115 migration guide](https://github.com/mewcodex/AutoAnthony/wiki/v115-Migration).
+
 ## Goal
 
 Expose every v111 non-multiplayer native card as localization-independent component data, then let Card Tinkering
@@ -38,7 +41,7 @@ edit an individual native card without replacing the game's card pools or conver
    - Save/load, editor cancel/commit, history, and multiplayer isolation checks.
    - Document the public API and Card Tinkering integration contract.
 
-## Status
+## Status at v111
 
 - The complete schema-v2 reference catalog already contains 567 records from 559 native classes.
 - Phase 1 runtime API is implemented: all 567 cards, 449 component definitions, and seven keywords are embedded as

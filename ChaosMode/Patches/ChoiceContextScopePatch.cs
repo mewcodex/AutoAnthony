@@ -16,8 +16,11 @@ internal static class ChaosCardPlayChoiceContextScopePatch
         __state = ChaosChoiceContext.Enter(choiceContext);
     }
 
-    private static void Postfix(ref Task __result, ChaosChoiceContext.Scope __state)
+    private static void Postfix(ref Task __result, ChaosChoiceContext.Scope? __state)
     {
+        // An earlier prefix may skip ours while still providing its own play task.
+        if (__state is null) return;
+
         __state.RestoreCaller();
         __result = ChaosChoiceContext.Complete(__result, __state);
     }

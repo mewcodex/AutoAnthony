@@ -6,5 +6,8 @@
   "CHAOS_NEXT_CARDS_FREE_POWER.title": "免费出牌",
   "CHAOS_NEXT_CARDS_FREE_POWER.description": "你接下来打出的[blue]{Amount}[/blue]张牌耗能为[blue]0[/blue]{energyPrefix:energyIcons(1)}。",
   "CHAOS_MELODY_REPLAY_POWER.title": "旋律重放",
-  "CHAOS_MELODY_REPLAY_POWER.description": "本回合你打出的下[blue]{Amount}[/blue]张{Melodies}牌会被额外打出一次。"
+  "CHAOS_MELODY_REPLAY_POWER.description": "本回合你打出的下[blue]{Amount}[/blue]张{Melodies}牌会被额外打出一次。",
+  "CHAOS_MELODY_REPLAY_POWER.persistentDescription": "你接下来打出的[blue]{Amount}[/blue]张{Melodies}牌会被额外打出一次。",
+  "CHAOS_SHOT_VULNERABLE_POWER.title": "射击易伤",
+  "CHAOS_SHOT_VULNERABLE_POWER.description": "该敌人在本回合受到的[gold]射击[/gold]伤害增加[blue]{Amount}%[/blue]。"
 }

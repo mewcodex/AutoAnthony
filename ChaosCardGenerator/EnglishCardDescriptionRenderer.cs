@@ -160,7 +160,10 @@ public static class EnglishCardDescriptionRenderer
         return string.Join("\n", lines.OrderBy(line => line.Last ? 1 : 0).Select(line => line.Text));
     }
 
-    public static string OperationText(GeneratorOperation operation)
+    public static string OperationText(GeneratorOperation operation) =>
+        MultiplayerCardOperations.Render(operation, OperationTextCore(operation), chinese: false);
+
+    internal static string OperationTextCore(GeneratorOperation operation)
     {
         if (operation.Template == "I:DrawAndBlockIfSkill"
             && OperationRuntimeSpecCompiler.GetOrCompile(operation) is { } drawSpec
@@ -496,6 +499,9 @@ public static class EnglishCardDescriptionRenderer
             (text == "这张牌造成等同于当前格挡的伤害" ? "This card deals damage equal to your current Block" : null) ??
             Match(@"^本场战斗中你每失去过一次生命，这张牌额外造成(\d+)次伤害$", "This card deals damage {0} additional times for each time you lost HP this combat") ??
             Match(@"^这张牌额外造成(\d+)次伤害$", "This card deals damage {0} additional times") ??
+            // Old snapshots and their upgrade variants can be rendered before the Regent catalog is loaded.
+            Match(@"^每打出(\d+)张技能牌，将此牌从弃牌堆放入手牌$", "Every {0} Skills you play in a turn, put this into your Hand") ??
+            Match(@"^你每在一回合内打出(\d+)张技能牌，就将这张牌放入你的手牌$", "Every {0} Skills you play in a turn, put this into your Hand") ??
             throw new InvalidOperationException($"缺少英文卡面映射：{chinese}");
 
         if (Regex.IsMatch(english, @"damage to (ALL enemies|a random enemy)(\d|X)"))

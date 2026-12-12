@@ -9,16 +9,20 @@ At the start of a run, it decomposes native card designs into reusable unit oper
 with deterministic names, art, upgrades, targeting, effects, and runtime behavior.
 
 The mod is in open beta and supports Ironclad, Silent, Defect, Necrobinder, Regent, Fool, and the two Colorless pools on
-Slay the Spire 2 `0.114.x`.
+Slay the Spire 2 `0.115.x`.
 
-Current development build: **0.3.174**. See the bilingual
-[API and behavior changelog](https://github.com/mewcodex/AutoAnthony/wiki/API-Changelog) for integration updates.
-Download the [latest release](https://github.com/mewcodex/AutoAnthony/releases/latest), or read the
-[v114 migration notes](docs/game-v0.114-migration.md).
+**0.3.190** was tested on STS2 **v0.115.0**. For the current build, use the
+[Steam Workshop public-beta branch](https://steamcommunity.com/sharedfiles/filedetails/?id=3786611028)
+or [build from source](#build). Check the target game version before using an
+[older GitHub release](https://github.com/mewcodex/AutoAnthony/releases).
+
+Mod authors can start with the [v115 migration guide](https://github.com/mewcodex/AutoAnthony/wiki/v115-Migration)
+and [API changelog](https://github.com/mewcodex/AutoAnthony/wiki/API-Changelog).
 
 ## Highlights
 
-- Replaces each supported pool using stable card slots and broad native rarity/cost distributions.
+- Preserves the 606 ordinary slots and adds 43 multiplayer-only slots across the six characters and Colorless.
+  Single-player rewards exclude multiplayer-only cards.
 - Stores complete structured card definitions in run snapshots for stable save/load and multiplayer behavior.
 - Offers Ultimate Chaos, balanced/aggressive values, numeric randomization, independent generated/original card-pool
   inclusion, starting-card replacement, random card art, and three Surprise display modes.
@@ -27,8 +31,10 @@ Download the [latest release](https://github.com/mewcodex/AutoAnthony/releases/l
 - Keeps generated operations independent from localized prose through versioned `OperationRuntimeSpec` records.
 - Provides Component API v3 for external character mods to register catalogs, occurrence/value/keyword policies,
   semantic flags, stable localization IDs, runtime handlers, hover tips, and generated-card slots.
-- Provides 660 read-only native-card decomposition records, including all 85 Fool pool cards. Companion editors can
-  optionally materialize all 567 reviewed character/Colorless recipes without replacing their pools or converting untouched cards.
+- Provides 660 read-only v115 native-card decomposition records. Companion editors can materialize
+  567 recipes, including the cards reworked in v115.
+- Settings are stored per game account using ModStorage. The previous settings file is imported if no ModStorage
+  settings exist and stays available for older versions.
 
 ## Installation
 
@@ -41,7 +47,7 @@ clients install those definitions rather than generating a second pool independe
 
 Requirements:
 
-- Slay the Spire 2 `0.114.x`
+- Slay the Spire 2 `0.115.x`
 - .NET 10 SDK
 - Python 3
 - PowerShell 7 or Windows PowerShell 5.1
@@ -77,8 +83,9 @@ external-character adapter.
 Card-editor companion mods should also read the
 [Card Tinkering and Settings API](https://github.com/mewcodex/AutoAnthony/wiki/Card-Tinkering-and-Settings-API).
 
-For the current game migration, read [v113 and Fool integration](https://github.com/mewcodex/AutoAnthony/wiki/v113-and-Fool),
-including typed melody names, native variable bindings, self-discount valuation, and rebuild requirements.
+The [compiled integration examples](ApiContractSmoke/IntegrationExamples.cs) show how to look up a card's
+pool and slot, read every occurrence of a native upgrade variable, and keep execution-only selectors.
+See the [native reference catalog](NATIVE_REFERENCE_CATALOG.md) for coverage and field definitions.
 
 The optional **Decompose Original Cards** setting displays supported original cards through the reviewed component
 renderer even before they are recombined; their native behavior remains unchanged.

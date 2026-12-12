@@ -36,26 +36,6 @@ internal static class ChaosBasicCardAncientRelics
     }
 }
 
-internal static class MassiveScrollChaosAvailability
-{
-    internal static bool ShouldSuppress(bool runActive, bool preserveOriginalCards) =>
-        runActive && !preserveOriginalCards;
-}
-
-// Massive Scroll can only create vanilla Multiplayer cards. Generated-pool runs deliberately omit those cards
-// unless Preserve Original Card Pool is enabled, so use the relic's native Neow availability filter instead of
-// leaving a reward option whose candidate pool is empty.
-[HarmonyPatch(typeof(MassiveScroll), "IsAllowedInternal")]
-internal static class MassiveScrollChaosAvailabilityPatch
-{
-    private static void Postfix(ref bool __result)
-    {
-        if (MassiveScrollChaosAvailability.ShouldSuppress(ChaosRunDefinitions.IsRunActive,
-                ChaosRunDefinitions.ActivePreserveOriginalCards))
-            __result = false;
-    }
-}
-
 internal static class GhostSeedEtherealPersistence
 {
     internal const string PropertyName = nameof(ChaosPoolSnapshotModifier.GhostSeedEthereal);

@@ -25,6 +25,8 @@ public sealed record OperationLocalizedText(string ChineseTemplate, string? Engl
         new("选择手牌中的一张牌。", "Choose a card in your hand.");
     internal static OperationLocalizedText HandAttackSelection { get; } =
         new("选择手牌中的一张攻击牌。", "Choose an Attack in your hand.");
+    internal static OperationLocalizedText LegacyHandEthereal { get; } =
+        new("为一张手牌添加虚无。", "Add Ethereal to a card in your hand.");
     internal const string MultiDrawSkillConditionZh = "如果抽到的牌中有技能牌";
     internal const string MultiDrawSkillConditionEn = "If you drew a Skill";
     internal static OperationLocalizedText DrawAndBlockIfAnySkill { get; } =

@@ -169,6 +169,26 @@ IReadOnlyList<int> Complete(int min, int max) => (IReadOnlyList<int>)completeSel
 Check(Complete(3, 4).SequenceEqual([7, 2, 3]), "mandatory completion preserves choices and fills in pile order");
 Check(Complete(0, 4).SequenceEqual([7, 2]) && Complete(0, 1).SequenceEqual([7]) && Complete(0, 0).Count == 0,
     "optional completion removes duplicate and invalid choices without adding cards");
+
+var assembly = typeof(ChaosCardModel).Assembly;
+var scopePatch = assembly.GetType("AutoAnthony.Patches.ChaosCardPlayChoiceContextScopePatch", true)!;
+h.CreateClassProcessor(scopePatch).Patch();
+var onPlayWrapper = AccessTools.Method(typeof(CardModel), nameof(CardModel.OnPlayWrapper));
+new Harmony("autoanthony.test-other-card-play-mod").Patch(onPlayWrapper,
+    prefix: new HarmonyMethod(typeof(Hooks), nameof(Hooks.ReplaceCardPlay))
+    { priority = Priority.First });
+var choiceScope = assembly.GetType("AutoAnthony.ChaosChoiceContext", true)!;
+var parentContext = new BlockingPlayerChoiceContext();
+using ((IDisposable)AccessTools.Method(choiceScope, "Enter").Invoke(null, [parentContext])!)
+{
+    var missingContext = new ThrowingPlayerChoiceContext();
+    var result = (Task)onPlayWrapper.Invoke(Card(), [missingContext, null, false, default(ResourceInfo), false])!;
+    Check(ReferenceEquals(result, Hooks.ReplacementPlay.Task), "a skipped prefix preserves the other mod's play task");
+    Check(ReferenceEquals(AccessTools.Method(choiceScope, "Resolve").Invoke(null, [missingContext, player.NetId]), parentContext),
+        "a skipped prefix leaves the parent choice context intact");
+    Hooks.ReplacementPlay.SetResult();
+    await result;
+}
 Console.WriteLine("Combat selection lifetime regression passed. No game or user saves were accessed.");
 
 public class RunProxy : DispatchProxy
@@ -186,6 +206,12 @@ static class Hooks
     public static TaskCompletionSource<CardModel?> Upgrade = new();
     public static TaskCompletionSource ShuffleAnswer = new();
     public static int Autoplays;
+    public static TaskCompletionSource ReplacementPlay = new();
+    public static bool ReplaceCardPlay(ref Task __result)
+    {
+        __result = ReplacementPlay.Task;
+        return false;
+    }
     public static bool CombatEnded(ref bool __result) { __result = Ended; return false; }
     public static bool CurrentCombat(ref CombatId? __result) { __result = Id; return false; }
     public static bool Select(AbstractModel? source, ref Task<IEnumerable<CardModel>> __result)

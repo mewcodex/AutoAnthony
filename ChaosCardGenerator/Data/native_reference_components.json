@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 2,
-  "GameVersion": "v0.114.0",
+  "GameVersion": "v0.115.0",
   "ReferenceOnly": true,
   "GenerationEligible": false,
   "Components": [
@@ -1015,17 +1015,17 @@
       ]
     },
     {
-      "Id": "native.apply_power.dislike_you.selected_enemy.singleenemyonly.9bc0cb302a",
+      "Id": "native.apply_power.dislike_you_next_shot.selected_enemy.singleenemyonly.563032f1be",
       "Name": {
-        "zhHans": "Apply Power / Dislike You / Selected Enemy / Singleenemyonly / 9bc0cb302a",
-        "en": "Apply Power / Dislike You / Selected Enemy / Singleenemyonly / 9bc0cb302a"
+        "zhHans": "Apply Power / Dislike You Next Shot / Selected Enemy / Singleenemyonly / 563032f1be",
+        "en": "Apply Power / Dislike You Next Shot / Selected Enemy / Singleenemyonly / 563032f1be"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
       "RuntimeContract": {
         "SchemaVersion": 1,
         "Opcode": "apply_power",
-        "Variant": "dislike_you",
+        "Variant": "dislike_you_next_shot",
         "Target": "selected_enemy",
         "SourceZone": "none",
         "DestinationZone": "none",
@@ -1048,8 +1048,8 @@
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "这名敌人在本回合从射击中额外受到50%伤害。",
-        "en": "The target enemy takes 50% more damage from Shots this turn."
+        "zhHans": "这名敌人从下一次射击中额外受到50%伤害。",
+        "en": "The target enemy takes 50% additional damage from the next Shot."
       },
       "Parameters": [
         {
@@ -1295,25 +1295,24 @@
       ]
     },
     {
-      "Id": "native.apply_power.ki_verse.self.nontargeted.e106e05d08",
+      "Id": "native.apply_power.ki_verse_persistent.self.nontargeted.de436382ce",
       "Name": {
-        "zhHans": "Apply Power / Ki Verse / Self / Nontargeted / E106e05d08",
-        "en": "Apply Power / Ki Verse / Self / Nontargeted / E106e05d08"
+        "zhHans": "Apply Power / Ki Verse Persistent / Self / Nontargeted / De436382ce",
+        "en": "Apply Power / Ki Verse Persistent / Self / Nontargeted / De436382ce"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
       "RuntimeContract": {
         "SchemaVersion": 1,
         "Opcode": "apply_power",
-        "Variant": "ki_verse",
+        "Variant": "ki_verse_persistent",
         "Target": "self",
         "SourceZone": "none",
         "DestinationZone": "none",
         "CardFilter": "melody_3",
         "Flags": [
           "api_beneficial",
-          "melody_subset_slot",
-          "this_turn_reference"
+          "melody_subset_slot"
         ],
         "Values": [
           {
@@ -1335,8 +1334,8 @@
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "本回合你打出的下1张“哇”或“啾”牌会被额外打出一次。",
-        "en": "The next 1 Wah or Cho cards you play this turn are played an additional time."
+        "zhHans": "你接下来打出的1张“哇”或“啾”牌会被额外打出一次。",
+        "en": "The next 1 Wah or Cho cards you play are played an additional time."
       },
       "Parameters": [
         {
@@ -6980,8 +6979,8 @@
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "这张牌的瞄准永久增加2点。",
-        "en": "Permanently increase this card's Aim by 2."
+        "zhHans": "这张牌的瞄准永久增加3点。",
+        "en": "Permanently increase this card's Aim by 3."
       },
       "Parameters": [
         {
@@ -7039,6 +7038,35 @@
           "SupportsNativeBindings": true
         }
       ]
+    },
+    {
+      "Id": "native.fool_action.loseallmelodies.self.nontargeted.4a406ebd5b",
+      "Name": {
+        "zhHans": "Fool Action / Loseallmelodies / Self / Nontargeted / 4a406ebd5b",
+        "en": "Fool Action / Loseallmelodies / Self / Nontargeted / 4a406ebd5b"
+      },
+      "ReferenceOnly": true,
+      "GenerationEligible": false,
+      "RuntimeContract": {
+        "SchemaVersion": 1,
+        "Opcode": "fool_action",
+        "Variant": "loseallmelodies",
+        "Target": "self",
+        "SourceZone": "none",
+        "DestinationZone": "none",
+        "CardFilter": "any",
+        "Flags": [
+          "api_negative"
+        ],
+        "Values": [],
+        "Condition": null,
+        "Trigger": null
+      },
+      "ExampleText": {
+        "zhHans": "失去所有旋律。",
+        "en": "Lose all Melodies."
+      },
+      "Parameters": []
     },
     {
       "Id": "native.fool_action.playcheapest.self.nontargeted.c4dbddb789",
@@ -7486,52 +7514,6 @@
         "en": "Transform this card into Sadness and return it to your Hand."
       },
       "Parameters": []
-    },
-    {
-      "Id": "native.fool_action.upgraderandomhand.self.nontargeted.e074c5cb0d",
-      "Name": {
-        "zhHans": "Fool Action / Upgraderandomhand / Self / Nontargeted / E074c5cb0d",
-        "en": "Fool Action / Upgraderandomhand / Self / Nontargeted / E074c5cb0d"
-      },
-      "ReferenceOnly": true,
-      "GenerationEligible": false,
-      "RuntimeContract": {
-        "SchemaVersion": 1,
-        "Opcode": "fool_action",
-        "Variant": "upgraderandomhand",
-        "Target": "self",
-        "SourceZone": "none",
-        "DestinationZone": "none",
-        "CardFilter": "any",
-        "Flags": [
-          "api_beneficial",
-          "count_unit_reference"
-        ],
-        "Values": [
-          {
-            "Id": "amount",
-            "Source": "fixed",
-            "Offset": 0,
-            "Upgradable": true,
-            "Explicit": true
-          }
-        ],
-        "Condition": null,
-        "Trigger": null
-      },
-      "ExampleText": {
-        "zhHans": "升级手牌中的1张随机牌。",
-        "en": "Upgrade 1 random card in your Hand."
-      },
-      "Parameters": [
-        {
-          "Name": "amount",
-          "AcceptedSources": [
-            "RuntimeValue"
-          ],
-          "SupportsNativeBindings": true
-        }
-      ]
     },
     {
       "Id": "native.gain_block.immediate.self.nontargeted.d986fc6495",
@@ -11413,7 +11395,7 @@
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "每打出3张技能牌，将此牌从弃牌堆放入手牌。",
+        "zhHans": "你每在一回合内打出3张技能牌，就将这张牌放入你的手牌。",
         "en": "Every 3 Skills you play in a turn, put this into your Hand."
       },
       "Parameters": [
@@ -14865,10 +14847,10 @@
       ]
     },
     {
-      "Id": "native.template_self_action.ncr_addvoidtoselectedhandcard.self.nontargeted.40cf71e6db",
+      "Id": "native.template_self_action.ncr_addvoidtoselectedhandcard.self.nontargeted.5ce07eb353",
       "Name": {
-        "zhHans": "Template Self Action / Ncr Addvoidtoselectedhandcard / Self / Nontargeted / 40cf71e6db",
-        "en": "Template Self Action / Ncr Addvoidtoselectedhandcard / Self / Nontargeted / 40cf71e6db"
+        "zhHans": "Template Self Action / Ncr Addvoidtoselectedhandcard / Self / Nontargeted / 5ce07eb353",
+        "en": "Template Self Action / Ncr Addvoidtoselectedhandcard / Self / Nontargeted / 5ce07eb353"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
@@ -14881,17 +14863,37 @@
         "DestinationZone": "none",
         "CardFilter": "any",
         "Flags": [
-          "count_unit_reference"
+          "apply_status_reference",
+          "count_unit_reference",
+          "has_numeric_literal",
+          "requires_hand_cards",
+          "scalable_reward_wording"
         ],
-        "Values": [],
+        "Values": [
+          {
+            "Id": "amount",
+            "Source": "fixed",
+            "Offset": 0,
+            "Upgradable": true,
+            "Explicit": true
+          }
+        ],
         "Condition": null,
         "Trigger": null
       },
       "ExampleText": {
-        "zhHans": "为一张手牌添加虚无。",
-        "en": "Add Ethereal to a card in your hand."
+        "zhHans": "给予你手牌中的1张牌虚无。",
+        "en": "Add Ethereal to 1 card in your Hand."
       },
-      "Parameters": []
+      "Parameters": [
+        {
+          "Name": "amount",
+          "AcceptedSources": [
+            "RuntimeValue"
+          ],
+          "SupportsNativeBindings": true
+        }
+      ]
     },
     {
       "Id": "native.template_self_action.ncr_allenemiesloseeventhp.self.nontargeted.9824b557fb",
@@ -18177,10 +18179,10 @@
       ]
     },
     {
-      "Id": "native.trigger.event.self.abilitytrigger.c85c2a54d3",
+      "Id": "native.trigger.event.self.abilitytrigger.c49a7d4b7b",
       "Name": {
-        "zhHans": "Trigger / Event / Self / Abilitytrigger / C85c2a54d3",
-        "en": "Trigger / Event / Self / Abilitytrigger / C85c2a54d3"
+        "zhHans": "Trigger / Event / Self / Abilitytrigger / C49a7d4b7b",
+        "en": "Trigger / Event / Self / Abilitytrigger / C49a7d4b7b"
       },
       "ReferenceOnly": true,
       "GenerationEligible": false,
@@ -18198,15 +18200,15 @@
         "Values": [],
         "Condition": null,
         "Trigger": {
-          "Kind": "first_arrow_dislodged_each_turn",
+          "Kind": "arrow_dislodged",
           "Lifetime": "combat",
           "ThresholdSlot": null,
           "DurationSlot": null
         }
       },
       "ExampleText": {
-        "zhHans": "每回合第一次让你的箭矢松脱时，",
-        "en": "The first time your Arrow is Dislodged each turn,"
+        "zhHans": "每当你使一支箭矢松脱时，",
+        "en": "Whenever you Dislodge an Arrow,"
       },
       "Parameters": []
     },
@@ -18523,6 +18525,41 @@
       "ExampleText": {
         "zhHans": "每回合第一次打出牌时。",
         "en": "The first time you play a card each turn."
+      },
+      "Parameters": []
+    },
+    {
+      "Id": "native.trigger.event.self.conditionaltrigger.0237d3dbb1",
+      "Name": {
+        "zhHans": "Trigger / Event / Self / Conditionaltrigger / 0237d3dbb1",
+        "en": "Trigger / Event / Self / Conditionaltrigger / 0237d3dbb1"
+      },
+      "ReferenceOnly": true,
+      "GenerationEligible": false,
+      "RuntimeContract": {
+        "SchemaVersion": 1,
+        "Opcode": "trigger",
+        "Variant": "event",
+        "Target": "self",
+        "SourceZone": "none",
+        "DestinationZone": "none",
+        "CardFilter": "any",
+        "Flags": [
+          "enemy_death_reference",
+          "one_shot"
+        ],
+        "Values": [],
+        "Condition": null,
+        "Trigger": {
+          "Kind": "next_shot_kills",
+          "Lifetime": "combat",
+          "ThresholdSlot": null,
+          "DurationSlot": null
+        }
+      },
+      "ExampleText": {
+        "zhHans": "如果你的下一次射击击杀了敌人，",
+        "en": "If your next Shot kills an enemy,"
       },
       "Parameters": []
     },
@@ -19491,42 +19528,6 @@
       "ExampleText": {
         "zhHans": "在你的回合结束时，如果这张牌在你的消耗牌堆中。",
         "en": "At the end of your turn, if this is in your Exhaust Pile."
-      },
-      "Parameters": []
-    },
-    {
-      "Id": "native.trigger.event.self.conditionaltrigger.ec1ea3085b",
-      "Name": {
-        "zhHans": "Trigger / Event / Self / Conditionaltrigger / Ec1ea3085b",
-        "en": "Trigger / Event / Self / Conditionaltrigger / Ec1ea3085b"
-      },
-      "ReferenceOnly": true,
-      "GenerationEligible": false,
-      "RuntimeContract": {
-        "SchemaVersion": 1,
-        "Opcode": "trigger",
-        "Variant": "event",
-        "Target": "self",
-        "SourceZone": "none",
-        "DestinationZone": "none",
-        "CardFilter": "any",
-        "Flags": [
-          "enemy_death_reference",
-          "one_shot",
-          "this_turn_reference"
-        ],
-        "Values": [],
-        "Condition": null,
-        "Trigger": {
-          "Kind": "next_non_minion_enemy_death_this_turn",
-          "Lifetime": "this_turn_once",
-          "ThresholdSlot": null,
-          "DurationSlot": null
-        }
-      },
-      "ExampleText": {
-        "zhHans": "在本回合中，下次有非爪牙敌人死亡时，",
-        "en": "The next time a non-Minion enemy dies this turn,"
       },
       "Parameters": []
     },

@@ -813,19 +813,17 @@ internal static class StartupDevelopmentAudit
             || ChaosOperationExecutor.ExecutableGeneratedCardCount(-1) != 0
             || ChaosOperationExecutor.GeneratedCardChoiceCandidateCount(0) != 0
             || ChaosOperationExecutor.GeneratedCardChoiceCandidateCount(4) != 4
-            || ChaosOperationExecutor.GeneratedCardChoiceCandidateCount(9) != 4
+            || ChaosOperationExecutor.GeneratedCardChoiceCandidateCount(9) != 9
+            || ChaosOperationExecutor.GeneratedCardChoiceCandidateCount(11) != 10
             || !ChaosOperationExecutor.InterpretsGeneratedProxyValues(quasarChoice.Template)
             || quasarChoiceSpec is not { Opcode: "choose_generated_card", Variant: "random_colorless" }
             || OperationRuntimeSpecCompiler.FixedValue(quasarChoice, "choices") != 3
             || stratagemChoiceSpec is not
                 { Opcode: "move_card", Variant: "selected", SourceZone: "draw", DestinationZone: "hand" }
             || ChaosOperationExecutor.GeneratedCardChoiceCandidateCount(
-                OperationRuntimeSpecCompiler.FixedValue(quasarChoice, "choices")) != 3
-            || ChaosOperationExecutor.HasGeneratedCardChoiceCandidates(0, 0)
-            || ChaosOperationExecutor.HasGeneratedCardChoiceCandidates(2, 0)
-            || !ChaosOperationExecutor.HasGeneratedCardChoiceCandidates(2, 2))
+                OperationRuntimeSpecCompiler.FixedValue(quasarChoice, "choices")) != 3)
             throw new InvalidOperationException(
-                "Generated-card counts, dependency multipliers, or empty generated-choice guards failed their runtime audit.");
+                "Generated-card counts, dependency multipliers, or generated-choice counts failed their runtime audit.");
         var conditionResults = new Dictionary<int, bool>();
         var conditionEvaluations = 0;
         var conditionState = true;
@@ -875,8 +873,8 @@ internal static class StartupDevelopmentAudit
             throw new InvalidOperationException("Owner HP-loss-during-turn triggers escaped their owner-turn boundary.");
         var restrictedHealing = StructuredProbe("N:Heal", OperationScope.NonTargeted,
             "回复5点生命。", new Dictionary<string, int>());
-        if (ChaosOperationExecutor.CanBeRandomlyGeneratedInCombat([restrictedHealing])
-            || !ChaosOperationExecutor.CanBeRandomlyGeneratedInCombat([orbPayoff]))
+        if (!CardEffectRules.BlocksCombatCardGeneration(restrictedHealing)
+            || CardEffectRules.BlocksCombatCardGeneration(orbPayoff))
             throw new InvalidOperationException(
                 "Random combat-card generation no longer excludes generated run-persistent rewards.");
         var activeTriggerProbe = new HashSet<int>();
@@ -1203,7 +1201,7 @@ internal static class StartupDevelopmentAudit
                 != expectedColorlessMultiplayer
             || !ChaosBasicCardAncientRelics.IsActive
             || ChaosRunDefinitions.GenerationCountFor(GeneratedCharacter.Ironclad)
-                != ChaosRunDefinitions.CountFor(GeneratedCharacter.Ironclad) - ChaosRunDefinitions.AncientCount)
+                != ChaosRunDefinitions.ExpectedRarities(GeneratedCharacter.Ironclad).Length - ChaosRunDefinitions.AncientCount)
             throw new InvalidOperationException(
                 "Preserved-original pool did not retain the complete vanilla pool, including multiplayer cards, "
                 + "while replacing generated Ancients and retaining generated Basics.");
@@ -1269,10 +1267,6 @@ internal static class StartupDevelopmentAudit
         if (restoredRelics.Any(relic => !relic.IsAllowed(NullRunState.Instance))
             || !ModelDb.Relic<StrikeDummy>().IsAllowed(NullRunState.Instance))
             throw new InvalidOperationException("Restored generated-card relic availability audit failed.");
-        if (!MassiveScrollChaosAvailability.ShouldSuppress(runActive: true, preserveOriginalCards: false)
-            || MassiveScrollChaosAvailability.ShouldSuppress(runActive: true, preserveOriginalCards: true)
-            || MassiveScrollChaosAvailability.ShouldSuppress(runActive: false, preserveOriginalCards: false))
-            throw new InvalidOperationException("Massive Scroll generated-pool availability audit failed.");
         if (!ModelDb.AncientEvent<Pael>().AllPossibleOptions.Any(option => option.Relic is PaelsClaw)
             || !ModelDb.AncientEvent<Tezcatara>().AllPossibleOptions.Any(option => option.Relic is NutritiousSoup))
             throw new InvalidOperationException("Restored generated-card Ancient relic-option audit failed.");

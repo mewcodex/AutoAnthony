@@ -6,7 +6,7 @@ localization-independent interfaces. The public contract is
 covered by an external-consumer compile test; built-in generation remains covered by the full generator self-test
 and a historical full-pool drift corpus.
 
-Verified against AutoAnthony **0.3.174** and STS2 **0.114.x**. API versions remain independent from the mod version.
+Verified against AutoAnthony **0.3.190** and STS2 **0.115.0**. API versions remain independent from the mod version.
 See the bilingual [API changelog](https://github.com/mewcodex/AutoAnthony/wiki/API-Changelog) for the current matrix.
 Recent runtime fixes do not require re-registering component packages. In particular:
 
@@ -19,11 +19,35 @@ Recent runtime fixes do not require re-registering component packages. In partic
 - Built-in multiplayer startup transfers the host's exact pools before starting the run. External profile owners
   still provide their own definition persistence and synchronization as described below.
 
-## v113 integration notes (0.3.158–0.3.165)
+## Upgrading to v115
 
-The versioned registration interfaces remain unchanged. Rebuild integrations against the v113 game assemblies and
-the current `AutoAnthony.dll`. `GeneratedCharacter.Fool` was appended after Colorless; existing enum values were
-not renumbered. Enumerate available profiles/catalogs rather than assuming five characters or six total pools.
+Recompile against `AutoAnthony.dll` and the STS2 v0.115.0 assemblies. The 20 versioned interfaces have the same
+version numbers as 0.3.174. C# inlines `const` values, so comparing `ApiVersion` constants in a client does not
+check the DLL installed at runtime. Check compatible builds when distributing an adapter.
+
+- `ChaosCardRegistry.Count` changed from an inlined constant to a property. Use `TypesFor(pool).Count` for all
+  registered slots, `ChaosRunDefinitions.CountFor(pool)` for the ordinary layout and `TryGetGeneratedCardSlot`
+  to identify one built-in model. The last two slots of a character pool are now multiplayer slots.
+- Check the native `MultiplayerConstraint` for lobby eligibility. For random in-combat creation, also honor
+  `CanBeGeneratedInCombat`. These properties describe different restrictions. A card can be available in
+  rewards while excluded from combat generation. Healing Osty alone remains eligible.
+- `AutoAnthonySettingsApi.Current` reads local preferences backed by ModStorage. Use
+  `ComponentRunSettingsApi.TryResolveMultiplayer(modifiers, out var settings)` for host-owned generation options.
+  A false result means the carrier was absent and `settings` holds local settings for this lookup.
+- Keep `GeneratedCardName.MelodyTags` and structured trigger data. Clearing and regaining all melodies can
+  trigger multiple completions in one turn. `ChaosCompositePower.FoolAllMelodiesTriggered` was removed.
+  Let the runtime track each completion, including during nested card plays.
+
+See the [v115 migration guide](https://github.com/mewcodex/AutoAnthony/wiki/v115-Migration) and the
+[compiled examples](ApiContractSmoke/IntegrationExamples.cs). The [native catalog](NATIVE_REFERENCE_CATALOG.md)
+covers non-multiplayer source cards only. An executable definition may append selection metadata after its
+visible recipe. Use the source indices for `TriggerOwner` and `NativeBindings`, and keep the complete operation
+list for execution and persistence.
+
+## Historical v113 integration notes (0.3.158–0.3.165)
+
+The v113 migration kept the registration interfaces. `GeneratedCharacter.Fool` was appended after Colorless.
+Existing enum values were not renumbered. Enumerate available profiles/catalogs rather than assuming five characters or six total pools.
 
 `GeneratedCardName` now has a fourth optional positional member, `IReadOnlyList<CardTag>? MelodyTags = null`.
 Three-argument source calls still compile, but the constructor/deconstructor signatures changed: existing binaries
@@ -54,8 +78,8 @@ and their saved execution support are separate concerns.
 
 ## Native-card decomposition catalog
 
-`NativeCardDecompositionApi` is a read-only API for companion editors and data tools. The v114 migration catalog
-contains 660 non-multiplayer reference records from 652 native classes, 515 component contracts, and seven native
+`NativeCardDecompositionApi` is a read-only API for companion editors and data tools. The v115 catalog
+contains 660 non-multiplayer reference records from 652 native classes, 514 component contracts, and seven native
 keywords. The card set includes the
 six character pools, both Colorless rarities, Event cards, Statuses, Curses, Quests, derivatives, Fasten,
 DeprecatedCard, and nine explicit Mad Science type/rider variants.

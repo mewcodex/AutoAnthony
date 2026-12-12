@@ -82,6 +82,28 @@ filter. The weights remain non-zero so native recipes are still reconstructible.
 Plating uses the same centralized scarcity pipeline at the higher very-rare tier: 5% / 12% / 28% / 45% for
 Basic / Common / Uncommon / Rare-or-Ancient. Its persistent value remains 3.20 damage-equivalents per stack.
 
+## Effects that work without playing the card
+
+Normalize the on-play contribution against the card's effective Energy and Star budget. Normalize
+passive effects against the same rarity's fixed two-Energy center, then add the two normalized
+values. The positive combined value must be at least 60% active. Playing a card to arm a Power or a
+delayed effect counts as active. A passive refund consumes passive budget and cannot reduce the
+active cost coordinate.
+
+Every passive payoff must follow an actual card-movement event, move an existing card, play the
+source card, or change the source card's own stats outside its on-play sequence. A condition that
+only checks the source card's pile does not count as movement. Each payoff must qualify separately.
+These rules apply to new random assemblies, including concrete Energy-X and Star-X budget checks.
+
+## Multiplayer-only cards
+
+Multiplayer slots are appended to each pool, with the same Uncommon and Rare counts as v0.115's native
+multiplayer-only subset. These slots use a separate random stream and their own unique-component limit.
+Shared production, party-wide triggers and party-wide payoffs use a two-player value multiplier regardless of lobby size.
+A Power stays with its caster. It can observe the party's actions and resolve once, or observe its caster and share the payoff.
+Repeatable combat damage growth uses half value when the played card goes to a random teammate.
+The native multiplayer card constraint controls reward eligibility, including the Massive Scroll.
+
 ## Trigger frequency estimates
 
 For persistent triggers, the number is expected opportunities per ordinary turn. For one-shot gates, it is an
@@ -102,10 +124,18 @@ a controlled premium rather than a literal inverse-probability multiplier.
 | Target has Poison | 55% | 120% |
 | Target has Vulnerable | 62% | 120% |
 | Enemy intends to attack | 62% | 120% |
+| Shoot an Arrow while this card is in the discard pile | 0.30/turn (0.60 shots × 50% discard availability) | 105% before other gates |
+| Osty is alive | 85% | 118% |
 | Fatal | 25% | 155% |
 | No Attacks in hand | 30% | 155% |
 | Hand is empty | 16% | 155% |
 | Draw pile is empty / Grand Finale | 8% | 220% plus its special high-value variant bias |
+
+When one trigger owns another, the initial number shares the local payoff curve and the inverse of the enclosing
+trigger's expected resolutions (up to fourfold for the initial sample). Whole-card valuation multiplies every
+linked gate and uses the calibrated 0.30 directly for discard-shot. Osty attacks and their damage riders
+share the same availability discount. An explicit alive gate already supplies it, and a fixed Summon earlier in
+the same resolution satisfies the requirement.
 
 ## Whole-card allocation
 

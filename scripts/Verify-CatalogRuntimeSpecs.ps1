@@ -22,21 +22,15 @@ try {
     if (-not [System.IO.File]::Exists($registry)) {
         throw "Reviewed catalog RuntimeSpec registry is missing: $registry"
     }
-    $expected = [System.IO.File]::ReadAllBytes($registry)
-    $actual = [System.IO.File]::ReadAllBytes($temporary)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $expectedHash = [System.BitConverter]::ToString($sha.ComputeHash($expected))
-        $actualHash = [System.BitConverter]::ToString($sha.ComputeHash($actual))
-    }
-    finally {
-        $sha.Dispose()
-    }
-    if ($expectedHash -ne $actualHash) {
+    # Git checks JSON out as LF. The indented .NET exporter uses platform newlines.
+    # Decode strictly and compare every other character, including the terminal newline.
+    $utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+    $expected = $utf8.GetString([System.IO.File]::ReadAllBytes($registry)).Replace("`r`n", "`n")
+    $actual = $utf8.GetString([System.IO.File]::ReadAllBytes($temporary)).Replace("`r`n", "`n")
+    if (-not [string]::Equals($expected, $actual, [System.StringComparison]::Ordinal)) {
         throw 'Catalog RuntimeSpec registry is stale. Review the catalog/compiler change and deliberately regenerate catalog_runtime_specs.json.'
     }
-    $jsonText = [System.Text.Encoding]::UTF8.GetString($actual)
-    $count = [System.Text.RegularExpressions.Regex]::Matches($jsonText, '(?m)^    "Id":').Count
+    $count = [System.Text.RegularExpressions.Regex]::Matches($actual, '(?m)^    "Id":').Count
     Write-Host "Catalog RuntimeSpec registry verified: $count structured operation occurrences."
 }
 finally {

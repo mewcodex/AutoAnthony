@@ -1,49 +1,63 @@
 $ErrorActionPreference = 'Stop'
 $source = Get-Content (Join-Path $PSScriptRoot '../ChaosMode/ChaosCompositePower.cs') -Raw
-$start = $source.IndexOf('    private async Task FireTriggersAny(')
-$end = $source.IndexOf('    private async Task FireTriggerAt(', $start)
-if ($start -lt 0 -or $end -lt 0) { throw 'Trigger dispatch not found' }
-$dispatch = $source.Substring($start, $end - $start)
+function Read-ScheduleSection([string]$First, [string]$Next) {
+    $start = $source.IndexOf($First, [StringComparison]::Ordinal)
+    if ($start -lt 0) { throw "Schedule entry missing: $First" }
+    $end = $source.IndexOf($Next, $start, [StringComparison]::Ordinal)
+    if ($end -lt 0) { throw "Schedule boundary missing: $Next" }
+    return $source.Substring($start, $end - $start)
+}
+$types = Read-ScheduleSection '    private enum TurnStartPhase' '    [SavedProperty]'
+$planner = Read-ScheduleSection '    private TurnStartSchedule GetTurnStartSchedule()' '#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS'
+$choice = Read-ScheduleSection '    internal static bool TurnStartOperationNeedsChoiceContext(' '    private static string? TriggerKind('
 $header = @'
 #nullable enable
 using System;
 using System.Linq;
 using System.Collections.Generic;
-using System.Threading.Tasks;
 namespace MayhemPhaseTests {
 public enum OperationScope { AbilityTrigger, ConditionalTrigger, NonTargeted }
-public record Op(string Template, OperationScope Scope, string? Kind, Dictionary<string,int> Parameters);
-public record CardData(IReadOnlyList<Op> Operations);
-public record DefinitionData(CardData Card);
-public class PlayerChoiceContext {}
-public class CardPlay {}
-public class CardModel {}
-public class Creature {}
+public record GeneratorOperation(string Template, OperationScope Scope, Dictionary<string,int> Parameters);
+public static class ChaosOperationExecutor {
+ public static bool RequiresCompositePower(GeneratorOperation op) => op.Template=="delayed_listener";
+}
+public static class CardEffectRules {
+ public static bool OperationNeedsChoiceContext(GeneratorOperation op) => false;
+}
 public class Test {
- public DefinitionData Definition = new(new([]));
- public List<int> Fired = new();
- static string? TriggerKind(Op operation) => operation.Kind;
- Task FireTriggerAt(int index, PlayerChoiceContext context, CardPlay? play, CardModel? card, Creature? creature, decimal amount) {
-  Fired.Add(index); return Task.CompletedTask;
- }
+ private TurnStartSchedule? _turnStartSchedule;
+ private GeneratorOperation[] operations = [];
+ private IReadOnlyList<GeneratorOperation> EffectivePowerOperations() => operations;
+ private bool OwnsOperation(int i) => true;
+ private static string TriggerKind(GeneratorOperation op) => op.Template;
+ private bool HasTrigger(string kind) => operations.Any(op=>TriggerKind(op)==kind);
+ private List<int> FindTriggers(string kind) => Enumerable.Range(0,operations.Length)
+    .Where(i=>operations[i].Template==kind).ToList();
+ private int LinkedEffectAmount(IReadOnlyList<GeneratorOperation> ops,string id,
+     Func<GeneratorOperation,bool> trigger,Func<int,bool> includeEffect) => 0;
 '@
 $tests = @'
- public static async Task Run() {
-  Op Trigger(string kind) => new("trigger", OperationScope.AbilityTrigger, kind, new());
-  Op Effect(string template, int parent) => new(template, OperationScope.NonTargeted, null, new(){{"triggerIndex",parent}});
-  var test = new Test { Definition = new(new([
-   Trigger("turn_start"), Effect("gain_focus",0),
-   Trigger("turn_start"), Effect("CL:PlayTopDrawCard",2), Effect("gain_block",2),
-   Trigger("turn_start_if_self_in_exhaust"), Effect("CL:PlayTopDrawCard",5)
-  ])) };
-  var kinds = new[]{"turn_start","turn_start_if_self_in_exhaust"};
-  await test.FireTriggersAny(kinds,new());
-  if(!test.Fired.SequenceEqual(new[]{0})) throw new Exception("Mayhem ran early or independent Focus was delayed");
-  await test.FireTriggersAny(kinds,new(),autoPrePlay:true);
-  if(!test.Fired.SequenceEqual(new[]{0,2,5})) throw new Exception("Wrong deferred clauses or duplicate permanent trigger");
+ public static void Run() {
+  GeneratorOperation Trigger(string kind="turn_start") => new(kind, OperationScope.AbilityTrigger, new());
+  GeneratorOperation Child(string id, int parent, OperationScope scope=OperationScope.NonTargeted)
+      => new(id, scope, new(){{"triggerIndex",parent}});
+  var test = new Test { operations = [
+      Trigger(), Child("gain_focus",0),
+      Trigger(), Child("CL:PlayTopDrawCard",2), Child("gain_block",2),
+      Trigger(), Child("condition",5,OperationScope.ConditionalTrigger), Child("CL:PlayTopDrawCard",6),
+      Trigger(), Child("N:Exhaust",8),
+      Trigger(), Child("delayed_listener",10,OperationScope.ConditionalTrigger), Child("CL:PlayTopDrawCard",11),
+      Trigger("next_turn_start"), Child("N:Discard",13),
+      Trigger("next_turns_start"), Child("gain_block",15)
+  ] };
+  var plan = test.GetTurnStartSchedule();
+  if(!plan.SideStart.SequenceEqual(new[]{0,10}) || !plan.PlayerSetup.SequenceEqual(new[]{8})
+     || !plan.AutoPrePlay.SequenceEqual(new[]{2,5})) throw new Exception("Wrong turn-start phase or duplicate trigger");
+  if(!plan.NextTurnNeedsChoice || plan.RepeatedNextTurnNeedsChoice) throw new Exception("Wrong delayed choice context");
+  if(!ReferenceEquals(plan,test.GetTurnStartSchedule())) throw new Exception("Schedule was not reused");
  }
 }}
 '@
-Add-Type -TypeDefinition ($header + $dispatch + $tests)
-[MayhemPhaseTests.Test]::Run().GetAwaiter().GetResult()
-Write-Output 'Mayhem phase dispatch passed: independent start effects stay early; linked Mayhem clauses run only in AutoPrePlay.'
+Add-Type -TypeDefinition ($header + $types + $planner + $choice + $tests)
+[MayhemPhaseTests.Test]::Run()
+Write-Output 'Mayhem phase schedule passed: independent effects, nested choices, autoplay, delayed listeners and caching.'

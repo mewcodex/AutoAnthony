@@ -52,6 +52,9 @@
     <Compile Include="..\ChaosCardGenerator\EffectBalanceModel.cs" Link="Generator\EffectBalanceModel.cs" />
     <Compile Include="..\ChaosCardGenerator\SelfCostReductionValuation.cs" Link="Generator\SelfCostReductionValuation.cs" />
     <Compile Include="..\ChaosCardGenerator\ResourceEconomyModel.cs" Link="Generator\ResourceEconomyModel.cs" />
+    <Compile Include="..\ChaosCardGenerator\PassiveCardEffects.cs" Link="Generator\PassiveCardEffects.cs" />
+    <Compile Include="..\ChaosCardGenerator\MultiplayerCardOperations.cs" Link="Generator\MultiplayerCardOperations.cs" />
+    <Compile Include="..\ChaosCardGenerator\MultiplayerCardGenerator.cs" Link="Generator\MultiplayerCardGenerator.cs" />
     <Compile Include="..\ChaosCardGenerator\VariableXCardBalance.cs" Link="Generator\VariableXCardBalance.cs" />
     <Compile Include="..\ChaosCardGenerator\CardIdentityAndUpgradeGenerator.cs" Link="Generator\CardIdentityAndUpgradeGenerator.cs" />
     <Compile Include="..\ChaosCardGenerator\NativeUpgradeValueModel.cs" Link="Generator\NativeUpgradeValueModel.cs" />

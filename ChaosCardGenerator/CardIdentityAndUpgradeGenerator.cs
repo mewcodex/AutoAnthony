@@ -113,7 +113,7 @@ public static class CardUpgradeGenerator
                 var derivative = DerivativeSlotCatalog.Resolve(operation.DerivativeId, operation.Template);
                 if (derivative is not null)
                 {
-                    var english = EnglishCardDescriptionRenderer.OperationText(operation);
+                    var english = EnglishCardDescriptionRenderer.OperationTextCore(operation);
                     localizedText ??= CompileLocalizedProjection(text, english, runtimeSpec);
                     if (localizedText is null)
                         throw new InvalidOperationException($"Cannot compile derivative upgrade text for "

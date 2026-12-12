@@ -5,10 +5,11 @@ internal readonly record struct VariableXBudgetPoint(
     double EffectiveCost,
     double NetValue,
     double Minimum,
-    double Maximum)
+    double Maximum,
+    bool MeetsActiveShare)
 {
     internal bool IsWithinEnvelope(bool skipUpperBound = false) =>
-        NetValue >= Minimum && (skipUpperBound || NetValue <= Maximum);
+        MeetsActiveShare && NetValue >= Minimum && (skipUpperBound || NetValue <= Maximum);
 }
 
 /// <summary>
@@ -65,11 +66,13 @@ internal static class VariableXCardBalance
                 CopyThisCardValuation.BlendWithZeroCostEnvelope(bounds.Maximum, zeroCostBounds.Maximum));
         }
 
-        var netValue = EffectBalanceModel.EstimatedNetCardValue(operations,
+        var passive = PassiveCardEffects.Classify(operations);
+        var value = EffectBalanceModel.EstimateActivePassiveValue(operations, passive, effectiveCost,
             hasPrintedResourceCost, card.Type, card.Tags, card.Rarity,
-            card.UnifiedChaos ? null : card.Character, card.Cost);
-        return new VariableXBudgetPoint(resolvedX, effectiveCost, netValue,
-            bounds.Minimum * FlexiblePaymentLowerBoundFactor, bounds.Maximum);
+            card.UnifiedChaos ? null : card.Character, energyCost);
+        return new VariableXBudgetPoint(resolvedX, effectiveCost, value.Total,
+            bounds.Minimum * FlexiblePaymentLowerBoundFactor, bounds.Maximum,
+            passive?.IsLegal != false && value.MeetsActiveShare);
     }
 
     internal static GeneratorOperation[] MaterializeOperations(IReadOnlyList<GeneratorOperation> operations,
