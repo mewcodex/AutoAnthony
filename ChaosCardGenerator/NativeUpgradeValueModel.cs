@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -49,11 +51,11 @@ internal static class NativeUpgradeValueModel
         // The native distribution is the center of the sampler. This multiplier has a mean of 1.0475, preserving
         // native shape while shifting it slightly upward and retaining a modest upper tail.
         var roll = random.Next(1000);
-        var multiplier = roll switch
+        var multiplier = Band(roll, "UpgradeBand") switch
         {
-            < 200 => 0.85d,
-            < 700 => 1.05d,
-            < 950 => 1.15d,
+            0 => 0.85d,
+            1 => 1.05d,
+            2 => 1.15d,
             _ => 1.30d
         };
         var raw = center * multiplier;

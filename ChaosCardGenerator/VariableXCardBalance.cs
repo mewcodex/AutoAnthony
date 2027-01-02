@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 internal readonly record struct VariableXBudgetPoint(
@@ -22,8 +24,8 @@ internal static class VariableXCardBalance
     // draw-efficiency premium at every checkpoint. Native X cards cluster near 0.5-1.0x of the corresponding
     // fixed-cost lower edge, so use half of that lower edge while retaining the ordinary ceiling as a hard guard.
     // Exact native recipes remain exempt from generation rejection, but are still reported by the audit below.
-    private const double FlexiblePaymentLowerBoundFactor = 0.50d;
-    internal static IReadOnlyList<int> GenerationCheckpoints { get; } = [1, 3];
+    private static double FlexiblePaymentLowerBoundFactor => Factor("FlexibleLower");
+    internal static IReadOnlyList<int> GenerationCheckpoints => Row("XChecks");
 
     internal static bool IsVariableX(GeneratedCard card) => card.Cost < 0 || card.HasStarCostX;
 

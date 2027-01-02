@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 public enum SpecialXGenerationMode { Normal, Disabled, Forced }
@@ -43,16 +45,15 @@ public static class SpecialXCardConverter
     public static GeneratedCard Convert(GeneratedCard card, Random random, SpecialXGenerationMode mode)
     {
         if (mode == SpecialXGenerationMode.Disabled || IsSpecial(card)
-            || card.Cost < 0 || card.HasStarCostX || card.Rarity == GeneratedRarity.Basic
+            || card.Cost < 0 || card.HasStarCostX || card.Rarity == GeneratedRarity.Basic && !On("XOptions", 2)
             || card.Tags.Contains(CardTag.Sly))
             return card;
         if (card.Operations.Any(CardEffectRules.IsSelfCostChange)) return card;
 
         var resources = new List<(int Marker, int Value)>();
-        if (card.Cost > 0 && card.Operations.Any(operation => IsConvertibleValue(operation, card.Cost)))
+        if (On("XOptions") && card.Cost > 0 && card.Operations.Any(operation => IsConvertibleValue(operation, card.Cost)))
             resources.Add((EnergyResource, card.Cost));
-        if ((card.Character == GeneratedCharacter.Regent || card.UnifiedChaos)
-            && card.StarCost > 0
+        if (card.StarCost > 0 && On("XOptions", 1)
             && card.Operations.Any(operation => IsConvertibleValue(operation, card.StarCost)))
             resources.Add((StarResource, card.StarCost));
         if (resources.Count == 0 && mode == SpecialXGenerationMode.Forced)
@@ -65,15 +66,15 @@ public static class SpecialXCardConverter
                 .Where(IsConvertibleOperation)
                 .SelectMany(ConvertibleSlots)
                 .Select(item => item.Slot.BaseValue)
-                .Where(value => value is >= 1 and <= 3)
+                .Where(value => value >= Param("XForced") && value <= Param("XForced", 1))
                 .Distinct()
                 .ToArray();
             if (forcedValues.Length > 0)
                 resources.Add((EnergyResource, forcedValues[random.Next(forcedValues.Length)]));
         }
-        var naturalChance = NaturalChance;
+        var naturalChance = Param("XChance") / 1000d;
         if (card.Type != GeneratedCardType.Power && card.Operations.Any(CardEffectRules.IsCardDrawEffect))
-            naturalChance *= NonPowerDrawWeightPercent / 100d;
+            naturalChance *= Param("XChance", 1) / 100d;
         if (resources.Count == 0
             || mode == SpecialXGenerationMode.Normal && random.NextDouble() >= naturalChance)
             return card;
@@ -91,8 +92,8 @@ public static class SpecialXCardConverter
             EnglishDescription = EnglishCardDescriptionRenderer.Render(converted),
             Upgrade = null
         };
-        if ((card.Character == GeneratedCharacter.Regent || card.UnifiedChaos)
-            && random.NextDouble() < GeneralXDoubleAttemptChance)
+        if ((card.Character == GeneratedCharacter.Regent || card.UnifiedChaos || On("XOptions", 3))
+            && random.NextDouble() < Factor("XChance", 2))
             convertedCard = TryTradeOtherValuesForGeneralXDouble(convertedCard);
         return convertedCard;
     }
@@ -100,18 +101,21 @@ public static class SpecialXCardConverter
     private static GeneratedCard TryTradeOtherValuesForGeneralXDouble(GeneratedCard card)
     {
         if (card.Operations.Any(operation => operation.Template == "R:DoubleEitherXAtThreshold")) return card;
+        const string id = "regent/heavenlydrill/1";
+        var policies = GenerationPolicies.Current;
+        if (!policies.Available(id)) return card;
         var modifier = new GeneratorOperation("R:DoubleEitherXAtThreshold", OperationScope.Modifier,
             "如果X至少为4，则X翻倍。", new Dictionary<string, int>(),
             RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(new GeneratorOperation(
                 "R:DoubleEitherXAtThreshold", OperationScope.Modifier, "如果X至少为4，则X翻倍。",
-                new Dictionary<string, int>())));
+                new Dictionary<string, int>())), LocalizationId: policies.SourceId(id));
         var originalValue = EffectBalanceModel.EstimatedPositiveCardValue(
             card.Operations, true, card.Type, card.Tags, card.Cost);
         if (originalValue <= 0d) return card;
 
         var operations = card.Operations.Append(modifier).ToList();
-        var targetMaximum = originalValue * 1.03d;
-        for (var attempt = 0; attempt < 12; attempt++)
+        var targetMaximum = originalValue * Factor("XTrade");
+        for (var attempt = 0; attempt < Param("XTrade", 1); attempt++)
         {
             var candidateValue = EffectBalanceModel.EstimatedPositiveCardValue(
                 operations, true, card.Type, card.Tags, card.Cost);
@@ -127,7 +131,7 @@ public static class SpecialXCardConverter
                 };
             }
 
-            var scale = Math.Clamp(targetMaximum / candidateValue, 0.20d, 0.95d);
+            var scale = Math.Clamp(targetMaximum / candidateValue, Factor("XReduction"), Factor("XReduction", 1));
             var changed = false;
             for (var operationIndex = 0; operationIndex < operations.Count - 1; operationIndex++)
             {

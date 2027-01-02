@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -9,12 +11,19 @@ namespace ChaosCardGenerator;
 /// </summary>
 public sealed class RandomCardGenerator
 {
+    // Adapters construct their own generators, frequently in Task.Run. Only the enclosing run
+    // can supply a preset. Preview, tinkering and standalone callers retain the public defaults.
+    internal delegate (GenerationExclusions Rules, ComponentGenerationProfile Profile)? ProfileResolver(
+        ComponentProfileRequest request);
+    internal static readonly AsyncLocal<ProfileResolver?> RunProfiles = new();
+
     private readonly GeneratedCharacter _character;
     private readonly bool _unlockComponentRoles;
     private readonly HashSet<string> _usedChineseNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _usedEnglishNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _usedEffectSignatures = new(StringComparer.Ordinal);
     private readonly HashSet<string> _usedPoolUniqueComponents = new(StringComparer.Ordinal);
+    internal GenerationPolicies Policies => _normalAssembler.Exclusions.Policies;
     private readonly ComponentAssemblyGenerator _normalAssembler;
     private readonly ComponentAssemblyGenerator _nonSpecialXAssembler;
     private readonly ComponentAssemblyGenerator _forcedSpecialXAssembler;
@@ -36,11 +45,22 @@ public sealed class RandomCardGenerator
     public RandomCardGenerator(ComponentProfileRequest request, int? seed = null,
         bool ancientFuelActive = false, bool suppressDerivativeReferences = false, bool balancedValues = true,
         bool randomizeNumericValues = false)
+        : this(request, GenerationExclusions.Default, seed, ancientFuelActive, suppressDerivativeReferences,
+            balancedValues, randomizeNumericValues) { }
+
+    internal RandomCardGenerator(ComponentProfileRequest request, GenerationExclusions exclusions, int? seed,
+        bool ancientFuelActive, bool suppressDerivativeReferences, bool balancedValues, bool randomizeNumericValues,
+        ComponentGenerationProfile? resolvedProfile = null, bool canRetryPool = false)
     {
+        if (resolvedProfile is null && request.ProfileId != ComponentProfileRequest.BuiltInId(request.Character)
+            && RunProfiles.Value?.Invoke(request) is { } selected)
+            (exclusions, resolvedProfile) = selected;
+        using var policyScope = new GenerationPolicies.Scope(exclusions.Policies);
         _character = request.Character;
         _unlockComponentRoles = request.UnlockComponentRoles;
         var random = seed is { } value ? new Random(value) : Random.Shared;
-        var profile = ComponentApi.Resolve(request);
+        var poolCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var profile = resolvedProfile ?? ComponentApi.Resolve(request);
         // Use the profile's naming corpus for both fragment selection and official-name reservations. Built-in
         // Ultimate Chaos shares all six native pools; normal and external profiles retain their selected corpus.
         var catalog = profile.NameCatalog;
@@ -53,6 +73,7 @@ public sealed class RandomCardGenerator
                 _usedEnglishNames.Add(recipe.EnglishTitle);
         }
         var frequencyTracker = profile.CreateOccurrencePolicy();
+        if (frequencyTracker is NativeComponentFrequencyTracker native) native.Configure(exclusions.Policies);
         // A run builds hundreds of cards. These assemblers only keep immutable catalog indexes plus the
         // generator-owned Random/name sets, so constructing one per card was pure repeated setup work.
         _normalAssembler = new ComponentAssemblyGenerator(random, _character, _usedChineseNames,
@@ -60,15 +81,15 @@ public sealed class RandomCardGenerator
             suppressDerivativeReferences: suppressDerivativeReferences, balancedValues: balancedValues,
             randomizeNumericValues: randomizeNumericValues, usedEffectSignatures: _usedEffectSignatures,
             frequencyTracker: frequencyTracker, usedPoolUniqueComponents: _usedPoolUniqueComponents,
-            profile: profile, profileRegistrationId: request.ProfileId);
+            profile: profile, profileRegistrationId: request.ProfileId) { Exclusions = exclusions, PoolCounts = poolCounts, CanRetryPool = canRetryPool };
         _nonSpecialXAssembler = new ComponentAssemblyGenerator(random, _character, _usedChineseNames,
             _usedEnglishNames, _unlockComponentRoles, SpecialXGenerationMode.Disabled, ancientFuelActive,
             suppressDerivativeReferences, balancedValues, randomizeNumericValues, _usedEffectSignatures,
-            frequencyTracker, _usedPoolUniqueComponents, profile, request.ProfileId);
+            frequencyTracker, _usedPoolUniqueComponents, profile, request.ProfileId) { Exclusions = exclusions, PoolCounts = poolCounts, CanRetryPool = canRetryPool };
         _forcedSpecialXAssembler = new ComponentAssemblyGenerator(random, _character, _usedChineseNames,
             _usedEnglishNames, _unlockComponentRoles, SpecialXGenerationMode.Forced, ancientFuelActive,
             suppressDerivativeReferences, balancedValues, randomizeNumericValues, _usedEffectSignatures,
-            frequencyTracker, _usedPoolUniqueComponents, profile, request.ProfileId);
+            frequencyTracker, _usedPoolUniqueComponents, profile, request.ProfileId) { Exclusions = exclusions, PoolCounts = poolCounts, CanRetryPool = canRetryPool };
         _referenceFreeNonSpecialXAssembler = suppressDerivativeReferences
             ? _nonSpecialXAssembler
             : new ComponentAssemblyGenerator(random, _character, _usedChineseNames, _usedEnglishNames,
@@ -76,7 +97,7 @@ public sealed class RandomCardGenerator
                 suppressDerivativeReferences: true, balancedValues: balancedValues,
                 randomizeNumericValues: randomizeNumericValues, usedEffectSignatures: _usedEffectSignatures,
                 frequencyTracker: frequencyTracker, usedPoolUniqueComponents: _usedPoolUniqueComponents,
-                profile: profile, profileRegistrationId: request.ProfileId);
+                profile: profile, profileRegistrationId: request.ProfileId) { Exclusions = exclusions, PoolCounts = poolCounts, CanRetryPool = canRetryPool };
         _referenceFreeForcedSpecialXAssembler = suppressDerivativeReferences
             ? _forcedSpecialXAssembler
             : new ComponentAssemblyGenerator(random, _character, _usedChineseNames, _usedEnglishNames,
@@ -84,7 +105,7 @@ public sealed class RandomCardGenerator
                 suppressDerivativeReferences: true, balancedValues: balancedValues,
                 randomizeNumericValues: randomizeNumericValues, usedEffectSignatures: _usedEffectSignatures,
                 frequencyTracker: frequencyTracker, usedPoolUniqueComponents: _usedPoolUniqueComponents,
-                profile: profile, profileRegistrationId: request.ProfileId);
+                profile: profile, profileRegistrationId: request.ProfileId) { Exclusions = exclusions, PoolCounts = poolCounts, CanRetryPool = canRetryPool };
     }
 
     public GeneratedCard Generate()
@@ -352,7 +373,11 @@ public static class GeneratedCardEffectIdentity
 
 public static class CardTemplateValidator
 {
-    public static void Validate(GeneratedCard card, bool allowRandomizedNumericValues = false)
+    public static void Validate(GeneratedCard card, bool allowRandomizedNumericValues = false) =>
+        ValidateForGeneration(card, GenerationExclusions.Default, allowRandomizedNumericValues);
+
+    internal static void ValidateForGeneration(GeneratedCard card, GenerationExclusions exclusions,
+        bool allowRandomizedNumericValues = false)
     {
         if (!FoolComponentRules.HasValidShootAssembly(card.Operations))
             throw new InvalidOperationException("A Shoot modifier requires exactly one damage effect and no other effect sentences.");
@@ -383,17 +408,17 @@ public static class CardTemplateValidator
             && SlyKeywordTuning.ValidationTemplateCost(card.Cost, card.StarCost, card.HasStarCostX,
                 card.Rarity, card.Type, card.Tags, card.Operations) is not (0 or 1))
             throw new InvalidOperationException("奇巧牌无法归入合法的0费或1费数值模板。 ");
-        if (!allowRandomizedNumericValues && !card.Tags.Contains(CardTag.Sly)
+        if (On("SlyRules", 3) && !allowRandomizedNumericValues && !card.Tags.Contains(CardTag.Sly)
             && SlyKeywordTuning.IsPureImmediateSelfRefund(card.Cost, card.Operations))
             throw new InvalidOperationException("仅即时返还自身全部普通费用的牌必须具有奇巧。 ");
         if (card.Tags.Contains(CardTag.Retain) && card.Tags.Contains(CardTag.Ethereal))
             throw new InvalidOperationException("生成卡的卡面不能同时具有保留与虚无。 ");
-        if (card.Tags.Contains(CardTag.Retain)
+        if (exclusions != GenerationExclusions.None && card.Tags.Contains(CardTag.Retain)
             && CardKeywordTuning.RetainWeightPercent(card.Cost, card.StarCost, card.HasStarCostX) == 0)
             throw new InvalidOperationException("折合0费的卡不能具有保留。 ");
         if ((card.Type == GeneratedCardType.Power || card.Tags.Contains(CardTag.Exhaust))
-            && card.Operations.Any(operation => operation.Template is
-                "D:IncreaseThisCardCost" or "D:IncreaseAllClaws"))
+            && card.Operations.Any(op => op.Template == "D:IncreaseThisCardCost" && (card.Type == GeneratedCardType.Power || On("TagRules", 3))
+                || op.Template == "D:IncreaseAllClaws" && (card.Type == GeneratedCardType.Power || On("TagRules", 2))))
             throw new InvalidOperationException("自身耗能增加与同词条牌战斗内增伤不能用于消耗牌或能力牌。 ");
         CardTextStyle.ValidateRenderedChinese(card.ChineseDescription);
         EnglishCardDescriptionRenderer.ValidateRenderedEnglish(card.EnglishDescription);
@@ -415,8 +440,8 @@ public static class CardTemplateValidator
             if (operation.Template == "R:ReturnAfterSkillsPlayed"
                 && OperationRuntimeSpecCompiler.FixedValue(operation, "amount") < 2)
                 throw new InvalidOperationException("每打出若干张技能牌后回手的门槛不能低于2。 ");
-            if (operation.Template == "CL:NoBlockFromCards"
-                && OperationRuntimeSpecCompiler.FixedValue(operation, "duration") > 3)
+            if (exclusions != GenerationExclusions.None && operation.Template == "CL:NoBlockFromCards"
+                && OperationRuntimeSpecCompiler.FixedValue(operation, "duration") > Param("DurationMax", 4))
                 throw new InvalidOperationException("接下来不能从卡牌获得格挡的持续时间不能超过3回合。 ");
             if (operation.Template == "D:IncreaseThisCardCost"
                 && (card.Type == GeneratedCardType.Power
@@ -424,8 +449,8 @@ public static class CardTemplateValidator
                     && OperationRuntimeSpecCompiler.StaticLiteralValue(operation, "amount") is not (>= 1 and <= 3)
                     || operation.Parameters.ContainsKey("triggerIndex")))
                 throw new InvalidOperationException("此牌自身耗能增加值只能为1至3，且只能作为非能力牌的即时效果。 ");
-            if (!allowRandomizedNumericValues && operation.Template == "NCR:BlockTripleOstyMaxHp"
-                && OperationRuntimeSpecCompiler.FixedValue(operation, "amount") > 3)
+            if (exclusions != GenerationExclusions.None && !allowRandomizedNumericValues && operation.Template == "NCR:BlockTripleOstyMaxHp"
+                && OperationRuntimeSpecCompiler.FixedValue(operation, "amount") > Param("StatCaps", 5))
                 throw new InvalidOperationException("按奥斯提最大生命值获得格挡的倍率不能超过3。 ");
             if (operation.DerivativeId is { } derivativeId
                 && (!DerivativeSlotCatalog.IsSlotOperation(operation.Template)
@@ -472,41 +497,39 @@ public static class CardTemplateValidator
                 && (operation.OrbSourceId is not null || operation.OrbOutputId is not null))
                 throw new InvalidOperationException($"{operation.Template} 不能携带充能球槽。");
         }
-        if (!allowRandomizedNumericValues && card.Upgrade?.Effects.Any(effect => effect.OperationIndex is { } index
+        if (exclusions != GenerationExclusions.None && !allowRandomizedNumericValues && card.Upgrade?.Effects.Any(effect => effect.OperationIndex is { } index
                 && index >= 0 && index < card.Operations.Count
                 && card.Operations[index].Template == "NCR:BlockTripleOstyMaxHp"
                 && effect.Delta is > 0
                 && OperationRuntimeSpecCompiler.FixedValue(card.Operations[index], "amount")
-                    + effect.Delta > 3) == true)
+                    + effect.Delta > Param("StatCaps", 5)) == true)
             throw new InvalidOperationException("升级后的奥斯提最大生命值格挡倍率不能超过3。 ");
-        if (card.Upgrade is { } durationUpgrade
+        if (exclusions != GenerationExclusions.None && card.Upgrade is { } durationUpgrade
             && CardUpgradeGenerator.ApplyEffectsToOperations(card.Operations, durationUpgrade.Effects)
                 .Any(operation => operation.Template == "CL:NoBlockFromCards"
-                    && OperationRuntimeSpecCompiler.FixedValue(operation, "duration") > 3))
+                    && OperationRuntimeSpecCompiler.FixedValue(operation, "duration") > Param("DurationMax", 4)))
             throw new InvalidOperationException("升级后不能从卡牌获得格挡的持续时间不能超过3回合。 ");
         if (!allowRandomizedNumericValues && !CardEffectRules.HasValidGrandFinaleAssembly(card.Operations))
             throw new InvalidOperationException("华丽收场的极端伤害值不能脱离抽牌堆为空的打出条件。");
         if (!CardEffectRules.HasValidGrandFinaleCost(card.Cost, card.StarCost, card.HasStarCostX,
                 card.Operations))
             throw new InvalidOperationException("华丽收场的打出条件只能用于最终耗能为0的牌。");
-        if (!CardEffectRules.HasAtMostTwoOfEachField(card.Operations))
-            throw new InvalidOperationException("同一效果字段在一张卡牌上最多只能出现两次。");
-        if (!CardEffectRules.HasNoDuplicateCardUniqueEffects(card.Operations))
-            throw new InvalidOperationException("不可叠加的状态或规则效果在一张卡牌上只能出现一次。");
-        if (!CardEffectRules.HasValidDrawToFullHandAssembly(card.Operations))
-            throw new InvalidOperationException("抽满手牌不能与其他抽牌效果或自身重复出现在同一张卡上。");
-        if (!CardEffectRules.HasNoDuplicateXEffectKinds(card.Operations))
-            throw new InvalidOperationException("X费牌不能包含两个相同形态的X费效果。");
+        if (!exclusions.Policies.AllowsLines(card))
+            throw new InvalidOperationException("卡牌超过当前规则允许的效果行数。");
+        if (!exclusions.Policies.AllowsSequence(card.Operations))
+            throw new InvalidOperationException("The order or required companion of an effect conflicts with this preset.");
+        if (!exclusions.Policies.AllowsRepeats(card.Operations))
+            throw new InvalidOperationException("卡牌违反效果重复限制。");
+        if (!exclusions.Allows(card.Operations) || !exclusions.AllowsShape(card.Operations, card.Type))
+            throw new InvalidOperationException(exclusions == GenerationExclusions.Default
+                && !CardEffectRules.HasValidDrawToFullHandAssembly(card.Operations)
+                ? "抽满手牌不能与其他抽牌效果或自身重复出现在同一张卡上。"
+                : "卡牌违反当前卡池的效果互斥规则。");
+
         if (!CardEffectRules.HasValidShuffleThenDrawAssembly(card.Operations))
             throw new InvalidOperationException("将消耗牌堆以外的牌洗回抽牌堆后，必须紧接一项即时抽牌效果。");
-        if (!CardEffectRules.HasValidPreventDrawOrdering(card.Operations))
-            throw new InvalidOperationException("本回合不能再抽牌之后不能连接即时或当回合抽牌效果；跨多个回合持续触发的抽牌除外。");
-        if (!CardEffectRules.HasValidExhaustAllHandOrdering(card.Operations))
-            throw new InvalidOperationException("消耗所有手牌后，同一次结算中不能继续使用手牌，除非先补充手牌。");
-        if (!CardEffectRules.HasValidOstyLifecycleOrdering(card.Operations))
-            throw new InvalidOperationException("同一次结算不能同时召唤和杀死奥斯提，也不能在杀死奥斯提之后令其攻击或治疗。");
-        if (!CardEffectRules.HasValidEmptyPileConditions(card.Operations))
-            throw new InvalidOperationException("Empty-pile conditions cannot require cards from the empty pile.");
+        if (!CardEffectRules.HasValidLivingOstyOrder(card.Operations))
+            throw new InvalidOperationException("同一次结算不能在杀死奥斯提之后令其攻击或治疗。");
         if (!CardEffectRules.HasValidPlayerSelectedExhaustCounts(card.Operations))
             throw new InvalidOperationException("必须选择消耗的效果只能选择1张牌；多张牌必须使用“至多”效果。");
         if (!allowRandomizedNumericValues && !CardEffectRules.HasValidHighCostThresholds(card.Operations))
@@ -541,35 +564,22 @@ public static class CardTemplateValidator
         if (card.Operations.Any(operation => operation.Template == "R:PutThisOnDraw")
             && card.Type == GeneratedCardType.Power)
             throw new InvalidOperationException("将这张牌放置于抽牌堆顶部不能用于能力牌。");
-        if (card.Operations.Any(operation => operation.Template is "R:PutThisOnDraw" or "R:ReturnThisToHand")
-            && card.Operations.Any(CardEffectRules.IsRestrictedEffect))
-            throw new InvalidOperationException("打出后移动本牌的效果不能绕过战斗外限制效果的消耗约束。");
         if (!CardEffectRules.HasValidReturnThisToHandCost(card.Cost, card.StarCost, card.HasStarCostX,
                 card.Operations))
             throw new InvalidOperationException("将这张牌放回手牌必须用于折合费用大于0的牌。");
         if (card.Type != GeneratedCardType.Power
-            && card.Operations.Any(CardEffectRules.IsRestrictedEffect)
+            && exclusions.Policies.ForcesExhaust(card.Operations)
             && !card.Tags.Contains(CardTag.Exhaust))
-            throw new InvalidOperationException("限制效果只能用于能力牌，或用于具有消耗的非能力牌。");
+            throw new InvalidOperationException("当前规则要求此牌具有消耗。");
         if (!LongDurationStatusVariant.HasValidOwners(card.Operations))
             throw new InvalidOperationException("99-stack enemy statuses cannot follow repeated triggers.");
-        if (!CardEffectRules.HasNoRepeatedTriggeredRestrictedEffects(card.Operations))
-            throw new InvalidOperationException("会影响战斗外状态的限制效果不能由可重复触发条件反复结算。");
-        if (!CardEffectRules.HasNoRepeatedTriggeredCombatDamageGrowth(card.Operations))
-            throw new InvalidOperationException("本场战斗提高此牌伤害的效果不能由可重复触发条件反复结算。");
-        if (!CardEffectRules.HasNoRepeatedTriggeredNextTurnAttackDouble(card.Operations))
-            throw new InvalidOperationException("下个回合攻击伤害翻倍不能由可重复触发条件反复结算。");
         if (!CardEffectRules.HasNoFatalDoubleVulnerablePayoff(card.Operations))
             throw new InvalidOperationException("斩杀时不能将已被击杀目标的易伤翻倍。");
         if (!CardEffectRules.HasNoFatalSelectedEnemyPayoffs(card.Operations))
             throw new InvalidOperationException("斩杀时不能连接仍需选择已被击杀敌人的后续效果。");
-        if (!CardEffectRules.HasNoTurnEndDrawOrResourcePayoffs(card.Operations))
-            throw new InvalidOperationException("回合结束时不能抽牌、获得能量或获得蓝星。");
         if (!CardEffectRules.HasNoTurnEndChoiceOrAutoplayPayoffs(card.Operations))
             throw new InvalidOperationException("回合结束触发器不能连接选牌或可能再次打开选择的自动打出效果。");
-        if (!CardEffectRules.HasNoNegativeSelfExhaustPayoffs(card.Operations))
-            throw new InvalidOperationException("“这张牌被消耗时”后面不能接负面效果。");
-        if (!CardEffectRules.HasValidTriggerPayoffs(card.Operations, allowRandomizedNumericValues))
+        if (!CardEffectRules.HasExecutableTriggerPayoffs(card.Operations, allowRandomizedNumericValues))
             throw new InvalidOperationException("Trigger and payload require incompatible lifecycle or target contexts.");
         if (!CardEffectRules.HasNoInvalidTriggeredStateEffects(card.Operations))
             throw new InvalidOperationException("由卡牌状态钩子执行的效果不能嵌套在其他条件或重复触发条件之后。");
@@ -585,7 +595,7 @@ public static class CardTemplateValidator
             if (shouldBeAttack != (card.Type == GeneratedCardType.Attack))
                 throw new InvalidOperationException("非能力牌必须按是否含直接敌方伤害 operation 分类为攻击或技能。");
         }
-        if (!card.UnifiedChaos && card.Character == GeneratedCharacter.Ironclad && card.Cost == -1
+        if (On("Flow", 3) && !card.UnifiedChaos && card.Character == GeneratedCharacter.Ironclad && card.Cost == -1
             && card.Target != TargetMode.Other && !SpecialXCardConverter.IsSpecial(card))
             throw new InvalidOperationException("战士样本中的 X 费牌不选择单个敌人目标。");
         var xRequirements = card.Operations.Select(CardEffectRules.XRequirement)
@@ -620,10 +630,10 @@ public static class CardTemplateValidator
                 || !paysMatchingX)
                 throw new InvalidOperationException("特殊X数值标记与卡牌支付资源不一致。");
         }
-        if (!card.UnifiedChaos && card.Character != GeneratedCharacter.Regent && (card.StarCost >= 0 || card.HasStarCostX))
+        if (!card.UnifiedChaos && exclusions.Style?.SharedResources != true && exclusions != GenerationExclusions.None
+            && card.Character != GeneratedCharacter.Regent && (card.StarCost >= 0 || card.HasStarCostX))
             throw new InvalidOperationException("只有储君牌可以具有蓝星费用。");
-        if ((card.UnifiedChaos || card.Character == GeneratedCharacter.Regent)
-            && (card.StarCost == 0 || card.StarCost < -1 || card.StarCost >= 0 && card.HasStarCostX))
+        if (card.StarCost == 0 || card.StarCost < -1 || card.StarCost >= 0 && card.HasStarCostX)
             throw new InvalidOperationException("蓝星费用必须为无、正整数或X，且不能同时为固定值与X。");
         if (!CardEffectRules.HasValidEnemyTargetAssembly(card.Target, card.Operations))
             throw new InvalidOperationException("非单敌牌的取目标 operation 必须明确指向随机敌人，或明确引用触发事件提供的敌人："
@@ -644,8 +654,6 @@ public static class CardTemplateValidator
             throw new InvalidOperationException("“打出此牌”只能连接匹配的消耗牌堆触发器，且此牌必须在该触发器之前另有正常打出效果。");
         if (!CardEffectRules.HasValidCopyThisCardAssembly(card.Operations))
             throw new InvalidOperationException("将这张牌的复制品加入弃牌堆（包括0费复制品）必须搭配另一项实际正面效果。");
-        if (!CardEffectRules.HasNoRestrictedSelfCopyAssembly(card.Operations))
-            throw new InvalidOperationException("限制型一次性效果不能与生成这张牌自身复制品的效果同时出现。");
         if (!allowRandomizedNumericValues && !CardEffectRules.HasValidRandomCardGenerationCount(card.Operations))
             throw new InvalidOperationException("随机生成牌效果一次最多生成5张牌。");
         if (!CardEffectRules.HasValidAttackCostReductionAssembly(card.Operations))
@@ -723,8 +731,8 @@ public static class CardTemplateValidator
                     || !allowRandomizedNumericValues
                     && OperationRuntimeSpecCompiler.FixedValue(card.Operations[i - 1], "draw") != 1))
                 throw new InvalidOperationException("“如果抽到的是技能牌”必须紧跟一条未嵌套的“抽1张牌”effect。 ");
-            if (!allowRandomizedNumericValues && card.Operations[i].Template == "N:Draw"
-                && OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "draw") > 4)
+            if (exclusions != GenerationExclusions.None && !allowRandomizedNumericValues && card.Operations[i].Template == "N:Draw"
+                && OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "draw") > Param("SampleCaps"))
                 throw new InvalidOperationException("普通抽牌 operation 的基础抽牌数不能超过4。 ");
             var primaryValue = OperationRuntimeSpecCompiler.PrimaryFixedValue(card.Operations[i]);
             if (!allowRandomizedNumericValues
@@ -732,21 +740,21 @@ public static class CardTemplateValidator
                 && OrbSlotCatalog.ResolveOutput(card.Operations[i].OrbOutputId, card.Operations[i].Template) is { } outputOrb)
             {
                 var effectiveOrbCost = card.Cost < 0 ? 1 : Math.Max(0, card.Cost);
-                if (card.HasStarCostX) effectiveOrbCost += 2;
+                if (card.HasStarCostX) effectiveOrbCost += Param("StarBudget");
                 else effectiveOrbCost += CardEffectRules.StarCostEnergyEquivalent(card.StarCost);
                 var perEnemy = i > 0 && card.Operations[i - 1].Template == "D:ForEachEnemy";
                 var maximum = OrbSlotCatalog.MaximumDirectChannelCount(outputOrb, effectiveOrbCost, perEnemy);
-                if (channelCount > maximum)
+                if (exclusions != GenerationExclusions.None && channelCount > maximum)
                     throw new InvalidOperationException(
                         $"{outputOrb.ChineseName}充能球在当前费用与触发频率下最多生成{maximum}个。 ");
             }
-            if (!allowRandomizedNumericValues && card.Operations[i].Template == "D:LoseOrbSlots"
-                && OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "amount") > 2)
+            if (exclusions != GenerationExclusions.None && !allowRandomizedNumericValues && card.Operations[i].Template == "D:LoseOrbSlots"
+                && OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "amount") > Param("OrbCaps", 2))
                 throw new InvalidOperationException("单次失去的充能球栏位不能超过2个。 ");
-            if (!allowRandomizedNumericValues
+            if (exclusions != GenerationExclusions.None && !allowRandomizedNumericValues
                 && (card.Operations[i].Template is "N:AllD" or "N:RandomD" or "N:RandomPoison")
-                && (OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "hits") is > 5
-                    || OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "repeat_count") is > 5))
+                && (OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "hits") > Param("SampleCaps", 4)
+                    || OperationRuntimeSpecCompiler.FixedValue(card.Operations[i], "repeat_count") > Param("SampleCaps", 4)))
                 throw new InvalidOperationException("多段伤害或多次中毒 operation 的基础重复次数不能超过5。 ");
             if (card.Operations[i].Template == "N:RetaliateDamage"
                 && (!card.Operations[i].Parameters.TryGetValue("triggerIndex", out var retaliationTrigger)
@@ -773,9 +781,8 @@ public static class CardTemplateValidator
                 && !card.Operations.Take(i).Any(CardEffectRules.IsEnemyDamage))
                 throw new InvalidOperationException("牌自身或同名效果的伤害成长必须依附于先前的直接伤害 effect。");
             if (card.Operations[i].Template == "D:IncreaseThisCardBlockRun"
-                && (!card.Operations.Take(i).Any(operation => operation.Template == "N:B")
-                    || card.Type != GeneratedCardType.Power && !card.Tags.Contains(CardTag.Exhaust)))
-                throw new InvalidOperationException("永久格挡成长必须依附于先前的格挡 effect，且技能牌必须具有消耗。");
+                && !card.Operations.Take(i).Any(operation => operation.Template == "N:B"))
+                throw new InvalidOperationException("永久格挡成长必须依附于先前的格挡效果。");
             if (CardEffectRules.TriggerNeedsLinkedEffect(card.Operations[i]) &&
                 !card.Operations.Skip(i + 1).Any(operation =>
                     operation.Parameters.TryGetValue("triggerIndex", out var triggerIndex) && triggerIndex == i))
@@ -785,12 +792,12 @@ public static class CardTemplateValidator
             if (CardEffectRules.IsFatalCondition(card.Operations[i]) && !card.Operations.Take(i).Any(CardEffectRules.IsEnemyDamage))
                 throw new InvalidOperationException("斩杀条件前必须已有直接敌方伤害 operation。");
         }
-        if (!IsAllowedCost(card.Character, card.Type, card.Cost, card.UnifiedChaos,
+        if (exclusions != GenerationExclusions.None && !IsAllowedCost(card.Character, card.Type, card.Cost, card.UnifiedChaos,
                 SpecialXCardConverter.IsSpecial(card)))
             throw new InvalidOperationException("费用不属于战士样本分布支持集。");
         if (card.Name is not null && (string.IsNullOrWhiteSpace(card.Name.Chinese) || string.IsNullOrWhiteSpace(card.Name.English)))
             throw new InvalidOperationException("生成卡必须有完整的中英文名称。");
-        if (card.Tags.Contains(CardTag.Strike)
+        if (exclusions != GenerationExclusions.None && card.Tags.Contains(CardTag.Strike)
             && !ComponentAssemblyGenerator.StrikeTagAllowed(card.Type, card.Character, card.UnifiedChaos))
             throw new InvalidOperationException("只有战士或究极混沌可以生成非攻击牌的特殊打击。");
         if (card.Name is not null
@@ -834,15 +841,15 @@ public static class CardTemplateValidator
                 && !card.UnifiedChaos
                 && card.Character is GeneratedCharacter.Ironclad or GeneratedCharacter.Defect)
                 throw new InvalidOperationException("该角色不能通过升级获得保留。");
-            if (addedKeywords.Contains(CardTag.Retain)
+            if (exclusions != GenerationExclusions.None && addedKeywords.Contains(CardTag.Retain)
                 && CardKeywordTuning.RetainWeightPercent(card.Cost, card.StarCost, card.HasStarCostX) == 0)
                 throw new InvalidOperationException("折合0费的卡不能通过升级获得保留。 ");
             if (removedKeywords.Contains(CardTag.Exhaust)
                 && !card.Tags.Contains(CardTag.Exhaust))
                 throw new InvalidOperationException("去除消耗升级只能用于原本带消耗的牌。");
             if (removedKeywords.Contains(CardTag.Exhaust)
-                && card.Operations.Any(CardEffectRules.IsRestrictedEffect))
-                throw new InvalidOperationException("限制效果不能通过升级去除消耗。");
+                && exclusions.Policies.ForcesExhaust(card.Operations))
+                throw new InvalidOperationException("当前规则不允许通过升级去除消耗。");
             if (removedKeywords.Contains(CardTag.Ethereal)
                 && !card.Tags.Contains(CardTag.Ethereal))
                 throw new InvalidOperationException("去除虚无升级只能用于原本带虚无的牌。");
@@ -932,20 +939,13 @@ public static class CardTemplateValidator
     private static bool IsAllowedCost(GeneratedCharacter character, GeneratedCardType type, int cost,
         bool unifiedChaos, bool specialX)
     {
-        if (unifiedChaos) return cost is >= -1 and <= 9;
-        var maximum = character switch
-        {
-            GeneratedCharacter.Defect => 5,
-            GeneratedCharacter.Necrobinder => 9,
-            GeneratedCharacter.Regent => 4,
-            GeneratedCharacter.Colorless => 3,
-            _ => 3
-        };
+        var maximum = Param("CostMax", unifiedChaos ? 7 : (int)character);
+        if (unifiedChaos) return cost >= -1 && cost <= maximum;
         // Native Ironclad/Silent pools do not contain ordinary X-cost Powers. A special-X card is different:
         // it starts as a legal fixed-cost Power and the shared runtime records its paid X in ChaosCompositePower.
         var minimum = type == GeneratedCardType.Power
             && character is GeneratedCharacter.Ironclad or GeneratedCharacter.Silent
-            && !specialX ? 1 : -1;
+            && On("ShellRules", 2) && !specialX ? 1 : -1;
         return cost >= minimum && cost <= maximum;
     }
 
@@ -3378,6 +3378,97 @@ public static class GeneratorSelfTest
             || !CardEffectRules.HasValidDrawToFullHandAssembly([drawToFullHand])
             || !CardEffectRules.WouldConflictWithDrawToFullHand([ordinaryDraw], drawToFullHandAtom))
             throw new InvalidOperationException("抽满手牌必须整卡单例，且不能与任何其他抽牌效果共存。");
+        var delayedDraw = ordinaryDraw with { Template = "N:NextTurnDraw" };
+        var gainHp = ordinaryDraw with { Template = "I:GainMaxHp" };
+        // Exercise the same policy plan as generation without changing any global API defaults.
+        var bands = GenerationPolicies.Default.Numeric!;
+        var nativeStyle = GenerationStyle.For(false);
+        var sharedStyle = GenerationStyle.For(true);
+        if (bands.Percent(4_999, 100) != 100 || bands.Percent(5_000, 0) != 100
+            || bands.Percent(8_999, 200) != 300 || bands.Percent(9_000, 200) != 500
+            || nativeStyle.SharedShell || nativeStyle.SharedNames || nativeStyle.StrengthPercent != 100
+            || !sharedStyle.SharedShell || !sharedStyle.SharedNames || sharedStyle.StrengthPercent != 120)
+            throw new InvalidOperationException("Built-in generation profiles or numeric band boundaries changed.");
+        var priceProbe = ordinaryDraw with { LocalizationId = "test/price" };
+        var drawPrice = EffectBalanceModel.EstimatedEffectValue(priceProbe);
+        var drawContribution = EffectBalanceModel.EstimatedCardLevelRewardValueForAudit(priceProbe, 0, [priceProbe]);
+        var tuning = new GenerationPolicies([
+            new(PolicyKind.EffectPrice, [200], Effect: GenerationEffect.Draw),
+            new(PolicyKind.OstySupport, [2]),
+            new(PolicyKind.CardBudget, [700, 1100, 80, 115], Rarity: GeneratedRarity.Common)
+        ], [new("test/price", [], Valuation: 150)], GeneratedCharacter.Ironclad);
+        using (new GenerationPolicies.Scope(tuning))
+        {
+            if (drawPrice <= 0 || drawContribution <= 0
+                || EffectBalanceModel.EstimatedEffectValue(ordinaryDraw) != drawPrice * 2
+                || EffectBalanceModel.EstimatedEffectValue(priceProbe) != drawPrice * 1.5d
+                || EffectBalanceModel.EstimatedCardLevelRewardValueForAudit(priceProbe, 0, [priceProbe])
+                    != drawContribution * 1.5d
+                || ComponentAssemblyGenerator.CalibratedWholeCardCenter(GeneratedRarity.Common, 1) != 1100
+                || tuning.SupportGap(PolicyKind.OstySupport, 3, 1) != 1
+                || tuning.SupportGap(PolicyKind.SlySupport, 3, 0) != 0)
+                throw new InvalidOperationException("Preset valuation, component precedence or support ratios failed.");
+        }
+        if (EffectBalanceModel.EstimatedEffectValue(priceProbe) != drawPrice
+            || NativeComponentFrequencyTracker.AdjustFeedback(60, 0, 400) != 100
+            || NativeComponentFrequencyTracker.AdjustFeedback(1, 50, 400) != 51
+            || NativeComponentFrequencyTracker.AdjustFeedback(60, 100, 400) != 60
+            || NativeComponentFrequencyTracker.AdjustFeedback(400, 150, 400) != 400)
+            throw new InvalidOperationException("Valuation scope or frequency feedback bounds failed.");
+        var repeatAndExhaust = new GenerationPolicies([
+            new(PolicyKind.FieldLimit, [3]),
+            new(PolicyKind.EffectLimit, [1], Effect: GenerationEffect.Draw),
+            new(PolicyKind.ForceExhaust, [], Effect: GenerationEffect.Draw),
+            new(PolicyKind.ForceExhaust, [], Effect: GenerationEffect.GainMaxHp, Enabled: false),
+            new(PolicyKind.LineLimit, [2], Pool: GeneratedCharacter.Silent, Rarity: GeneratedRarity.Common)
+        ], [new("missing/package/entry", [new("amount", Base: 5)])], GeneratedCharacter.Ironclad);
+        if (!repeatAndExhaust.AllowsRepeats(repeatedFieldProbe)
+            || GenerationPolicies.Default.AllowsRepeats(repeatedFieldProbe)
+            || !repeatAndExhaust.BlocksRepeat([ordinaryDraw], drawToFullHandAtom)
+            || repeatAndExhaust.AllowsRepeats([delayedDraw, ordinaryDraw])
+            || !repeatAndExhaust.ForcesExhaust([ordinaryDraw]) || repeatAndExhaust.ForcesExhaust([gainHp])
+            || !GenerationPolicies.Default.ForcesExhaust([gainHp])
+            || repeatAndExhaust.Get(PolicyKind.LineLimit, GeneratedRarity.Common) is not null
+            || !ReferenceEquals(drawToFullHandAtom, repeatAndExhaust.Prepare(drawToFullHandAtom)))
+            throw new InvalidOperationException("Generation policy scope or default isolation failed.");
+        var originalDrawRule = GenerationRuleSet.Original.Exclusions.Single(r => r.OriginalId == "fill-hand-draw");
+        EffectExclusion[] edits =
+        [
+            originalDrawRule with { Right = GenerationEffect.ImmediateDraw },
+            new(GenerationEffect.GainMaxHp, GenerationEffect.Draw, GeneratedCharacter.Ironclad)
+        ];
+        var warriorRules = GenerationExclusions.ForPool(edits, GeneratedCharacter.Ironclad);
+        var otherRules = GenerationExclusions.ForPool(edits, GeneratedCharacter.Silent);
+        void CheckPair(GenerationExclusions rules, GeneratorOperation a, GeneratorOperation b, bool allowed)
+        {
+            if (rules.Allows([a, b]) != allowed || rules.Allows([b, a]) != allowed
+                || rules.Conflicts([a], drawToFullHandAtom with { Template = b.Template }) == allowed
+                || rules.Conflicts([b], drawToFullHandAtom with { Template = a.Template }) == allowed)
+                throw new InvalidOperationException($"Inconsistent exclusion for {a.Template} and {b.Template}.");
+        }
+        CheckPair(GenerationExclusions.Default, drawToFullHand, delayedDraw, false);
+        CheckPair(warriorRules, drawToFullHand, delayedDraw, true);
+        CheckPair(warriorRules, drawToFullHand, ordinaryDraw, false);
+        CheckPair(warriorRules, gainHp, ordinaryDraw, false);
+        CheckPair(otherRules, gainHp, ordinaryDraw, true);
+        CheckPair(GenerationExclusions.ForPool([originalDrawRule with { Enabled = false }],
+            GeneratedCharacter.Colorless), drawToFullHand, ordinaryDraw, true);
+        var palette = CardTinkeringApi.GetComponentPrototypes().Select(entry => entry.Operation).ToArray();
+        foreach (var rule in GenerationRuleSet.Original.Exclusions)
+        {
+            GeneratorOperation Example(GenerationEffect effect) =>
+                palette.FirstOrDefault(op => EffectExclusion.Matches(effect, op))
+                ?? throw new InvalidOperationException($"No catalog example for {effect}.");
+            var left = Example(rule.Left);
+            var right = Example(rule.Right);
+            if (rule.Relation is ExclusionRelation.Triggered or ExclusionRelation.TriggerChain)
+                right = right with { Parameters = new Dictionary<string, int> { ["triggerIndex"] = 0 } };
+            var pair = new[] { left, right };
+            var disabled = GenerationExclusions.ForPool([rule with { Enabled = false }], GeneratedCharacter.Ironclad);
+            if (rule.Allows(pair) || rule.IsSymmetric && rule.Allows([right, left])
+                || !disabled.Allows(pair) || !disabled.AllowsShape(pair, GeneratedCardType.Skill))
+                throw new InvalidOperationException($"Invalid pair policy for {rule.OriginalId}.");
+        }
         var retainHandAtom = new ComponentAtom("A:ruleRetainHand", OperationScope.AbilityRule,
             "在你的回合结束时，不再丢弃你的手牌。", false, CardReferenceRequirement.None);
         var kingsSwordHitsAllAtom = new ComponentAtom("R:KingsSwordHitsAllEnemies", OperationScope.AbilityRule,

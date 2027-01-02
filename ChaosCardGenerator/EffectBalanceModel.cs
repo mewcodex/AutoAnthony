@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -12,12 +14,12 @@ internal static class CopyThisCardValuation
     // Anger is the clean anchor: 6 Damage plus an ordinary copy becomes 960 value, a plausible 1.28x native
     // upper-tail Common. Keeping the price proportional prevents a fixed copy cost from overcharging weak payloads
     // or undercharging high-rarity engines.
-    internal const int FreeReusableRewardValue = 600;
-    internal const double OrdinaryCopyPayloadMultiplier = 0.60d;
+    internal static int FreeReusableRewardValue => Param("CopyPrice");
+    internal static double OrdinaryCopyPayloadMultiplier => Factor("CopyFactors");
     // Used only when a component must be inspected without a complete card context. The production scorer uses
     // the blended envelope below and does not add this representative value as an independent reward.
-    internal const int ZeroCostCopyRepresentativeValue = 1_500;
-    internal const double ZeroCostEnvelopeWeight = 0.50d;
+    internal static int ZeroCostCopyRepresentativeValue => Param("CopyPrice", 1);
+    internal static double ZeroCostEnvelopeWeight => Factor("CopyFactors", 1);
 
     internal static int RepresentativeAtomicValue(ComponentAtom atom) =>
         atom.Template == "D:CreateZeroCostCopyInDiscard"
@@ -37,109 +39,109 @@ internal static class EffectBalanceModel
 {
     // v113 Speedster: 2 Energy Uncommon, 3 damage to all enemies per non-opening-hand draw.
     // Preserve its former shell value after the native 2 -> 3 buff without discounting generic damage.
-    private const double MidTurnDrawFrequency = 3.2d;
+    private static double MidTurnDrawFrequency => Factor("Frequencies");
     private const double MidTurnDrawLifetimeCap = 20d / 3d;
     // My Shinies: 200 carried Gold gives ten one-damage hits (including multi-hit adaptability).
     // My Shinies, 1-Energy rare: 2 damage plus six expected extra hits at 25 gold per hit.
-    private const double ExpectedCarriedGold = 150d;
+    private static double ExpectedCarriedGold => Param("ContextEstimate");
     private static readonly Regex Number = new(@"\d+", RegexOptions.Compiled);
     // Fatal normally succeeds only on the finishing hit of one combat. Treat it as a rarer one-shot gate than
     // poison/vulnerable checks so its linked payoff receives a visibly larger budget without changing occurrence.
-    internal const double FatalTriggerFrequency = 0.18d;
+    internal static double FatalTriggerFrequency => Factor("Frequencies", 1);
     // Stratagem is the sole native anchor. In actual fights the Power is often drawn after part of the first deck
     // cycle and combat/deck growth suppress later reshuffles, so one resolution per roughly four active turns is
     // more representative than estimating cadence from starting deck size alone.
-    internal const double DrawPileShuffleTriggerFrequency = 0.25d;
+    internal static double DrawPileShuffleTriggerFrequency => Factor("Frequencies", 2);
     // Radiate counts individual Stars gained, not gain events. Three Stars is a conservative setup turn
     // (Venerate/Shining Strike already give two). Its native 3 all-enemy Damage then values at 1,705,
     // within twice the zero-cost Uncommon center of 1,000. The former 1.5 estimate systematically funded
     // oversized per-hit payoffs. Share this estimate with both generic count prefixes and legacy hit modifiers.
-    internal const double StarsGainedThisTurnCount = 3d;
+    internal static double StarsGainedThisTurnCount => Param("ContextEstimate", 1);
     // Royalties (30 Gold on a one-Energy Rare Power) and Hand of Greed (20 Gold behind Fatal beside 20 Damage
     // on a two-Energy Rare) bracket the same result around 0.5 Damage-equivalent per Gold.
-    internal const int GoldValuePerPoint = 50;
-    private const int RandomGeneratedCardValue = 450;
-    private const double RandomColorlessPoolValueMultiplier = 1.9d;
-    private const int RandomPowerCardValue = 1_120;
-    internal const int RandomZeroCostCardValue = 1_500;
-    internal const int DiscardToHandValue = 1_000;
-    internal const int NextSkillCostsZeroValue = 900;
+    internal static int GoldValuePerPoint => Param("Resources");
+    private static int RandomGeneratedCardValue => Param("RandomGeneration");
+    private static double RandomColorlessPoolValueMultiplier => Factor("CopyFactors", 2);
+    private static int RandomPowerCardValue => Param("RandomGeneration", 1);
+    internal static int RandomZeroCostCardValue => Param("RandomGeneration", 2);
+    internal static int DiscardToHandValue => Param("RandomGeneration", 3);
+    internal static int NextSkillCostsZeroValue => Param("RandomGeneration", 4);
     // Autoplay values are deliberately separated by source and lifecycle. Native residual anchors are Havoc
     // (known top card, then Exhaust), Cascade (known top cards, retained normally), Uproar (random Attack from the
     // draw pile), Stampede (random Attack already in hand) and Mayhem (blind recurring top-card play).
-    internal const int TopDrawCardAndExhaustValue = 1_250;
-    internal const int TopDrawCardValue = 1_400;
+    internal static int TopDrawCardAndExhaustValue => Param("Autoplay");
+    internal static int TopDrawCardValue => Param("Autoplay", 1);
     // Uproar is the clean shell: a two-Energy Common center is 2,580, while its 6x2 Damage package is 1,300.
     // The remaining ~1,280 belongs to fetching and freely playing one random Attack from the draw pile.
-    internal const int RandomDrawAttackAutoplayValue = 1_250;
+    internal static int RandomDrawAttackAutoplayValue => Param("Autoplay", 2);
     // A random Attack already in hand supplies a free play but no draw; retain the explicit 1.5-Energy valuation.
-    internal const int RandomHandAttackAutoplayValue = 975;
-    internal const int RecurringBlindTopDrawCardValue = 710;
-    internal const int ShivValuePerCard = 540;
+    internal static int RandomHandAttackAutoplayValue => Param("Autoplay", 3);
+    internal static int RecurringBlindTopDrawCardValue => Param("Autoplay", 4);
+    internal static int ShivValuePerCard => Param("Resources", 4);
     // Native delayed-payoff cards put one turn of delay near 70-75% of an immediate payoff. Use the shared 0.72
     // center for damage, Block, Draw and resource refunds. Later promised turns receive the same time discount
     // again instead of the old flat N * 0.50 treatment.
-    internal const double NextTurnValueMultiplier = 0.72d;
-    internal const int OrdinaryEnergyValuePerPoint = 650;
-    internal const int SkillsCostZeroRuleValue = 10_500;
+    internal static double NextTurnValueMultiplier => Factor("CopyFactors", 3);
+    internal static int OrdinaryEnergyValuePerPoint => Param("Resources", 1);
+    internal static int SkillsCostZeroRuleValue => Param("PowerPrice");
     // Corruption is Ancient. Normalize its former 650-point repeated Skill-exhaust payment to the Common anchor;
     // the shared Ancient 2x linear-cost multiplier restores the native price.
-    internal const int ReferencedSkillExhaustValuePerCard = 325;
+    internal static int ReferencedSkillExhaustValuePerCard => Param("ExhaustPrice");
     // Gold Axe is itself a one-Energy Rare with no other text. Keep the complete dynamic-damage rule at the
     // one-Energy Rare center instead of estimating an arbitrary number of cards played this combat.
-    internal const int GoldAxeDynamicDamageValue = 1_900;
+    internal static int GoldAxeDynamicDamageValue => Param("PowerPrice", 2);
     // Bullet Time is the only native source: a three-Energy Rare plus the 1.36x no-draw payment. The rule must
     // therefore buy the complete 3-Energy Rare envelope after that payment (1,900 * 3.40 * 1.36 ~= 8,786).
     // Rounding to 8,800 keeps the native card centered and prevents the rule from fitting on cheap filler cards.
-    internal const int FreeHandThisTurnValue = 8_800;
+    internal static int FreeHandThisTurnValue => Param("PowerPrice", 1);
     // A player-selected mandatory Hand Exhaust is worth 350. Status-only Exhaust has less targeting flexibility,
     // so value each removed Status slightly lower. Flak Cannon is intentionally a strong native 2-Energy Rare:
     // 2.6 * (300 Status utility + 720 random 8-Damage) = 2,652, about 114.2% of its 2,322 rarity/cost center,
     // without introducing a whole-card exception.
-    internal const int StatusExhaustValuePerCard = 300;
-    internal const double ExhaustedStatusTriggerFrequency = 2.6d;
-    private const int NecrobinderEnergyValuePerPoint = 658;
+    internal static int StatusExhaustValuePerCard => Param("ExhaustPrice", 1);
+    internal static double ExhaustedStatusTriggerFrequency => Factor("Frequencies", 3);
+    private static int NecrobinderEnergyValuePerPoint => Param("Resources", 2);
     // Stars are a secondary resource and require a Star-paying card before they become useful. Keep them slightly
     // cheaper than the previous 260-point estimate so generated Star gains receive modestly larger printed values;
     // high unconditional amounts remain controlled by the independent soft cap.
-    internal const int StarValuePerPoint = 240;
+    internal static int StarValuePerPoint => Param("Resources", 3);
     // A single linear price must cover both cheap setup and large one-shot Summon cards. The native anchors center
     // close to 180: Bodyguard is deliberately efficient at 120 per point, while Afterlife/Reanimate pay Exhaust
     // and sit above the center. The previous 239 accidentally used the one-Energy Rare envelope itself as the
     // anchor, making ordinary Basic/Common Summon rolls much smaller than the native pool.
-    private const int SummonValuePerPoint = 180;
-    private const int VigorValuePerPoint = 180;
-    private const int VulnerableValuePerTurn = 550;
-    private const int DoubleVulnerableValue = 750;
-    private const int WeakValuePerTurn = 470;
-    private const int OrbSlotValuePerSlot = 650;
+    private static int SummonValuePerPoint => Param("Stats");
+    private static int VigorValuePerPoint => Param("Stats", 1);
+    private static int VulnerableValuePerTurn => Param("Stats", 2);
+    private static int DoubleVulnerableValue => Param("Stats", 3);
+    private static int WeakValuePerTurn => Param("Stats", 4);
+    private static int OrbSlotValuePerSlot => Param("Stats", 5);
     // Loop is the clean native anchor: its one-Energy Uncommon Power triggers the rightmost Orb passive once at
     // each turn start. The shared persistent horizon supplies three expected resolutions, so 467 * 3 = 1,401,
     // effectively the 1,400 center of that shell. Keep the one-shot operation linear; trigger ancestry owns cadence.
-    private const int RightmostOrbPassiveValue = 467;
-    private const int OstyHealValuePerPoint = 180;
+    private static int RightmostOrbPassiveValue => Param("Stats", 6);
+    private static int OstyHealValuePerPoint => Param("Stats", 7);
     // Snap implies about 0.79 of the full Osty hit price after the Retain rider. Rattle implies about 0.84.
     // Use the same rounded availability for explicit gates, implicit Osty effects and their damage modifiers.
-    internal const double OstyAvailability = 0.85d;
-    internal const double ArrowShotsPerTurn = 0.60d;
-    internal const double DiscardShareForArrowTrigger = 0.50d;
+    internal static double OstyAvailability => Factor("Frequencies", 4);
+    internal static double ArrowShotsPerTurn => Factor("Frequencies", 5);
+    internal static double DiscardShareForArrowTrigger => Factor("Frequencies", 6);
     // Kept internal so the offline native-card audit can expose the exact coefficient which participates in the
     // generator-facing valuation.  The audit must never replace this with a peer-card residual coefficient.
     internal const double RollingGrowthQuadraticCoefficient = 0.592831541218638d;
-    private const int SoulInDrawValuePerCard = 810;
-    private const double ExpectedCurrentBlock = 11d;
-    private const double ExpectedOstyCurrentHp = 5d;
-    private const double ExpectedOstyMaxHp = 12d;
-    private const double EnergyXThresholdSuccessChance = 0.15d;
+    private static int SoulInDrawValuePerCard => Param("Resources", 5);
+    private static double ExpectedCurrentBlock => Param("ContextEstimate", 2);
+    private static double ExpectedOstyCurrentHp => Param("ContextEstimate", 3);
+    private static double ExpectedOstyMaxHp => Param("ContextEstimate", 4);
+    private static double EnergyXThresholdSuccessChance => Factor("Frequencies", 7);
     // Recurring draw has extra engine value beyond its nominal draw count. Keep generation and valuation as exact
     // reciprocals of the same shared factors so changing the estimate cannot silently move generated card budgets.
     // Native Tyranny places the persistent premium near 1.18; one-turn repeatable draw retains the prior 1.22.
-    private const double PersistentTriggeredDrawValueMultiplier = 1.18d;
-    private const double TemporaryTriggeredDrawValueMultiplier = 1.22d;
+    private static double PersistentTriggeredDrawValueMultiplier => Factor("TriggeredDraw");
+    private static double TemporaryTriggeredDrawValueMultiplier => Factor("TriggeredDraw", 1);
     // Thrash is the native anchor. Its one-card transfer contributes about 650 points after the intrinsic 4x2
     // Damage packet and random-Exhaust payment are removed. Keep this as a per-consumed-Attack value so future
     // structured variants with a larger count cannot retain the one-card price.
-    private const int ExhaustedAttackDamageTransferValuePerCard = 650;
+    private static int ExhaustedAttackDamageTransferValuePerCard => Param("ExhaustPrice", 2);
 
     /// <summary>
     /// Occurrence prior for trigger/condition families only. Scalable numeric rewards are priced after their
@@ -154,7 +156,13 @@ internal static class EffectBalanceModel
     }
 
     /// <summary>Estimated printed value in hundredths of one ordinary damage point.</summary>
-    internal static int EstimatedEffectValue(ComponentAtom atom)
+    internal static int EstimatedEffectValue(ComponentAtom atom) =>
+        Priced(RawValue(atom), GenerationPolicies.Current.PriceFactor(atom));
+
+    private static int Priced(int value, double factor) => factor == 1d ? value :
+        (int)Math.Clamp(Math.Round(value * factor, MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);
+
+    private static int RawValue(ComponentAtom atom)
     {
         var spec = OperationRuntimeSpecCompiler.GetOrCompile(atom);
         if (FoolComponentDefinitions.TryEstimate(atom.Template, spec, out var foolValue)) return foolValue;
@@ -181,16 +189,16 @@ internal static class EffectBalanceModel
         // cheap keyword edit. RelativeCardRewardValue applies the same whole-card rule to every other payload;
         // expensive reusable effects therefore suppress RemoveExhaust upgrades without a component-specific path.
         if (CardEffectRules.IsDoubleTargetVulnerable(atom)) return DoubleVulnerableValue;
-        if (atom.Template == "N:StrengthPerTargetVulnerable") return 2_400;
+        if (atom.Template == "N:StrengthPerTargetVulnerable") return Param("SpecialCombat");
         if (CardEffectRules.IsCopyThisCardToDiscard(atom))
             return CopyThisCardValuation.RepresentativeAtomicValue(atom);
-        if (CardEffectRules.IsExhaustAllHand(atom)) return 1_500;
-        if (CardEffectRules.IsEnemyStrengthGain(atom)) return 900;
+        if (CardEffectRules.IsExhaustAllHand(atom)) return Param("SpecialCombat", 1);
+        if (CardEffectRules.IsEnemyStrengthGain(atom)) return Param("SpecialCombat", 2);
         if (atom.Template == "I:PlayTopCardAndExhaust") return TopDrawCardAndExhaustValue;
         // Guards transforms any number of hand cards into a chosen derivative. The open-ended count and the
         // ability to replace liabilities or spent cards make it a full high-value effect rather than a generic
         // proxy rider.
-        if (atom.Template == "I:ProxyAtomic_Guards") return 3_200;
+        if (atom.Template == "I:ProxyAtomic_Guards") return Param("SpecialCombat", 3);
         // Corruption's persistent rule makes every Skill cost 0. At the shared three-active-turn valuation horizon,
         // merely gaining five Energy at each turn start is worth 5 * 650 * 3 = 9,750. Free Skills are more flexible,
         // can exceed five Energy in a developed hand, and retain unspent-card sequencing value, so this rule must
@@ -259,60 +267,60 @@ internal static class EffectBalanceModel
         // Dynamic-stat cards have no printed scalar to discover, so the generic no-number fallback valued them at
         // only 1 damage. These anchors reflect an ordinary live state (roughly 12-15 Block/Poison/Doom) and reserve
         // one real card-sized payoff without imposing any runtime cap on the dynamic result.
-        if (atom.Template == "N:BlockEqualAllPoison") return 1_800;
+        if (atom.Template == "N:BlockEqualAllPoison") return Param("SpecialCombat", 4);
         // Expect a Fight discounts the current hand's Attacks until played. Value roughly two partially usable
         // one-Energy discounts; it does not become a persistent combat-wide cost rule.
         // Expect a Fight leaves about 2,960 value after its 15 Block in the native 3-Energy shell.
         // A full hand-wide until-played discount is worth several future payments, not one Energy.
-        if (atom.Template == "N:ReduceHandAttackCostUntilPlayed") return first * 2_800;
-        if (atom.Template == "CL:GainNextTurnBlockEqualCurrent") return 1_400;
-        if (atom.Template == "NCR:DoomScaledDamage") return 2_050;
+        if (atom.Template == "N:ReduceHandAttackCostUntilPlayed") return first * Param("SpecialCombat", 5);
+        if (atom.Template == "CL:GainNextTurnBlockEqualCurrent") return Param("SpecialCombat", 6);
+        if (atom.Template == "NCR:DoomScaledDamage") return Param("SpecialCombat", 7);
         if (atom.Template == "M:value"
-            && spec is { Opcode: "modify_damage", Variant: "current_block" }) return 1_100;
-        if (atom.Template == "I:DoubleBlockThisTurn") return 1_400;
+            && spec is { Opcode: "modify_damage", Variant: "current_block" }) return Param("SpecialCombat", 8);
+        if (atom.Template == "I:DoubleBlockThisTurn") return Param("SpecialCombat", 9);
         // These card-copy/play effects scale with their printed count. Nightmare's delayed copy is worth less per
         // card than an immediate free replay; Cascade's X=1 line is anchored near one full random card play.
         // Nightmare is an exceptional three-Energy Exhaust card, but even against the generator's ordinary Rare
         // envelope its three delayed copies consume almost the whole card. The old 1,700-per-copy estimate left
         // this reusable component at only 54% of that envelope after Exhaust normalization.
-        if (atom.Template == "I:CopySelectedCardNextTurn") return first * 3_000;
+        if (atom.Template == "I:CopySelectedCardNextTurn") return first * Param("CardAccess");
         if (atom.Template == "I:PlayTopXCards") return first * TopDrawCardValue;
         // Returning the card which caused a trigger creates repeat access but not a fresh draw. Keep this shared
         // event-card operation slightly above the generic no-number utility fallback.
-        if (atom.Template == "D:ReturnEventCardToHand") return 950;
+        if (atom.Template == "D:ReturnEventCardToHand") return Param("CardAccess", 1);
         // Re-queuing this card on top of the draw pile is useful repeat access, but costs the next draw and does
         // not create card advantage. Shining Strike places the shared operation just below one ordinary draw.
-        if (atom.Template == "R:PutThisOnDraw") return 580;
+        if (atom.Template == "R:PutThisOnDraw") return Param("CardAccess", 2);
         // Stratagem spends an entire one-Energy Uncommon Power on recurring unrestricted draw-pile tutoring.
         // With the shuffle package valued at at least 1.25 resolutions, 1,000 * 1.25 = 1,250, almost exactly its
         // native Uncommon cohort center (1,275). The old generic 650 fallback made the native package worth 812.5.
-        if (atom.Template == "CL:ChooseDrawCardToHand") return 1_000;
+        if (atom.Template == "CL:ChooseDrawCardToHand") return Param("CardAccess", 3);
         // Foregone Conclusion cross-checks the tutor price from the other direction: two unrestricted tutors one
         // turn later remain most of a one-Energy Rare card. The old 625-per-card estimate left the native card at
         // only 66% of the generator envelope; 950 keeps the delayed discount while reconstructing that envelope.
-        if (atom.Template == "I:ProxyAtomic_ForegoneConclusion") return first * 950;
+        if (atom.Template == "I:ProxyAtomic_ForegoneConclusion") return first * Param("CardAccess", 4);
         // Native whole-card utilities need explicit prices. Falling through to the old no-number 650/Proxy 1250
         // defaults made their generated recombinations consume only a fraction of the card they replace.
-        if (atom.Template == "CL:ProxyAtomic_BeatDown") return 3_400;
-        if (atom.Template == "I:ProxyAtomic_Eidolon") return 3_200;
+        if (atom.Template == "CL:ProxyAtomic_BeatDown") return Param("SpecialTemplates");
+        if (atom.Template == "I:ProxyAtomic_Eidolon") return Param("SpecialTemplates", 1);
         // Legacy schema 1-8 snapshots retain the former atomic proxy and its historical estimate. New cards split
         // Void Form into an independently priced 2.00x EndTurn payment plus this recurring rule. Ethereal remains
         // an ordinary keyword payment; there is intentionally no EndTurn/Ethereal interaction in component value.
-        if (atom.Template == "A:ProxyAtomic_VoidForm") return 2_650;
-        if (atom.Template == "A:VoidFormFirstCardsFree") return first * 7_364;
-        if (atom.Template == "I:ProxyAtomic_Voltaic") return 5_050;
-        if (atom.Template == "I:DiscardHandDrawSame") return 1_400;
-        if (atom.Template == "I:DoubleAttackDamageNextTurn") return 2_800;
+        if (atom.Template == "A:ProxyAtomic_VoidForm") return Param("SpecialTemplates", 2);
+        if (atom.Template == "A:VoidFormFirstCardsFree") return first * Param("SpecialTemplates", 3);
+        if (atom.Template == "I:ProxyAtomic_Voltaic") return Param("SpecialTemplates", 4);
+        if (atom.Template == "I:DiscardHandDrawSame") return Param("CardAccess", 5);
+        if (atom.Template == "I:DoubleAttackDamageNextTurn") return Param("SpecialTemplates", 5);
         // Expose removes two defensive resources before applying its debuff. This no-number utility is positive.
-        if (atom.Template == "T:RemoveBlockAndArtifact") return 400;
+        if (atom.Template == "T:RemoveBlockAndArtifact") return Param("SpecialTemplates", 6);
         // At the ordinary ten-Max-HP Osty state, triple Max HP is approximately 30 Block.
-        if (atom.Template == "NCR:BlockTripleOstyMaxHp") return 3_600;
+        if (atom.Template == "NCR:BlockTripleOstyMaxHp") return Param("SpecialTemplates", 7);
         // This HP-loss line ignores Strength but still chooses a random enemy; retain the targeting discount used
         // by random damage instead of valuing every point as controllable single-target damage.
         if (spec is { Opcode: "lose_hp", Variant: "immediate" } && spec.Target != "self")
-            return (int)Math.Round(first * (spec.Target == "random_enemy" ? 75d : 100d));
+            return (int)Math.Round((double)first * (spec.Target == "random_enemy" ? Param("LoseHp") : Param("LoseHp", 1)));
         if (atom.Template is "CL:MoveSelectedAttackDrawToHand" or "CL:MoveSelectedSkillDrawToHand")
-            return 1_500;
+            return Param("CardAccess", 6);
         // "Up to" is strictly stronger than an otherwise identical mandatory selection because the player can
         // decline when no profitable target exists. Its first slot therefore carries a flexibility premium, while
         // later slots decay: a normal hand rarely contains three equally desirable cards to remove. Mandatory
@@ -321,127 +329,127 @@ internal static class EffectBalanceModel
             return PlayerSelectedExhaustValue(first, sourceZone: "hand", upTo: true);
         if (CardEffectRules.IsPlayerSelectedExhaust(atom))
             return PlayerSelectedExhaustValue(first, spec.SourceZone, upTo: spec.Flags.Contains("up_to"));
-        if (atom.Template == "CL:DrawToFullHand") return 2_200;
-        if (atom.Template == "CL:TransformSelectedHandCards") return first * 450;
-        if (atom.Template == "NCR:AddRandomEtherealCardToHand") return first * 450;
+        if (atom.Template == "CL:DrawToFullHand") return Param("CardAccess", 7);
+        if (atom.Template == "CL:TransformSelectedHandCards") return first * Param("CardAccess", 8);
+        if (atom.Template == "NCR:AddRandomEtherealCardToHand") return first * Param("CardCreation");
         if (atom.Template == "N:NextTurnDraw") return DiscountNextTurnValue(EstimatedDrawValue(first));
         // Healing Osty is combat-local pet sustain, not run-persistent player healing.
         if (atom.Template == "NCR:HealOsty") return first * OstyHealValuePerPoint;
         if (atom.Template == "I:FreeHandThisTurn") return FreeHandThisTurnValue;
         // Sentry Mode creates one fixed two-value derivative every turn. Keep the amount live and reuse the
         // established Sweeping Gaze ~= two Shivs exchange rate (2 * 425) before trigger cadence is applied.
-        if (atom.Template == "NCR:AddSweepingGazeToHand") return first * 850;
+        if (atom.Template == "NCR:AddSweepingGazeToHand") return first * Param("CardCreation", 1);
         // Reaper Form copies the actual unblocked Attack damage into Doom. Eight ordinary event Damage at Doom's
         // 0.8 conversion gives roughly 600 value per trigger; the persistent trigger multiplier prices its life.
-        if (atom.Template == "NCR:ApplyEventDamageAsDoom") return 625;
-        if (atom.Template == "NCR:AllEnemiesLoseEventHp") return 750;
-        if (atom.Template == "NCR:CostDownWhenCreatureDies") return 3_000;
+        if (atom.Template == "NCR:ApplyEventDamageAsDoom") return Param("GrowthPrice");
+        if (atom.Template == "NCR:AllEnemiesLoseEventHp") return Param("GrowthPrice", 1);
+        if (atom.Template == "NCR:CostDownWhenCreatureDies") return Param("GrowthPrice", 2);
         // Infernal Blade is a complete one-Energy Uncommon payoff: the generated Attack replaces this card and
         // can be played for free immediately.  The old generic no-number fallback (650) priced it like a small
         // rider and allowed too much unrelated output beside it.  Keep the randomness discount, but reserve a
         // little more than one ordinary Common card's line budget.
-        if (IsFreeRandomAttackToHand(atom)) return 1_100;
+        if (IsFreeRandomAttackToHand(atom)) return Param("CardCreation", 2);
         // Knife Trap is a complete two-Energy Rare payoff. It replays an unbounded combat-built pile of Shivs,
         // including their enchantments and on-play synergies, so the generic 650-point no-number fallback lets it
         // appear as cheap filler. Price a conservative three-to-four-Shiv turn while retaining its setup cost.
-        if (atom.Template == "I:PlayExhaustedShivsAtTarget") return 2_400;
+        if (atom.Template == "I:PlayExhaustedShivsAtTarget") return Param("CardCreation", 3);
         // Run-persistent growth is paid once but improves every later combat copy of this card. The native anchors
         // (The Scythe +5 damage; Genetic Algorithm +3 Block) place one point far above an immediate point. Block
         // retains the shared 1.2x damage exchange rate.
-        if (atom.Template == "NCR:IncreaseThisCardDamageRun") return first * 600;
-        if (atom.Template == "D:IncreaseThisCardBlockRun") return first * 720;
-        if (atom.Template == "A:whenEnergySpent") return 1_500;
-        if (atom.Template == "A:whenOneStarSpent") return 1_300;
+        if (atom.Template == "NCR:IncreaseThisCardDamageRun") return first * Param("GrowthPrice", 3);
+        if (atom.Template == "D:IncreaseThisCardBlockRun") return first * Param("GrowthPrice", 4);
+        if (atom.Template == "A:whenEnergySpent") return Param("GrowthPrice", 5);
+        if (atom.Template == "A:whenOneStarSpent") return Param("GrowthPrice", 6);
         // Phantom Blades is decomposed into two independently reusable rules. Retain is idempotent, while the
         // first-Shiv rider scales every turn and therefore pays a persistent per-point price.
         // Retain on every Shiv is useful but idempotent and requires future Shiv generation. Keep it below a
         // small immediate card line; the separate occurrence prior prevents it from saturating Silent Powers.
-        if (atom.Template == "A:ruleShivsRetain") return 300;
+        if (atom.Template == "A:ruleShivsRetain") return Param("GrowthPrice", 7);
         // Accuracy affects every Shiv rather than only the first Shiv each turn. Price the printed amount instead
         // of falling through to the flat AbilityRule fallback, which ignored both its amount and repeat potential.
-        if (atom.Template == "A:ruleShivBonusDamage") return first * 450;
+        if (atom.Template == "A:ruleShivBonusDamage") return first * Param("GrowthPrice", 8);
         // Phantom Blades reduced its native bonus from 9 to 8; keep the package near its old valuation.
-        if (atom.Template == "A:ruleFirstShivBonusDamage") return first * 200;
+        if (atom.Template == "A:ruleFirstShivBonusDamage") return first * Param("GrowthPrice", 9);
         // Seeking Edge is a one-Energy Rare Power containing this persistent rule plus Forge 7. The Forge line is
         // worth about 700; pricing the whole native card against the current one-cost Rare Power envelope leaves
         // roughly 1,700 for turning every later 10-damage Sovereign Blade hit into an all-enemy hit. This is above
         // the generic AbilityRule fallback while still accounting for the need to draw and play the Blade itself.
-        if (atom.Template == "R:KingsSwordHitsAllEnemies") return 1_700;
+        if (atom.Template == "R:KingsSwordHitsAllEnemies") return Param("SpecialCosts");
         // Playing the host card is the same payload whether its exhaust-pile trigger fires at turn start or
         // turn end. The trigger cadence is priced separately; do not let the character-prefixed spelling make
         // the otherwise identical replay action ten times cheaper.
-        if (atom.Template is "I:PlayThisCard" or "R:PlayThisCard") return 6_500;
-        if (atom.Template == "D:ReturnZeroCostDiscardToHand") return 1_200;
+        if (atom.Template is "I:PlayThisCard" or "R:PlayThisCard") return Param("CardCreation", 4);
+        if (atom.Template == "D:ReturnZeroCostDiscardToHand") return Param("CardCreation", 5);
         // Pounce supplies the clean native anchor: after fourteen damage, making the next Skill free accounts for
         // roughly 850 value against its native cohort. Round slightly upward because the generated component can
         // be paired with more reliable card-selection engines than Pounce itself.
         if (atom.Template == "I:NextSkillCostsZero") return NextSkillCostsZeroValue;
         // Both markers contain a literal zero rather than a scalable reward amount. Price the utility explicitly
         // in the production model so editor consumers never need to patch this private method at runtime.
-        if (atom.Template == "NCR:NextVoidCostsZero") return 650;
-        if (atom.Template == "D:SetThisCardCostZero") return 700;
+        if (atom.Template == "NCR:NextVoidCostsZero") return Param("SpecialCosts", 1);
+        if (atom.Template == "D:SetThisCardCostZero") return Param("SpecialCosts", 2);
         if (atom.Template is "D:NextPowerCostsZero" or "I:SetCostZero"
-            or "NCR:SetCostZeroIfOstyAttacked") return 250;
-        if (atom.Template is "C:whileInCombat" or "C:whileInCombatSkillCostReduction") return 1_000;
+            or "NCR:SetCostZeroIfOstyAttacked") return Param("SpecialCosts", 3);
+        if (atom.Template is "C:whileInCombat" or "C:whileInCombatSkillCostReduction") return Param("SpecialCosts", 4);
         if (atom.Template == "D:ExhaustAllStatuses")
             return (int)Math.Round(StatusExhaustValuePerCard * ExhaustedStatusTriggerFrequency);
-        if (atom.Template == "CL:AddRandomAttackToHand") return first * 750;
-        if (atom.Template == "I:PlayAtRandomEnemy") return 1_100;
-        if (atom.Template == "I:TriggerPoisonNow") return 570;
+        if (atom.Template == "CL:AddRandomAttackToHand") return first * Param("CardCreation", 6);
+        if (atom.Template == "I:PlayAtRandomEnemy") return Param("CardCreation", 7);
+        if (atom.Template == "I:TriggerPoisonNow") return Param("CardCreation", 8);
         if (atom.Template == "D:AutoPlayRandomAttackFromDraw")
             return Math.Max(0, first) * RandomDrawAttackAutoplayValue;
         if (atom.Template == "CL:PlayTopDrawCard") return RecurringBlindTopDrawCardValue;
         // This has no printed numeric parameter and receives neither numeric generation/upgrades nor multi-hit
         // adaptation; its fixed price is the complete native one-Energy Rare card.
         if (atom.Template == "CL:DamageEqualCardsPlayedCombat") return GoldAxeDynamicDamageValue;
-        if (atom.Template == "I:AddCardReward") return 2_500;
-        if (atom.Template == "CL:ReturnThisToHand") return 1_400;
-        if (atom.Template == "A:ProxyAtomic_ForbiddenGrimoire") return 2_700;
+        if (atom.Template == "I:AddCardReward") return Param("RulePrice");
+        if (atom.Template == "CL:ReturnThisToHand") return Param("RulePrice", 1);
+        if (atom.Template == "A:ProxyAtomic_ForbiddenGrimoire") return Param("RulePrice", 2);
         if (atom.Template is "A:ProxyAtomic_Buffer" or "A:ruleRetainHand"
             or "A:rulePlayedSkillsGainSly" or "A:ruleUnblockedAttackPoison"
-            or "A:ruleWeakEnemiesTakeMoreAttackDamage") return 2_200;
-        if (atom.Template == "A:rule" && spec.Variant == "retain_block_between_turns") return 3_400;
-        if (atom.Template == "A:rule" && spec.Variant == "first_card_block_doubled_each_turn") return 2_200;
-        if (atom.Template == "A:ProxyAtomic_SwordSage") return Math.Max(1, first) * 2_150;
-        if (atom.Template is "CL:ProxyAtomic_Anointed" or "CL:ProxyAtomic_Alchemize") return 1_500;
+            or "A:ruleWeakEnemiesTakeMoreAttackDamage") return Param("RulePrice", 3);
+        if (atom.Template == "A:rule" && spec.Variant == "retain_block_between_turns") return Param("RulePrice", 4);
+        if (atom.Template == "A:rule" && spec.Variant == "first_card_block_doubled_each_turn") return Param("RulePrice", 5);
+        if (atom.Template == "A:ProxyAtomic_SwordSage") return Math.Max(1, first) * Param("RulePrice", 6);
+        if (atom.Template is "CL:ProxyAtomic_Anointed" or "CL:ProxyAtomic_Alchemize") return Param("RulePrice", 7);
         // Catastrophe is the two-card native anchor. Each random draw-pile autoplay is one full 1,400-point card
         // play and the numeric count must scale; the former fixed 1,600 price undercharged both the base card and
         // its 2->3 upgrade.
         if (atom.Template == "CL:ProxyAtomic_Catastrophe") return first * TopDrawCardValue;
-        if (atom.Template == "I:ProxyAtomic_Transfigure") return 1_500;
-        if (atom.Template == "I:Transform") return 710;
+        if (atom.Template == "I:ProxyAtomic_Transfigure") return Param("RulePrice", 8);
+        if (atom.Template == "I:Transform") return Param("RulePrice", 9);
         // Jackpot is itself an upper-tail native card (about 1.86x its native Rare cohort), so using the exact
         // 1,320 remainder of its generator envelope as a reusable unit price exports too much of that high roll to
         // arbitrary triggers. A random card plus its waived ordinary cost is priced at 1,500; recurring contexts
         // still multiply this unit by their calibrated cadence.
         if (atom.Template == "CL:AddRandomZeroCostCardsToHand") return first * RandomZeroCostCardValue;
-        if (atom.Template == "R:CostDownWhenDrawn") return 700;
+        if (atom.Template == "R:CostDownWhenDrawn") return Param("SpecialCosts", 5);
         if (atom.Scope == OperationScope.AbilityTrigger)
-            return (int)Math.Round(700 + 350 * Math.Min(3d, RelativeTriggerFrequency(atom)));
-        if (atom.Scope == OperationScope.AbilityRule) return 1_350;
+            return (int)Math.Round(Param("SpecialCosts", 6) + Param("SpecialCosts", 7) * Math.Min(3d, RelativeTriggerFrequency(atom)));
+        if (atom.Scope == OperationScope.AbilityRule) return Param("MiscPrice");
         // These native X proxies carry a real X-backed count. They must be priced from the materialized runtime
         // slot rather than falling through to the generic fixed proxy price; otherwise X=1 and X=3 audit as the
         // same card even though combat executes different numbers of Evokes/Channels.
-        if (atom.Template == "I:ProxyAtomic_MultiCast") return first * 300;
+        if (atom.Template == "I:ProxyAtomic_MultiCast") return first * Param("OrbEvoke");
         if (atom.Template == "I:ProxyAtomic_Tempest")
             return first * OrbSlotCatalog.ChannelValue(null, atom.Template);
         // The two native proxy-damage templates are fully structured deal_damage operations. Keep this before the
         // generic proxy fallback so their X-backed hit count participates in damage geometry and multi-hit value.
         if (atom.Template.StartsWith("T:ProxyDamage_", StringComparison.Ordinal)
             || atom.Template.StartsWith("N:ProxyDamage_", StringComparison.Ordinal))
-            return (int)Math.Round(AdaptedMultiHitDamage(first, hits) * DamageValueMultiplier(atom) * 100d);
-        if (atom.Template.Contains(":Proxy", StringComparison.Ordinal)) return 1_250;
+            return (int)Math.Round(AdaptedMultiHitDamage(first, hits) * DamageValueMultiplier(atom) * Param("UnitPrice"));
+        if (atom.Template.Contains(":Proxy", StringComparison.Ordinal)) return Param("MiscPrice", 1);
 
         // Dualcast is a one-Energy Basic whose entire payoff is two activations of the same rightmost Orb. Treat
         // one activation as roughly three ordinary damage points: below Lightning's raw 8-damage Evoke because
         // the effect requires and consumes a pre-existing Orb, while still pricing Frost/Plasma utility. Shatter
         // normally reaches about three occupied slots, so “all Orbs twice” uses six such activations.
-        if (atom.Template == "D:EvokeRightmostOrb") return first * 300;
+        if (atom.Template == "D:EvokeRightmostOrb") return first * Param("OrbEvoke", 1);
         if (atom.Template == "D:TriggerRightmostOrbPassive") return first * RightmostOrbPassiveValue;
         // Activating every occupied Orb has broader value than repeatedly activating only the rightmost Orb.
         // Use three occupied slots and four damage-equivalent points per activation; Shatter remains comfortably
         // inside the native-card residual band after its Exhaust payment.
-        if (atom.Template == "D:EvokeAllTwice") return first * 3 * 400;
+        if (atom.Template == "D:EvokeAllTwice") return first * 3 * Param("OrbEvoke", 2);
 
         // Across the eight native Shiv producers, the residual model's robust component scale is 1.091x the old
         // 495 estimate. Use the rounded 540 center: it reconstructs Cloak and Dagger exactly at its native cohort
@@ -453,14 +461,14 @@ internal static class EffectBalanceModel
 
         if (CardEffectRules.IsEnemyDamage(atom))
         {
-            return (int)Math.Round(AdaptedMultiHitDamage(first, hits) * DamageValueMultiplier(atom) * 100d);
+            return (int)Math.Round(AdaptedMultiHitDamage(first, hits) * DamageValueMultiplier(atom) * Param("UnitPrice"));
         }
         // Strike 6 and Defend 5 establish the cleanest starting-card exchange rate: one point of Block is worth
         // about 1.2 points of damage.  The old 0.85 multiplier inverted that relationship and made Block-heavy
         // cards look weaker than their native equivalents to whole-card floors and upgrade valuation.
-        if (atom.Template == "N:KeepBlockNextTurn") return 800;
-        if (atom.Template == "N:NextTurnBlock") return DiscountNextTurnValue(first * 120);
-        if (spec.Flags.Contains("block_reference")) return first * 120;
+        if (atom.Template == "N:KeepBlockNextTurn") return Param("MiscPrice", 2);
+        if (atom.Template == "N:NextTurnBlock") return DiscountNextTurnValue(first * Param("UnitPrice", 1));
+        if (spec.Flags.Contains("block_reference")) return first * Param("UnitPrice", 1);
         // Scrape (7 damage + four filtered draws for one Energy) retains only zero-cost cards.
         // Price inspected cards, not unrestricted hand gain; its discard is not compensated a second time.
         if (atom.Template == "D:DrawAndDiscardNonZero")
@@ -476,30 +484,30 @@ internal static class EffectBalanceModel
         // loss. Pricing Intangible at only 42 Damage-equivalent left standalone Intangible powers far too cheap.
         // Keep this paired with NegativeEffectTuning's 11.5-Damage-equivalent Dexterity-loss payment: with the
         // native 2 Intangible and 2.4 expected turn-start losses, Wraith Form evaluates to about 8,160.
-        if (spec.Flags.Contains("intangible_reference")) return first * 7_500;
+        if (spec.Flags.Contains("intangible_reference")) return first * Param("GainPrice");
         if (atom.Template == "D:GainOrbSlots") return first * OrbSlotValuePerSlot;
         if (CardEffectRules.IsEnemyStrengthReduction(atom))
         {
             var allEnemies = spec.Flags.Contains("all_enemies_reference");
             if (spec.Flags.Contains("this_turn_reference"))
-                return first * (allEnemies ? 300 : 170);
-            return first * (allEnemies ? 2_000 : 1_500);
+                return first * (allEnemies ? Param("EnemyStrength") : Param("EnemyStrength", 1));
+            return first * (allEnemies ? Param("EnemyStrength", 2) : Param("EnemyStrength", 3));
         }
         if (CardEffectRules.IsPositivePermanentStatGain(atom))
             // Permanent combat stats are not ordinary one-shot numbers. Brand demonstrates that even one
             // reusable Strength needs a substantial payment, so cheap pairings must reserve most of the card.
-            return first * (atom.Template == "D:GainFocus" ? 1_400 : 1_200);
-        if (spec.Flags.Contains("positive_focus_reference")) return first * 650;
+            return first * (atom.Template == "D:GainFocus" ? Param("GainPrice", 1) : Param("GainPrice", 2));
+        if (spec.Flags.Contains("positive_focus_reference")) return first * Param("GainPrice", 3);
         // Vigor is consumed by the next Attack instead of persisting through combat. Terraforming and Prep Time
         // place it close to 1.8 Damage-equivalent per point; treating it like permanent Strength overprices both.
         if (atom.Template is "N:Vigor" or "R:GainVigor" or "CL:GainVigor")
             return first * VigorValuePerPoint;
-        if (spec.Flags.Contains("positive_strength_dexterity_reference")) return first * 525;
+        if (spec.Flags.Contains("positive_strength_dexterity_reference")) return first * Param("GainPrice", 4);
         // Native anchors agree closely on roughly 3.2 damage-equivalent value per stack: Stone Armor is a
         // one-Energy Uncommon Power for 4 Plating, Eternal Armor is a three-Energy Rare for 9, and Neutron Aegis
         // pays one Energy plus five Stars for 8. The former 1.9 rate substantially underpriced this decaying but
         // persistent Block source and let it coexist with too much unrelated output.
-        if (spec.Flags.Contains("plating_reference")) return first * 435;
+        if (spec.Flags.Contains("plating_reference")) return first * Param("GainPrice", 5);
         // Weak/Vulnerable stacks principally extend duration rather than multiplying their per-turn effect.
         // A single smooth curve preserves the one-stack anchors while preventing 3-5 turn applications from
         // receiving linear full-combat value; it also avoids per-amount breakpoints or native-card exceptions.
@@ -515,11 +523,11 @@ internal static class EffectBalanceModel
             // immediate damage points after accounting for its delayed decay. All-enemy and repeated applications
             // must retain their multiplicity here or whole-card floors systematically underprice them.
             var area = spec.Flags.Contains("all_enemies_reference") ? 1.55d : 1d;
-            return (int)Math.Round(first * hits * area * 200d);
+            return (int)Math.Round(first * hits * area * (double)Param("UnitPrice", 2));
         }
         // Caltrops (1 Energy, 3 Thorns) and Abrasive (3 Energy, 4 Thorns plus Dexterity) show that Thorns is a
         // persistent combat stat, not an ordinary one-point scalar.
-        if (atom.Template == "N:Thorns") return first * 350;
+        if (atom.Template == "N:Thorns") return first * Param("GainPrice", 6);
         if (spec.Flags.Contains("doom_reference"))
         {
             // Doom is a delayed threshold payoff, so one stack remains worth less than one point of immediate
@@ -527,31 +535,31 @@ internal static class EffectBalanceModel
             // valuable per printed stack, while applying the same stack count to every enemy is substantially
             // more valuable. Keeping that multiplier here and in Doom's numeric sampler prevents all-enemy Doom
             // from receiving both the full single-target amount and a falsely cheap whole-card valuation.
-            return (int)Math.Round(first * 80d * DamageValueMultiplier(atom));
+            return (int)Math.Round(first * (double)Param("UnitPrice", 3) * DamageValueMultiplier(atom));
         }
         // Healing and maximum HP persist beyond the current combat and are restricted to Powers/Exhaust cards.
         // Not Yet (2 Energy Rare, Exhaust, Heal 10) anchors healing near five Damage points per HP after the
         // resource/downside curve. Feed (1 Energy Rare, 10 Damage, conditional Max HP 3, Exhaust) similarly places
         // one Max HP near nine Damage once its Fatal cadence is applied. These run-persistent rewards must not coexist
         // with a full ordinary payoff merely because their printed integers look small.
-        if (spec.Flags.Contains("heal_reference")) return first * 500;
-        if (spec.Flags.Contains("max_hp_reference")) return first * 900;
+        if (spec.Flags.Contains("heal_reference")) return first * Param("GainPrice", 7);
+        if (spec.Flags.Contains("max_hp_reference")) return first * Param("GainPrice", 8);
         // Native Wrought in War prints equal Damage and Forge values, which is the most direct exchange-rate
         // sample. Forge used to be priced at 2.3 damage per point, allowing tiny Forge-only capstones through.
-        if (spec.Flags.Contains("forge_reference")) return first * 100;
+        if (spec.Flags.Contains("forge_reference")) return first * Param("GainPrice", 9);
         if (spec.Flags.Contains("star_gain_reference")) return first * StarValuePerPoint;
         // Without a resolved Orb slot, use Lightning as the neutral reference: one Channel is roughly five
         // delayed damage. Whole-card balancing uses the GeneratorOperation overload below to retain the rolled
         // Orb type and its exact relative value.
-        if (spec.Flags.Contains("orb_channel_reference")) return first * 500;
-        if (spec.Flags.Contains("add_one_card_to_hand_reference")) return 380;
+        if (spec.Flags.Contains("orb_channel_reference")) return first * Param("MiscPrice", 3);
+        if (spec.Flags.Contains("add_one_card_to_hand_reference")) return Param("MiscPrice", 4);
         // A hit modifier has no meaningful standalone payload; use one representative 10-Damage host only for
         // catalog diagnostics. Complete-card valuation below always derives its marginal value from the real host.
         if (IsStaticExtraDamageHits(atom)
             || spec is { Opcode: "modify_hits", Variant: "hp_loss_scaled" })
-            return ExpectedExtraDamageHits(atom) * 1_000;
-        if (atom.Scope == OperationScope.Modifier) return explicitValues.Length == 0 ? 700 : first * 240;
-        return explicitValues.Length == 0 ? 650 : first * 100;
+            return ExpectedExtraDamageHits(atom) * Param("MiscPrice", 5);
+        if (atom.Scope == OperationScope.Modifier) return explicitValues.Length == 0 ? Param("MiscPrice", 6) : first * Param("MiscPrice", 7);
+        return explicitValues.Length == 0 ? Param("MiscPrice", 8) : first * Param("MiscPrice", 9);
     }
 
     private static bool IsFreeRandomAttackToHand(ComponentAtom atom) =>
@@ -569,10 +577,10 @@ internal static class EffectBalanceModel
         if (!upTo)
             // Mandatory selected Exhaust is restricted to one target by validation/generation. Ignore any legacy
             // excess here so malformed snapshots cannot buy extra positive budget before being rejected.
-            return sourceZone == "draw" ? 850 : 350;
+            return sourceZone == "draw" ? Param("ExhaustChoice") : Param("ExhaustChoice", 1);
         // The first optional slot carries the right to decline. Every further ceiling slot is useful, but has a
         // much lower and stable marginal value because additional profitable targets are increasingly uncertain.
-        return 450 + (count - 1) * 250;
+        return Param("ExhaustChoice", 2) + (count - 1) * Param("ExhaustChoice", 3);
     }
 
     /// <summary>
@@ -592,7 +600,7 @@ internal static class EffectBalanceModel
 
     /// <summary>One printed Damage point resolved once, before intrinsic/linked hit-count multiplication.</summary>
     internal static double SingleResolutionDamagePointValue(GeneratorOperation operation) =>
-        DamageValueMultiplier(operation) * 100d;
+        DamageValueMultiplier(operation) * (double)Param("UnitPrice");
 
     private static double DamageValueMultiplier(string template, OperationRuntimeSpec spec)
     {
@@ -600,11 +608,11 @@ internal static class EffectBalanceModel
             ?.BaseValue ?? 1, 1, 8);
         if (template.StartsWith("N:RandomD", StringComparison.Ordinal)
             || spec.Flags.Contains("random_enemy_reference"))
-            return hits > 1 ? 0.95d : 0.90d;
+            return hits > 1 ? Factor("Geometry") : Factor("Geometry", 1);
         if (template.StartsWith("N:AllD", StringComparison.Ordinal)
             || template == "NCR:OstyAllDamage"
             || spec.Flags.Contains("all_enemies_reference"))
-            return hits > 1 ? 1.75d : 1.55d;
+            return hits > 1 ? Factor("Geometry", 2) : Factor("Geometry", 3);
         return 1d;
     }
 
@@ -620,7 +628,10 @@ internal static class EffectBalanceModel
         return damagePerHit * hits + hits - 1;
     }
 
-    internal static int EstimatedEffectValue(GeneratorOperation operation)
+    internal static int EstimatedEffectValue(GeneratorOperation operation) =>
+        Priced(RawValue(operation), GenerationPolicies.Current.PriceFactor(operation));
+
+    private static int RawValue(GeneratorOperation operation)
     {
         if (CardEffectRules.IsDirectOrbChannel(operation))
         {
@@ -628,12 +639,12 @@ internal static class EffectBalanceModel
             return count * OrbSlotCatalog.ChannelValue(operation.OrbOutputId, operation.Template);
         }
 
-        return EstimatedEffectValue(new ComponentAtom(operation.Template, operation.Scope,
+        return RawValue(new ComponentAtom(operation.Template, operation.Scope,
             operation.ChineseText, operation.RequiresSingleTarget, CardReferenceRequirement.None)
             { RuntimeSpec = OperationRuntimeSpecCompiler.GetOrCompile(operation) });
     }
 
-    internal static int PoisonExtraTriggerValue(int amount) => Math.Max(1, amount) * 1_350;
+    internal static int PoisonExtraTriggerValue(int amount) => Math.Max(1, amount) * Param("PowerPrice", 3);
 
     /// <summary>
     /// The fourth and later drawn cards are increasingly likely to collide with hand size, overdraw or cards that
@@ -646,13 +657,13 @@ internal static class EffectBalanceModel
         // Draw is slightly more valuable than the former 4.5-damage exchange rate. This keeps Draw 2 a modest
         // one-cost template. Four-or-more Draw keeps its existing general high-count premium relative to the
         // balanced upper envelope, so widening every rarity ceiling does not accidentally normalize Draw 4 filler.
-        if (count <= 3) return count * 460;
-        var value = 3 * 460d;
-        var marginal = 300d;
+        if (count <= 3) return count * Param("DrawPrice");
+        var value = 3d * Param("DrawPrice");
+        double marginal = Param("DrawPrice", 1);
         for (var index = 3; index < count; index++)
         {
             value += marginal;
-            marginal *= 0.72d;
+            marginal *= Factor("DrawPrice", 2);
         }
         return (int)Math.Round(value * ComponentAssemblyGenerator.BalancedUpperBoundMultiplier);
     }
@@ -699,67 +710,67 @@ internal static class EffectBalanceModel
         var kind = spec.Trigger?.Kind ?? spec.Condition?.Kind;
         frequency = kind switch
         {
-            "strike_card_drawn" => 0.65d,
-            "vulnerable_applied" => 0.5d,
-            "owner_hp_lost_during_turn" => 0.55d,
-            "nth_attack_played_this_turn" => 0.3d,
-            "turn_end_if_self_in_exhaust" => 0.35d,
-            "self_exhausted" => 0.7d,
-            "card_exhausted_this_turn" => 0.55d,
-            "owner_lost_hp_this_turn" => 0.55d,
-            "next_attack" => 0.9d,
-            "card_played" => 3.2d,
-            "attack_played" => 1.55d,
-            "skill_played" => 1.45d,
-            "attack_damaged_enemy" or "attack_dealt_damage" => 1.8d,
-            "card_drawn" => 4.8d,
+            "strike_card_drawn" => Factor("TriggerRate0"),
+            "vulnerable_applied" => Factor("TriggerRate0", 1),
+            "owner_hp_lost_during_turn" => Factor("TriggerRate0", 2),
+            "nth_attack_played_this_turn" => Factor("TriggerRate0", 3),
+            "turn_end_if_self_in_exhaust" => Factor("TriggerRate0", 4),
+            "self_exhausted" => Factor("TriggerRate0", 5),
+            "card_exhausted_this_turn" => Factor("TriggerRate0", 6),
+            "owner_lost_hp_this_turn" => Factor("TriggerRate0", 7),
+            "next_attack" => Factor("TriggerRate0", 8),
+            "card_played" => Factor("TriggerRate1"),
+            "attack_played" => Factor("TriggerRate1", 1),
+            "skill_played" => Factor("TriggerRate1", 2),
+            "attack_damaged_enemy" or "attack_dealt_damage" => Factor("TriggerRate1", 3),
+            "card_drawn" => Factor("TriggerRate1", 4),
             "card_drawn_during_turn" => MidTurnDrawFrequency,
-            "block_gained" => 1.3d,
-            "for_each_exhausted_card" or "for_each_exhausted_non_attack" => 0.7d,
-            "card_exhausted" => 1.3d,
-            "card_generated" => 0.65d,
-            "doom_applied" => 0.55d,
-            "orb_channeled" => 0.9d,
-            "lightning_orb_evoked" => 0.55d,
-            "osty_attacks_target" => 0.8d,
-            "creature_died" => 0.3d,
-            "attack_received" => 2.5d,
+            "block_gained" => Factor("TriggerRate2"),
+            "for_each_exhausted_card" or "for_each_exhausted_non_attack" => Factor("TriggerRate2", 1),
+            "card_exhausted" => Factor("TriggerRate2", 2),
+            "card_generated" => Factor("TriggerRate2", 3),
+            "doom_applied" => Factor("TriggerRate2", 4),
+            "orb_channeled" => Factor("TriggerRate2", 5),
+            "lightning_orb_evoked" => Factor("TriggerRate2", 6),
+            "osty_attacks_target" => Factor("TriggerRate2", 7),
+            "creature_died" => Factor("TriggerRate2", 8),
+            "attack_received" => Factor("TriggerRate2", 9),
             "fatal" => FatalTriggerFrequency,
-            "next_non_minion_enemy_death_this_turn" => 0.10d,
-            "next_shot_kills" => 0.16d,
-            "arrow_available" or "this_card_shot_arrow" => 0.7d,
+            "next_non_minion_enemy_death_this_turn" => Factor("TriggerRate3"),
+            "next_shot_kills" => Factor("TriggerRate3", 1),
+            "arrow_available" or "this_card_shot_arrow" => Factor("TriggerRate3", 2),
             "target_impaled" or "target_own_arrow" => FoolComponentDefinitions.ImpaledFrequency,
             "melody_subset" => FoolComponentDefinitions.MelodyConditionFrequency(FoolMelodySubset.Mask(spec)),
-            "melody_wah_or_ki" or "melody_wah_or_cho" or "melody_cho_or_ki" => 0.6d,
-            "melody_ki" => 0.5d,
-            "melody_types" => 1.5d,
-            "melody_gained" => 2d,
-            "wah_melody_gained" or "cho_melody_gained" or "ki_melody_gained" => 0.6d,
-            "all_melodies_gained" => 0.4d,
-            "arrow_impaled" => 0.6d,
-            "first_arrow_dislodged_each_turn" => 0.5d,
-            "arrow_dislodged" => 0.65d,
-            "sadness_generated" => 0.6d,
-            "sadness_exhausted_by_this_card" => 1.5d,
+            "melody_wah_or_ki" or "melody_wah_or_cho" or "melody_cho_or_ki" => Factor("TriggerRate4"),
+            "melody_ki" => Factor("TriggerRate4", 1),
+            "melody_types" => Factor("TriggerRate4", 2),
+            "melody_gained" => Factor("TriggerRate4", 3),
+            "wah_melody_gained" or "cho_melody_gained" or "ki_melody_gained" => Factor("TriggerRate4", 4),
+            "all_melodies_gained" => Factor("TriggerRate4", 5),
+            "arrow_impaled" => Factor("TriggerRate4", 6),
+            "first_arrow_dislodged_each_turn" => Factor("TriggerRate4", 7),
+            "arrow_dislodged" => Factor("TriggerRate4", 8),
+            "sadness_generated" => Factor("TriggerRate4", 9),
+            "sadness_exhausted_by_this_card" => Factor("TriggerRate4", 10),
             "energy_x_count" => spec.Values.FirstOrDefault(value => value.Id == "count") is { Source: "fixed" } xCount
                 ? Math.Max(0, xCount.BaseValue + xCount.Offset) : 3d,
             "this_card_dislodges_arrow" => 0.5d,
             "arrow_shot" => ArrowShotsPerTurn,
             "arrow_shot_if_self_in_discard" => ArrowShotsPerTurn * DiscardShareForArrowTrigger,
             "osty_alive" => OstyAvailability,
-            "hand_empty" => 0.16d,
-            "target_has_poison" => 0.55d,
-            "target_has_vulnerable" => 0.62d,
-            "exhaust_pile_minimum" => 0.3d,
-            "osty_attacked_this_turn" => 0.55d,
-            "doom_applied_this_turn" => 0.45d,
-            "turn_start" => 1d,
-            _ when spec.Flags.Contains("any_card_played_reference") => 3.2d,
-            _ when spec.Flags.Contains("attack_damage_reference") => 1.8d,
-            _ when spec.Flags.Contains("attack_received_reference") => 2.5d,
-            _ when spec.Flags.Contains("target_vulnerable_reference") => 0.62d,
-            _ when spec.Flags.Contains("turn_start_reference") => 1d,
-            _ when spec.Flags.Contains("this_turn_reference") && spec.Condition is not null => 0.45d,
+            "hand_empty" => Factor("TriggerRate5"),
+            "target_has_poison" => Factor("TriggerRate5", 1),
+            "target_has_vulnerable" => Factor("TriggerRate5", 2),
+            "exhaust_pile_minimum" => Factor("TriggerRate5", 3),
+            "osty_attacked_this_turn" => Factor("TriggerRate5", 4),
+            "doom_applied_this_turn" => Factor("TriggerRate5", 5),
+            "turn_start" => Factor("TriggerRate5", 6),
+            _ when spec.Flags.Contains("any_card_played_reference") => Factor("TriggerRate6"),
+            _ when spec.Flags.Contains("attack_damage_reference") => Factor("TriggerRate6", 1),
+            _ when spec.Flags.Contains("attack_received_reference") => Factor("TriggerRate6", 2),
+            _ when spec.Flags.Contains("target_vulnerable_reference") => Factor("TriggerRate6", 3),
+            _ when spec.Flags.Contains("turn_start_reference") => Factor("TriggerRate6", 4),
+            _ when spec.Flags.Contains("this_turn_reference") && spec.Condition is not null => Factor("TriggerRate6", 5),
             _ => double.NaN
         };
         return !double.IsNaN(frequency);
@@ -771,11 +782,11 @@ internal static class EffectBalanceModel
 
     private static double CardsPlayedThresholdFrequency(int threshold) => threshold switch
     {
-        <= 1 => 3.2d,
-        2 => 1.35d,
-        3 => 0.80d,
-        4 => 0.50d,
-        5 => 0.32d,
+        <= 1 => Factor("TriggerRate7"),
+        2 => Factor("TriggerRate7", 1),
+        3 => Factor("TriggerRate7", 2),
+        4 => Factor("TriggerRate7", 3),
+        5 => Factor("TriggerRate7", 4),
         _ => Math.Max(0.12d, 0.35d * 5d / threshold)
     };
 
@@ -787,35 +798,35 @@ internal static class EffectBalanceModel
             "A:whenOneStarSpent" => 2d / threshold,
             "A:whenEnergyCostAtLeast" or "NCR:WheneverHighCostCardPlayed" => threshold switch
             {
-                <= 1 => 2.2d,
-                2 => 0.75d,
-                _ => 0.3d
+                <= 1 => Factor("TriggerRate8"),
+                2 => Factor("TriggerRate8", 1),
+                _ => Factor("TriggerRate8", 2)
             },
             "A:turnStart" or "D:turnStart" or "A:turnEnd" => 1d,
-            "A:firstCardPlayedEachTurn" => 1d,
-            "NCR:FirstAttackPlayedEachTurn" => 1d,
-            "A:firstZeroCostAttackPlayedEachTurn" => 0.55d,
-            "A:whenSkillPlayed" => 1.45d,
-            "CL:WheneverAttackPlayed" => 1.55d,
+            "A:firstCardPlayedEachTurn" => Factor("TriggerRate9", 1),
+            "NCR:FirstAttackPlayedEachTurn" => Factor("TriggerRate9", 2),
+            "A:firstZeroCostAttackPlayedEachTurn" => Factor("TriggerRate9", 3),
+            "A:whenSkillPlayed" => Factor("TriggerRate9", 4),
+            "CL:WheneverAttackPlayed" => Factor("TriggerRate9", 5),
             "A:whenAttackDealsDamage" or "A:whenAttackDealsUnblockedDamage"
-                or "A:whenAttackDamagesEnemy" => 1.8d,
-            "A:whenCardExhausted" => 1.3d,
-            "A:whenCardGenerated" => 1.1d,
+                or "A:whenAttackDamagesEnemy" => Factor("TriggerRate10", 0),
+            "A:whenCardExhausted" => Factor("TriggerRate10", 1),
+            "A:whenCardGenerated" => Factor("TriggerRate10", 2),
             "A:whenCardDrawnDuringTurn" => MidTurnDrawFrequency,
-            "A:whenDebuffApplied" => 1.5d,
-            "A:whenDoomApplied" => 1.1d,
-            "A:whenEtherealDrawn" or "A:whenEtherealPlayed" => 0.7d,
-            "A:whenFirstStatusDrawn" => 0.4d,
-            "A:whenLightningEvoked" => 0.55d,
-            "A:whenOrbChanneled" => 1.1d,
-            "A:whenOstyLosesHp" => 0.65d,
-            "A:whenPowerPlayed" => 0.75d,
-            "A:whenSoulPlayed" => 2.2d,
-            "A:whenStarsChanged" => 2.2d,
-            "A:whenStatusGenerated" => 0.45d,
-            "D:ForEachOrb" => 3d,
-            "D:ForEachEnemy" => 2d,
-            "D:ForEachUniqueOrb" => 2.5d,
+            "A:whenDebuffApplied" => Factor("TriggerRate11", 0),
+            "A:whenDoomApplied" => Factor("TriggerRate11", 1),
+            "A:whenEtherealDrawn" or "A:whenEtherealPlayed" => Factor("TriggerRate11", 2),
+            "A:whenFirstStatusDrawn" => Factor("TriggerRate11", 3),
+            "A:whenLightningEvoked" => Factor("TriggerRate11", 4),
+            "A:whenOrbChanneled" => Factor("TriggerRate11", 5),
+            "A:whenOstyLosesHp" => Factor("TriggerRate11", 6),
+            "A:whenPowerPlayed" => Factor("TriggerRate11", 7),
+            "A:whenSoulPlayed" => Factor("TriggerRate11", 8),
+            "A:whenStarsChanged" => Factor("TriggerRate11", 9),
+            "A:whenStatusGenerated" => Factor("TriggerRate11", 10),
+            "D:ForEachOrb" => Factor("TriggerRate12", 0),
+            "D:ForEachEnemy" => Factor("TriggerRate12", 1),
+            "D:ForEachUniqueOrb" => Factor("TriggerRate12", 2),
             "CL:ForEachGoldThreshold" => ExpectedCarriedGold / Math.Max(1, threshold),
             // Helix Drill excludes this card's payment. Use two other Energy as the ordinary-turn baseline:
             // thresholds 1/2 therefore resolve about 2/1 times and share the generic payoff scaler.
@@ -829,56 +840,56 @@ internal static class EffectBalanceModel
             // Unlike a persistent draw Power, this listener is installed by the source card during the turn.
             // Opening-hand draws have already happened, so use the same post-arming opportunity baseline as
             // “after you play this card, whenever you play another card” rather than the 4.8 full-turn draw rate.
-            "C:untilTurnEndCardDrawn" => 3.2d,
-            "C:untilTurnEndCardPlayed" => 3.2d,
-            "C:untilTurnEndAttackPlayed" => 1.55d,
-            "C:untilTurnEndAttackReceived" => 2.5d,
-            "C:VulnerableEnemyDamageReductionThisTurn" => 1d,
-            "C:whenThisCardExhausted" => 0.7d,
-            "C:AtTurnEndIfInExhaust" => 0.35d,
+            "C:untilTurnEndCardDrawn" => Factor("TriggerRate13"),
+            "C:untilTurnEndCardPlayed" => Factor("TriggerRate13", 1),
+            "C:untilTurnEndAttackPlayed" => Factor("TriggerRate13", 2),
+            "C:untilTurnEndAttackReceived" => Factor("TriggerRate13", 3),
+            "C:VulnerableEnemyDamageReductionThisTurn" => Factor("TriggerRate13", 4),
+            "C:whenThisCardExhausted" => Factor("TriggerRate13", 5),
+            "C:AtTurnEndIfInExhaust" => Factor("TriggerRate13", 6),
             // Fiend Fire, Second Wind and Stoke resolve once for every card consumed by their immediately
             // preceding all-hand Exhaust. This is a live count, not the 0.7/turn cadence of a generic Exhaust
             // event trigger; normal hands contribute roughly three to four eligible cards.
-            "C:forEach" or "C:forEachExhaustedCard" or "C:forEachExhaustedNonAttack" => 6d,
-            "C:forEachDiscarded" => 1.1d,
-            "C:playableIfDrawPileEmpty" => 0.08d,
-            "CL:IfHandEmpty" => 0.16d,
-            "CL:IfNoAttacksInHand" => 0.3d,
-            "C:ifTargetPoisoned" => 0.55d,
-            "C:ifLastDrawnSkill" => 0.42d,
-            "D:IfHasFrost" => 0.62d,
-            "D:IfEnemyIntendsAttack" => 0.62d,
-            "D:IfCardsPlayedBelow" => 0.7d,
+            "C:forEach" or "C:forEachExhaustedCard" or "C:forEachExhaustedNonAttack" => Factor("TriggerRate14"),
+            "C:forEachDiscarded" => Factor("TriggerRate14", 1),
+            "C:playableIfDrawPileEmpty" => Factor("TriggerRate14", 2),
+            "CL:IfHandEmpty" => Factor("TriggerRate14", 3),
+            "CL:IfNoAttacksInHand" => Factor("TriggerRate14", 4),
+            "C:ifTargetPoisoned" => Factor("TriggerRate14", 5),
+            "C:ifLastDrawnSkill" => Factor("TriggerRate14", 6),
+            "D:IfHasFrost" => Factor("TriggerRate14", 7),
+            "D:IfEnemyIntendsAttack" => Factor("TriggerRate14", 8),
+            "D:IfCardsPlayedBelow" => Factor("TriggerRate14", 9),
             "D:IfFatal" or "C:ifFatal" or "CL:IfFatal" or "R:IfFatal" => FatalTriggerFrequency,
             "R:IfEnergyXAtLeast" => 0.45d,
-            "R:AtTurnStartIfInExhaust" => 0.35d,
+            "R:AtTurnStartIfInExhaust" => Factor("TriggerRate15", 1),
             "C:NextTurnStart" or "R:NextTurn" or "NCR:NextTurn" or "CL:AtNextTurnStart" => NextTurnValueMultiplier,
-            "NCR:IfOstyAttackedThisTurn" => 0.55d,
-            "NCR:IfDoomAppliedThisTurn" => 0.45d,
+            "NCR:IfOstyAttackedThisTurn" => Factor("TriggerRate16", 0),
+            "NCR:IfDoomAppliedThisTurn" => Factor("TriggerRate16", 1),
             "NCR:IfOstyAlive" => OstyAvailability,
             "NCR:IfFirstPlayThisTurn" => 0.82d,
             "C:grantNextAttacksThisTurn" => Math.Clamp(threshold, 1, 3),
-            "C:grantNextAttack" => 1d,
-            "NCR:ForEachEtherealPlayedCombat" => 2d,
+            "C:grantNextAttack" => Factor("TriggerRate17"),
+            "NCR:ForEachEtherealPlayedCombat" => Factor("TriggerRate17", 1),
             "NCR:ForEachCardDrawnThisTurn" => 1.5d, // Death March excludes the opening draw.
-            "NCR:ForEachDoomThreshold" => 2d,
-            "NCR:ForEachOstyAttackThisTurn" => 1.2d,
-            "NCR:ForEachExhaustedSoul" => 2.25d,
-            "NCR:ForEachOstyAttackCard" => 6.5d,
-            "NCR:WheneverCreatureDies" => 0.3d,
-            "NCR:WheneverCardPlayedThisTurn" => 3.2d,
-            "NCR:WheneverOstyAttacksTargetThisTurn" => 0.8d,
-            "R:ForEachPriorAttackHitOnTarget" => 2d,
-            "R:ForEachStarCostCard" => 5d,
-            "R:ForEachSkillPlayedThisTurn" => 2d,
+            "NCR:ForEachDoomThreshold" => Factor("TriggerRate18"),
+            "NCR:ForEachOstyAttackThisTurn" => Factor("TriggerRate18", 1),
+            "NCR:ForEachExhaustedSoul" => Factor("TriggerRate18", 2),
+            "NCR:ForEachOstyAttackCard" => Factor("TriggerRate18", 3),
+            "NCR:WheneverCreatureDies" => Factor("TriggerRate18", 4),
+            "NCR:WheneverCardPlayedThisTurn" => Factor("TriggerRate18", 5),
+            "NCR:WheneverOstyAttacksTargetThisTurn" => Factor("TriggerRate18", 6),
+            "R:ForEachPriorAttackHitOnTarget" => Factor("TriggerRate18", 7),
+            "R:ForEachStarCostCard" => Factor("TriggerRate18", 8),
+            "R:ForEachSkillPlayedThisTurn" => Factor("TriggerRate18", 9),
             "R:ForEachStarGainedThisTurn" => StarsGainedThisTurnCount,
             "R:ForEachGeneratedCardCombat" => 3d,
-            "R:WheneverDrawn" => 1d,
-            "R:AtTurnEndWhenTopOfDraw" => 0.2d,
-            "R:IfCardsPlayedAtLeastThisTurn" => 0.45d,
-            "CL:ForEachCardPlayedCombat" => 20d,
-            "CL:ForEachDrawPileCard" => 10d,
-            "CL:AfterTurns" => 0.25d,
+            "R:WheneverDrawn" => Factor("TriggerRate19", 1),
+            "R:AtTurnEndWhenTopOfDraw" => Factor("TriggerRate19", 2),
+            "R:IfCardsPlayedAtLeastThisTurn" => Factor("TriggerRate19", 3),
+            "CL:ForEachCardPlayedCombat" => Factor("TriggerRate19", 4),
+            "CL:ForEachDrawPileCard" => Factor("TriggerRate19", 5),
+            "CL:AfterTurns" => Factor("TriggerRate19", 6),
             "CL:EveryCardsDrawn" => 4.8d / threshold,
             "CL:EveryCardsPlayedThisTurn" => CardsPlayedThresholdFrequency(threshold),
             "CL:FirstAttackOrSkillEachTurn" => 1d,
@@ -908,7 +919,7 @@ internal static class EffectBalanceModel
                 2 => 0.75d,
                 _ => 0.3d
             },
-            "A:turnStart" or "D:turnStart" or "A:turnEnd" => 1d,
+            "A:turnStart" or "D:turnStart" or "A:turnEnd" => Factor("TriggerRate9"),
             "A:firstCardPlayedEachTurn" => 1d,
             "NCR:FirstAttackPlayedEachTurn" => 1d,
             "A:firstZeroCostAttackPlayedEachTurn" => 0.55d,
@@ -962,7 +973,7 @@ internal static class EffectBalanceModel
             "D:IfEnemyIntendsAttack" => 0.62d,
             "D:IfCardsPlayedBelow" => 0.7d,
             "D:IfFatal" or "C:ifFatal" or "CL:IfFatal" or "R:IfFatal" => FatalTriggerFrequency,
-            "R:IfEnergyXAtLeast" => 0.45d,
+            "R:IfEnergyXAtLeast" => Factor("TriggerRate15"),
             "R:AtTurnStartIfInExhaust" => 0.35d,
             // Waiting a full turn is a meaningful one-shot liability. It should print a visibly larger payoff
             // than the same immediate line instead of receiving the old default 8% premium.
@@ -990,7 +1001,7 @@ internal static class EffectBalanceModel
             "R:ForEachStarCostCard" => 5d,
             "R:ForEachSkillPlayedThisTurn" => 2d,
             "R:ForEachStarGainedThisTurn" => StarsGainedThisTurnCount,
-            "R:ForEachGeneratedCardCombat" => 3d,
+            "R:ForEachGeneratedCardCombat" => Factor("TriggerRate19"),
             "R:WheneverDrawn" => 1d,
             "R:AtTurnEndWhenTopOfDraw" => 0.2d,
             "R:IfCardsPlayedAtLeastThisTurn" => 0.45d,
@@ -1198,12 +1209,12 @@ internal static class EffectBalanceModel
         // Keep the whole distribution a little above the native reference curve. Multi-effect cards still split
         // their budget, but no longer flatten every line so aggressively that interesting combinations feel
         // uniformly mediocre.
-        var lineShare = benefitLines switch { <= 1 => 114, 2 => 92, 3 => 80, _ => 72 };
+        var lineShare = benefitLines switch { <= 1 => Param("LineShare"), 2 => Param("LineShare", 1), 3 => Param("LineShare", 2), _ => Param("LineShare", 3) };
         lineShare += rarity switch
         {
             // Pull Rare slightly back toward the shared curve and give Ancient a clearer capstone step.
-            GeneratedRarity.Rare => 0,
-            GeneratedRarity.Ancient => 20,
+            GeneratedRarity.Rare => Param("RareLine"),
+            GeneratedRarity.Ancient => Param("RareLine", 1),
             _ => 0
         };
         var triggerScale = (double)PayoffScalePercent(previous);
@@ -1241,58 +1252,26 @@ internal static class EffectBalanceModel
             / 10_000_000_000d));
     }
 
+    private static string VarianceKey(ComponentAtom atom, GeneratedRarity rarity) =>
+        rarity == GeneratedRarity.Basic ? "VarianceBasic"
+        : CardEffectRules.IsEnergyGainOperation(atom) ? "VarianceEnergy"
+        : rarity switch
+        {
+            GeneratedRarity.Common => "VarianceCommon",
+            GeneratedRarity.Uncommon => "VarianceUncommon",
+            GeneratedRarity.Rare => "VarianceRare",
+            _ => "VarianceAncient"
+        };
+
     private static int RewardVariancePercent(ComponentAtom atom, GeneratedRarity rarity, int roll)
     {
-        // A one-line 1-Energy Basic damage card now resolves to the intended compact 5-7 band. This is a shared
-        // reward multiplier, so Block and every other scalable family receive the same lower-variance treatment.
-        if (rarity == GeneratedRarity.Basic)
-            return roll < 200 ? 75 : roll < 700 ? 90 : 103;
-
-        // Energy has a separate narrow safety curve because a high roll of 3+ Energy is qualitatively different
-        // from a few extra points of damage, Block, Doom or Poison.
-        if (CardEffectRules.IsEnergyGainOperation(atom))
-            return roll < 20 ? 125 : roll < 90 ? 110 : 100;
-
-        return rarity switch
+        var key = VarianceKey(atom, rarity);
+        return Param(key, Band(roll, key switch
         {
-            GeneratedRarity.Common => roll switch
-            {
-                < 30 => 100,
-                < 100 => 99,
-                < 280 => 98,
-                < 800 => 97,
-                < 950 => 96,
-                _ => 95
-            },
-            GeneratedRarity.Uncommon => roll switch
-            {
-                < 30 => 97,
-                < 100 => 96,
-                < 280 => 95,
-                < 800 => 94,
-                < 950 => 93,
-                _ => 92
-            },
-            GeneratedRarity.Rare => roll switch
-            {
-                < 30 => 110,
-                < 100 => 105,
-                < 280 => 102,
-                < 800 => 100,
-                < 950 => 98,
-                _ => 95
-            },
-            GeneratedRarity.Ancient => roll switch
-            {
-                < 30 => 103,
-                < 100 => 100,
-                < 280 => 98,
-                < 800 => 95,
-                < 950 => 92,
-                _ => 90
-            },
-            _ => 100
-        };
+            "VarianceBasic" => "VarianceBasicRoll",
+            "VarianceEnergy" => "VarianceEnergyRoll",
+            _ => "VarianceRoll"
+        }));
     }
 
     /// <summary>
@@ -1306,7 +1285,7 @@ internal static class EffectBalanceModel
     {
         var (minimum, maximum) = RewardVarianceBounds(atom, rarity);
         if (maximum <= minimum) return balancedPercent;
-        var aggressiveMaximum = (int)Math.Round(maximum * 1.50d, MidpointRounding.AwayFromZero);
+        var aggressiveMaximum = (int)Math.Round(maximum * Factor("VarianceUpper"), MidpointRounding.AwayFromZero);
         var position = (balancedPercent - minimum) / (double)(maximum - minimum);
         return (int)Math.Round(minimum + position * (aggressiveMaximum - minimum),
             MidpointRounding.AwayFromZero);
@@ -1314,16 +1293,8 @@ internal static class EffectBalanceModel
 
     private static (int Minimum, int Maximum) RewardVarianceBounds(ComponentAtom atom, GeneratedRarity rarity)
     {
-        if (rarity == GeneratedRarity.Basic) return (75, 103);
-        if (CardEffectRules.IsEnergyGainOperation(atom)) return (100, 125);
-        return rarity switch
-        {
-            GeneratedRarity.Common => (95, 100),
-            GeneratedRarity.Uncommon => (92, 97),
-            GeneratedRarity.Rare => (95, 110),
-            GeneratedRarity.Ancient => (90, 103),
-            _ => (100, 100)
-        };
+        var row = Row(VarianceKey(atom, rarity));
+        return (row.Min(), row.Max());
     }
 
     internal static bool IsCondition(ComponentAtom atom) =>
@@ -1430,26 +1401,14 @@ internal static class EffectBalanceModel
         if (!IsCondition(atom)) return 100;
         var frequency = RelativeTriggerFrequency(atom);
         if (atom.Scope == OperationScope.AbilityTrigger)
-            return frequency switch { >= 2d => 45, >= 1d => 62, >= 0.65d => 78, _ => 88 };
-        return frequency switch { <= 0.15d => 18, <= 0.3d => 35, <= 0.5d => 58, <= 0.7d => 78, _ => 92 };
+            return frequency switch { >= 2d => Param("AbilityFreq"), >= 1d => Param("AbilityFreq", 1), >= 0.65d => Param("AbilityFreq", 2), _ => Param("AbilityFreq", 3) };
+        return frequency switch { <= 0.15d => Param("CondFreq"), <= 0.3d => Param("CondFreq", 1), <= 0.5d => Param("CondFreq", 2), <= 0.7d => Param("CondFreq", 3), _ => Param("CondFreq", 4) };
     }
 
     internal static int ExpectedLineValue(GeneratedRarity rarity, double cost)
     {
-        var rarityBase = 800 + (rarity switch
-        {
-            GeneratedRarity.Basic => -100,
-            GeneratedRarity.Common => 0,
-            GeneratedRarity.Uncommon => 120,
-            GeneratedRarity.Rare => 280,
-            GeneratedRarity.Ancient => 450,
-            _ => 0
-        });
-        // X has no fixed payment to place on the continuous curve. Keep its legacy neutral reference while every
-        // fixed Energy/Star combination, including half-Energy Star costs, uses the shared nonlinear function.
-        return cost < 0
-            ? 650 + (rarityBase - 800)
-            : Math.Max(1, (int)Math.Round(rarityBase * ResourceEconomyModel.BudgetStrength(cost)));
+        if (cost < 0) return ByRarity("LineX", rarity);
+        return Math.Max(1, (int)Math.Round(ByRarity("LineValue", rarity) * ResourceEconomyModel.BudgetStrength(cost)));
     }
 
     /// <summary>
@@ -1625,8 +1584,8 @@ internal static class EffectBalanceModel
     /// generated card template consume its initial budget.
     /// </summary>
     internal static double EstimatedPositiveKeywordValue(IReadOnlyCollection<CardTag>? tags) =>
-        (tags?.Contains(CardTag.Retain) == true ? 400d : 0d)
-        + (tags?.Contains(CardTag.Innate) == true ? 200d : 0d);
+        (tags?.Contains(CardTag.Retain) == true ? Param("KeywordPrice") : 0d)
+        + (tags?.Contains(CardTag.Innate) == true ? Param("KeywordPrice", 1) : 0d);
 
     /// <summary>
     /// Counts independently useful reward fields rather than raw operation lines. Two numeric variants of the
@@ -1702,8 +1661,8 @@ internal static class EffectBalanceModel
     internal static double MixedDamageBlockScale(double damageValue, double blockValue)
     {
         if (damageValue <= 0d || blockValue <= 0d) return 1d;
-        var surcharge = Math.Min(damageValue, blockValue) * 0.20d;
-        return Math.Clamp((damageValue + blockValue - surcharge) / (damageValue + blockValue), 0.85d, 1d);
+        var surcharge = Math.Min(damageValue, blockValue) * Factor("Synergy");
+        return Math.Clamp((damageValue + blockValue - surcharge) / (damageValue + blockValue), Factor("Synergy", 1), 1d);
     }
 
     private static (GeneratorOperation operation, int index)[] PositiveRewardOperations(
@@ -1744,7 +1703,7 @@ internal static class EffectBalanceModel
                     && !CardEffectRules.IsCopyThisCardToDiscard(item.operation))
                 .Sum(item => CappedCardLevelRewardValue(item.operation, item.index, operations, baseEnergyCost))
                 + EstimatedPositiveKeywordValue(tags);
-            return Math.Max(0d, copiedPayload) * CopyThisCardValuation.OrdinaryCopyPayloadMultiplier
+            return GenerationPolicies.Current.PriceFactor(operation) * Math.Max(0d, copiedPayload) * CopyThisCardValuation.OrdinaryCopyPayloadMultiplier
                 * MultiplayerCardOperations.ValueFactor(operation, operationIndex, operations);
         }
         return CappedCardLevelRewardValue(operation, operationIndex, operations, baseEnergyCost);
@@ -1753,7 +1712,8 @@ internal static class EffectBalanceModel
     private static double CappedCardLevelRewardValue(GeneratorOperation operation, int operationIndex,
         IReadOnlyList<GeneratorOperation> operations, int? baseEnergyCost) =>
         (CardEffectRules.IsSelfCostReduction(operation)
-            ? SelfCostReductionValuation.Value(operation, operationIndex, operations, baseEnergyCost)
+            ? GenerationPolicies.Current.PriceFactor(operation)
+                * SelfCostReductionValuation.Value(operation, operationIndex, operations, baseEnergyCost)
             : EstimatedCardLevelRewardValue(operation, operationIndex, operations))
         * MultiplayerCardOperations.ValueFactor(operation, operationIndex, operations);
 
@@ -1812,19 +1772,25 @@ internal static class EffectBalanceModel
         // 702-point Rare floor admitted ordinary-card results such as 8 damage or 9 Block, so calibrate free cards
         // separately: Draw 2 / 9 damage is the Rare boundary, with Ancient retaining a distinct capstone gap.
         if (effectiveCost <= 0d)
-            return rarity == GeneratedRarity.Ancient ? 1_440d : 900d;
+            return rarity == GeneratedRarity.Ancient ? Param("TopFloor") : Param("TopFloor", 1);
         return ExpectedLineValue(rarity, effectiveCost)
-            * (rarity == GeneratedRarity.Ancient ? 1.40d : 0.90d);
+            * (rarity == GeneratedRarity.Ancient ? Factor("TopFloor", 2) : Factor("TopFloor", 3));
     }
 
-    internal const double ScrapeDrawValueMultiplier = 0.30d;
-    internal const double RebootDrawValueMultiplier = 0.30d;
+    internal static double ScrapeDrawValueMultiplier => Factor("DrawSpecial");
+    internal static double RebootDrawValueMultiplier => Factor("DrawSpecial", 1);
 
     internal static bool IsRebootDraw(ComponentAtom atom, IReadOnlyList<GeneratorOperation> previous) =>
         atom.Template is "N:Draw" or "N_DRAW"
         && previous.Count > 0 && previous[^1].Template == "D:ShuffleAllUnexhaustedIntoDraw";
 
     private static double EstimatedCardLevelRewardValue(GeneratorOperation operation, int operationIndex,
+        IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationPolicies.Current.PriceFactor(operation) * RawCardReward(operation, operationIndex, operations);
+
+    // Special valuations can replace the atomic price completely. Apply this operation's factor
+    // once on return, while references to other operations retain their independent prices.
+    private static double RawCardReward(GeneratorOperation operation, int operationIndex,
         IReadOnlyList<GeneratorOperation> operations)
     {
         if (CardEffectRules.IsSelfCostReduction(operation))
@@ -1832,7 +1798,7 @@ internal static class EffectBalanceModel
         var atom = new ComponentAtom(operation.Template, operation.Scope, operation.ChineseText,
             operation.RequiresSingleTarget, CardReferenceRequirement.None)
             { RuntimeSpec = OperationRuntimeSpecCompiler.GetOrCompile(operation) };
-        var value = (double)EstimatedEffectValue(operation);
+        var value = (double)RawValue(operation);
         if (FoolComponentRules.IsShootModifier(operation)) return 0d;
         if (CardEffectRules.IsEnemyDamage(operation) && operations.Any(FoolComponentRules.IsShootModifier))
         {
@@ -1854,10 +1820,10 @@ internal static class EffectBalanceModel
                 case "F:ExtraHitsPerMelody": return amount * 1.5d
                     * hosts.Sum(host => AddedHitValue(host)
                         + (shootsArrow ? FoolComponentDefinitions.AdditionalArrowHitScalingValue : 0d)) * arrowFactor;
-                case "F:DamagePerMelodyCard": return amount * 8d * 100d * hostGeometry * arrowFactor;
+                case "F:DamagePerMelodyCard": return amount * 8d * (double)Param("UnitPrice") * hostGeometry * arrowFactor;
                 case "F:DamagePerChoKiCard": return amount * FoolComponentDefinitions.ExpectedMatchingMelodyCards(operation)
-                    * 100d * hostGeometry * arrowFactor;
-                case "F:DamagePerSadnessCreated": return amount * 3d * 100d * hostGeometry * arrowFactor;
+                    * (double)Param("UnitPrice") * hostGeometry * arrowFactor;
+                case "F:DamagePerSadnessCreated": return amount * 3d * (double)Param("UnitPrice") * hostGeometry * arrowFactor;
                 case "F:DoubleAgainstImpaled": return hosts.Sum(host => EstimatedEffectValue(host))
                     * FoolComponentDefinitions.ImpaledFrequency * arrowFactor;
                 case "F:AimMultiplier": return Math.Max(0, amount - 1) * FoolComponentDefinitions.ExpectedAimForAdditionalArrowHits
@@ -1880,7 +1846,8 @@ internal static class EffectBalanceModel
             // recombinations without the tax retain the full per-Energy value.
             value *= 0.36d;
         var hostDamage = operations.Where(CardEffectRules.IsEnemyDamage)
-            .Sum(damage => (double)EstimatedEffectValue(new ComponentAtom(damage.Template, damage.Scope,
+            .Sum(damage => GenerationPolicies.Current.PriceFactor(damage) * RawValue(new ComponentAtom(
+                damage.Template, damage.Scope,
                 damage.ChineseText, damage.RequiresSingleTarget, CardReferenceRequirement.None)
                 { RuntimeSpec = OperationRuntimeSpecCompiler.GetOrCompile(damage) }));
         // These effects inherit the amount dealt by a preceding damage line. Pricing them as fixed text made a
@@ -1893,7 +1860,7 @@ internal static class EffectBalanceModel
         if (CardEffectRules.IsCurrentBlockDamageModifier(operation))
             // Body Slam replaces its zero-valued hidden Damage anchor. The expected state is fixed, but its
             // targeting, trigger cadence and every compatible hit-count modifier belong to the actual host.
-            return ExpectedCurrentBlock * 100d * DependentHostValueMultiplier(
+            return ExpectedCurrentBlock * (double)Param("UnitPrice") * DependentHostValueMultiplier(
                 DependentNumericFamily.Damage, operation, operationIndex, operations,
                 CardEffectRules.CurrentBlockDamageAnchorIndex(operations, operationIndex));
         if (operation.Template is "NCR:OstyCurrentHpBonusDamage" or "NCR:OstyMaxHpBonusDamage")
@@ -1902,7 +1869,7 @@ internal static class EffectBalanceModel
             // Keep a conservative ordinary combat-state anchor while inheriting the real host geometry.
             var expectedHp = operation.Template == "NCR:OstyCurrentHpBonusDamage"
                 ? ExpectedOstyCurrentHp : ExpectedOstyMaxHp;
-            return expectedHp * 100d * DependentHostValueMultiplier(
+            return expectedHp * (double)Param("UnitPrice") * DependentHostValueMultiplier(
                 DependentNumericFamily.Damage, operation, operationIndex, operations);
         }
         if (operation.Template == "NCR:DoomPerDoomThreshold")
@@ -1911,7 +1878,7 @@ internal static class EffectBalanceModel
                 OperationRuntimeSpecCompiler.PrimaryStaticLiteralValue(operation, 0)));
             // No Escape applies the printed Doom once for every live threshold; this is an Apply-Doom payoff,
             // not a generic Modifier scalar.
-            return bonus * 80d * DamageValueMultiplier(operation)
+            return bonus * (double)Param("UnitPrice", 3) * DamageValueMultiplier(operation)
                 * LinkedResolutionMultiplier(operation, operationIndex, operations);
         }
         if (operation.Template == "R:DoubleEnergyX")
@@ -1937,7 +1904,7 @@ internal static class EffectBalanceModel
             {
                 var amount = CountedModifierAmount(operation);
                 var expectedCount = ExpectedCountedModifierCount(operation, operationIndex, operations);
-                return amount * 100d * expectedCount * inheritedMultiplier;
+                return amount * (double)Param("UnitPrice") * expectedCount * inheritedMultiplier;
             }
             if (IsStrengthScaledBlockModifier(operation))
             {
@@ -1949,7 +1916,7 @@ internal static class EffectBalanceModel
                 // Expect a Fight is mostly ordinary 15 Block in an uncommitted deck. An average 1.1 Strength
                 // keeps the native three-Energy card inside the shared envelope while still making recombinations inherit every actual
                 // Block host and trigger cadence instead of receiving a free fixed rider.
-                return blockPerInterval / (double)interval * 1.10d * 120d * inheritedMultiplier;
+                return blockPerInterval / (double)interval * 1.10d * (double)Param("UnitPrice", 1) * inheritedMultiplier;
             }
             var ownRepeat = LinkedResolutionMultiplier(operation, operationIndex, operations);
             return value * inheritedMultiplier * ownRepeat;
@@ -2042,7 +2009,7 @@ internal static class EffectBalanceModel
         var hostEntry = operations.Select((candidate, index) => (candidate, index)).FirstOrDefault(item =>
             item.index != operationIndex && CardEffectRules.IsPrintedDamageReward(item.candidate)
             && item.candidate.Parameters.GetValueOrDefault("triggerIndex", -1) == owner);
-        if (hostEntry.candidate is null) return EstimatedEffectValue(operation);
+        if (hostEntry.candidate is null) return RawValue(operation);
         var resolutions = LinkedResolutionMultiplier(hostEntry.candidate, hostEntry.index, operations);
         // Rolling growth compounds with both how often it is gained and how often the enlarged hit resolves later.
         // Infer the quadratic coefficient from native Rolling Boulder rather than assigning N^2 a full ordinary-hit
@@ -2107,7 +2074,7 @@ internal static class EffectBalanceModel
         var damageSlot = spec.Values.FirstOrDefault(value => value.Id == "damage")
             ?? spec.Values.FirstOrDefault(value => value.Explicit && value.Source == "fixed");
         var damagePerHit = Math.Max(0, (damageSlot?.BaseValue ?? 1) + (damageSlot?.Offset ?? 0));
-        return (damagePerHit + 1d) * DamageValueMultiplier(operation) * 100d;
+        return (damagePerHit + 1d) * DamageValueMultiplier(operation) * (double)Param("UnitPrice");
     }
 
     private static double SumAvailableAddedHitValue(IReadOnlyList<GeneratorOperation> operations) => operations
@@ -2302,7 +2269,8 @@ internal static class EffectBalanceModel
         center = 0;
         var operation = new GeneratorOperation(atom.Template, atom.Scope, string.Empty,
             new Dictionary<string, int>(), RequiresSingleTarget: atom.RequiresSingleTarget,
-            RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(atom), LocalizedText: atom.LocalizedText);
+            RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(atom), LocalizedText: atom.LocalizedText,
+            LocalizationId: atom.SemanticId);
         var dependent = TryDependentNumericIncrease(operation, out var slotId, out _);
         if (!dependent && atom.Template is not ("R:PlaySelectedSkillMultipleTimes"
             or "D:AutoPlayRandomAttackFromDraw" or "I:AutoPlayRandomAttackFromHand"))
@@ -2357,7 +2325,7 @@ internal static class EffectBalanceModel
         if (family == DependentNumericFamily.Block)
         {
             hosts = hosts.Where(item => CardEffectRules.PrintedBlockValueSlot(item.Operation) is not null);
-            referenceValue = 120d;
+            referenceValue = (double)Param("UnitPrice", 1);
         }
         else
         {
@@ -2370,7 +2338,7 @@ internal static class EffectBalanceModel
                 hosts = hosts.Where(item => item.Operation.Template is "N:AllD" or "CL:RollingAllDamage"
                     && item.Operation.Parameters.GetValueOrDefault("triggerIndex", -1) == triggerIndex);
             }
-            referenceValue = 100d;
+            referenceValue = (double)Param("UnitPrice");
         }
 
         var staticExtraHits = family == DependentNumericFamily.Damage
@@ -2387,7 +2355,7 @@ internal static class EffectBalanceModel
         {
             double perPoint;
             if (family == DependentNumericFamily.Block)
-                perPoint = 120d;
+                perPoint = (double)Param("UnitPrice", 1);
             else
             {
                 var intrinsicHits = Math.Max(1, OperationRuntimeSpecCompiler.GetOrCompile(host).Values
@@ -2396,7 +2364,7 @@ internal static class EffectBalanceModel
                 // on every intrinsic/dynamic/static hit. Adaptation's +1 per extra hit belongs to the hit modifier,
                 // not to a coefficient increase, so the marginal value is exactly hit count * target geometry.
                 var resolvedHits = (dynamicTotalHits > 0d ? dynamicTotalHits : intrinsicHits) + staticExtraHits;
-                perPoint = Math.Max(0d, resolvedHits) * DamageValueMultiplier(host) * 100d;
+                perPoint = Math.Max(0d, resolvedHits) * DamageValueMultiplier(host) * (double)Param("UnitPrice");
             }
             var availability = OstyAvailabilityMultiplier(host, hostIndex, operations);
             if (!CardEffectRules.RequiresPreexistingLivingOsty(host.Template)

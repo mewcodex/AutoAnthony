@@ -17,6 +17,8 @@
     <EmbeddedResource Include="Data\fool_components.json" />
     <EmbeddedResource Include="Data\catalog_runtime_specs.json" />
     <EmbeddedResource Include="Data\catalog_recipes.json" />
+    <EmbeddedResource Include="Data\generation_rules_original.json" />
+    <EmbeddedResource Include="Data\generation_parameters.json" />
     <EmbeddedResource Include="Data\native_reference_cards.json" />
     <EmbeddedResource Include="Data\native_reference_components.json" />
   </ItemGroup>

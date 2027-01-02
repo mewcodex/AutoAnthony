@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -59,14 +61,14 @@ public static class DerivativePoolConstraintResolver
                     bindFailure = $"No produced derivative can satisfy {operation.Template}.";
                     return false;
                 }
-                var totalWeight = candidates.Sum(candidate => requireExhausting
+                var totalWeight = candidates.Sum(candidate => !On("RepairOptions", 2) ? 1 : requireExhausting
                     ? remainingExhausting[candidate.Id]
                     : remaining[candidate.Id]);
                 var roll = random.Next(totalWeight);
                 var selected = candidates[0];
                 foreach (var candidate in candidates)
                 {
-                    var weight = requireExhausting
+                    var weight = !On("RepairOptions", 2) ? 1 : requireExhausting
                         ? remainingExhausting[candidate.Id]
                         : remaining[candidate.Id];
                     if (roll < weight) { selected = candidate; break; }
@@ -103,7 +105,7 @@ public static class DerivativePoolConstraintResolver
             if (!AtomicReferences.TryGetValue(operation.Template, out var derivativeId)) continue;
             if (remaining.GetValueOrDefault(derivativeId) <= 0)
             {
-                failure = $"No Common/Uncommon producer remains for atomic {operation.Template}/{derivativeId}.";
+                failure = $"No eligible producer remains for atomic {operation.Template}/{derivativeId}.";
                 return false;
             }
             remaining[derivativeId]--;
@@ -139,6 +141,7 @@ public static class DerivativePoolConstraintResolver
     public static bool TryRepairAndResolve(GeneratedCard[] cards, IReadOnlyList<GeneratedRarity> rarities,
         RandomCardGenerator generator, Random random, int replacementAttemptLimit, out string failure)
     {
+        using var scope = new GenerationPolicies.Scope(generator.Policies);
         if (cards.Length != rarities.Count)
         {
             failure = "Card and rarity counts differ while repairing derivative references.";
@@ -146,7 +149,8 @@ public static class DerivativePoolConstraintResolver
         }
 
         failure = string.Empty;
-        var maximumRepairs = Math.Max(8, cards.Length * 2);
+        var maximumRepairs = generator.Policies.Get(PolicyKind.RepairPasses) is { } passes
+            ? Math.Max(8, cards.Length * passes[0]) : 0;
         for (var repair = 0; repair <= maximumRepairs; repair++)
         {
             // Binding is speculative because a failed matching order may already have rebound some slots.  Commit
@@ -167,14 +171,14 @@ public static class DerivativePoolConstraintResolver
             var candidates = Enumerable.Range(0, cards.Length)
                 // Starting-card coverage is a separate invariant.  It is cheaper and safer to retain Basic slots
                 // and let the bounded outer pool retry handle the exceptionally rare all-Basic deadlock.
-                .Where(index => rarities[index] != GeneratedRarity.Basic)
+                .Where(index => rarities[index] != GeneratedRarity.Basic && (On("SlotProtection", 3) || rarities[index] != GeneratedRarity.Ancient))
                 .Where(index => HasProducedDerivativeReference(cards[index]))
                 .OrderByDescending(index => cards[index].Operations.Count(operation =>
                     AtomicReferences.TryGetValue(operation.Template, out var id)
                     && deficientAtomicIds.Contains(id)))
-                .ThenByDescending(index => ReferencePressure(cards[index]))
+                .ThenByDescending(index => On("RepairOptions", 3) ? ReferencePressure(cards[index]) : 0)
                 // Prefer Rare/Ancient consumers over Common/Uncommon cards, which may also be producers.
-                .ThenByDescending(index => rarities[index] is GeneratedRarity.Rare or GeneratedRarity.Ancient)
+                .ThenByDescending(index => On("RepairPriority", 4) && rarities[index] is GeneratedRarity.Rare or GeneratedRarity.Ancient)
                 .ThenBy(_ => random.Next())
                 .ToArray();
             if (candidates.Length == 0)
@@ -211,11 +215,11 @@ public static class DerivativePoolConstraintResolver
                             + (OstyPoolConstraintResolver.HasOstyEffect(card) ? 1 : 0);
                         var prospectiveSummons = summonsWithoutCandidate
                             + (OstyPoolConstraintResolver.HasSummonEffect(card) ? 1 : 0);
-                        if (prospectiveOsty > prospectiveSummons) return false;
+                        if (generator.Policies.SupportGap(PolicyKind.OstySupport, prospectiveOsty, prospectiveSummons) > 0) return false;
                         var prospectiveSly = slyWithoutCandidate + (SlyPoolConstraintResolver.HasSly(card) ? 1 : 0);
                         var prospectiveDiscard = discardWithoutCandidate
                             + (SlyPoolConstraintResolver.HasDiscardEffect(card) ? 1 : 0);
-                        return prospectiveSly <= prospectiveDiscard;
+                        return generator.Policies.SupportGap(PolicyKind.SlySupport, prospectiveSly, prospectiveDiscard) <= 0;
                     }
                 }
                 catch (InvalidOperationException) { }
@@ -292,17 +296,25 @@ public static class DerivativePoolConstraintResolver
         foreach (var (derivativeId, count) in references)
             if (count > producers.GetValueOrDefault(derivativeId))
                 throw new InvalidOperationException($"Derivative {derivativeId} has {count} references but only "
-                    + $"{producers.GetValueOrDefault(derivativeId)} Common/Uncommon producers.");
+                    + $"{producers.GetValueOrDefault(derivativeId)} eligible supply slots.");
         foreach (var (derivativeId, count) in exhaustingReferences)
             if (count > exhaustingProducers.GetValueOrDefault(derivativeId))
                 throw new InvalidOperationException($"Derivative {derivativeId} has {count} exhausted-pile references "
                     + $"but only {exhaustingProducers.GetValueOrDefault(derivativeId)} producers that retain Exhaust.");
     }
 
+    // An exhaust-pile reference always needs a real source retaining Exhaust. Removing the
+    // capacity rule allows all references to share that source, never an incompatible ID.
+    private static int Capacity(IReadOnlyList<GeneratedCard> cards) =>
+        GenerationPolicies.Current.Get(PolicyKind.DerivativeSupply)?[0]
+            ?? Math.Max(1, cards.Sum(c => c.Operations.Count));
+
     private static Dictionary<string, int> CountProducers(IReadOnlyList<GeneratedCard> cards,
         bool restrictToCommonAndUncommon = true)
     {
         var result = new Dictionary<string, int>(StringComparer.Ordinal);
+        var capacity = Capacity(cards);
+        restrictToCommonAndUncommon &= GenerationPolicies.Current.Get(PolicyKind.CommonProducers) is not null;
         foreach (var card in cards.Where(card => !restrictToCommonAndUncommon
                      || card.Rarity is GeneratedRarity.Common or GeneratedRarity.Uncommon))
         {
@@ -313,10 +325,10 @@ public static class DerivativePoolConstraintResolver
                     var derivative = DerivativeSlotCatalog.Resolve(operation.DerivativeId, operation.Template)
                         ?? throw new InvalidOperationException($"Producer {operation.Template} has no derivative.");
                     var id = DerivativeSlotCatalog.NormalizeProducedId(derivative.Id);
-                    result[id] = result.GetValueOrDefault(id) + 1;
+                    result[id] = result.GetValueOrDefault(id) + capacity;
                 }
                 if (operation.Template is "R:Forge" or "R:ForgePerPriorHit")
-                    result["sword"] = result.GetValueOrDefault("sword") + 1;
+                    result["sword"] = result.GetValueOrDefault("sword") + capacity;
             }
         }
         return result;
@@ -326,6 +338,8 @@ public static class DerivativePoolConstraintResolver
         bool restrictToCommonAndUncommon = true)
     {
         var result = new Dictionary<string, int>(StringComparer.Ordinal);
+        var capacity = Capacity(cards);
+        restrictToCommonAndUncommon &= GenerationPolicies.Current.Get(PolicyKind.CommonProducers) is not null;
         foreach (var card in cards.Where(card => !restrictToCommonAndUncommon
                      || card.Rarity is GeneratedRarity.Common or GeneratedRarity.Uncommon))
         foreach (var operation in card.Operations.Where(operation => DerivativeSlotCatalog.IsProducer(operation.Template)))
@@ -335,7 +349,7 @@ public static class DerivativePoolConstraintResolver
             var enchantment = DerivativeSlotCatalog.ResolveEnchantment(operation.DerivativeId,
                 operation.DerivativeEnchantmentId, operation.Template);
             if (derivative.HasExhaust && enchantment?.Id != "souls_power")
-                result[derivative.Id] = result.GetValueOrDefault(derivative.Id) + 1;
+                result[derivative.Id] = result.GetValueOrDefault(derivative.Id) + capacity;
         }
         return result;
     }

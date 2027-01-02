@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -15,7 +17,7 @@ public static class SlyPoolConstraintResolver
     {
         var slyCards = cards.Count(HasSly);
         var discardCards = cards.Count(HasDiscardEffect);
-        if (slyCards > discardCards)
+        if (GenerationPolicies.Current.SupportGap(PolicyKind.SlySupport, slyCards, discardCards) > 0)
             throw new InvalidOperationException(
                 $"Pool contains {slyCards} Sly cards but only {discardCards} cards with discard effects.");
     }
@@ -27,16 +29,17 @@ public static class SlyPoolConstraintResolver
     public static bool TryResolve(GeneratedCard[] cards, IReadOnlyList<GeneratedRarity> rarities,
         RandomCardGenerator generator, Random random, int replacementAttemptLimit, out string failure)
     {
+        using var scope = new GenerationPolicies.Scope(generator.Policies);
         if (cards.Length != rarities.Count)
         {
             failure = "Card and rarity counts differ while resolving the Sly/discard support constraint.";
             return false;
         }
 
-        while (cards.Count(HasSly) > cards.Count(HasDiscardEffect))
+        while (generator.Policies.SupportGap(PolicyKind.SlySupport, cards.Count(HasSly), cards.Count(HasDiscardEffect)) > 0)
         {
             var candidates = Enumerable.Range(0, cards.Length)
-                .Where(index => rarities[index] != GeneratedRarity.Basic)
+                .Where(index => rarities[index] != GeneratedRarity.Basic && (On("SlotProtection", 2) || rarities[index] != GeneratedRarity.Ancient))
                 .Where(index => HasSly(cards[index]) && !HasDiscardEffect(cards[index]))
                 .OrderBy(_ => random.Next())
                 .ToArray();
@@ -57,11 +60,15 @@ public static class SlyPoolConstraintResolver
                 {
                     // Sly cards are fixed-cost by construction. Suppressing derivative references makes this
                     // repair incapable of adding new demand to an already-resolved derivative supply graph.
-                    var replacement = generator.GenerateReferenceFreeWithoutSpecialXMatching(rarities[index],
-                        card => !HasSly(card)
-                            && ostyWithoutCandidate + (OstyPoolConstraintResolver.HasOstyEffect(card) ? 1 : 0)
-                            <= summonsWithoutCandidate
-                               + (OstyPoolConstraintResolver.HasSummonEffect(card) ? 1 : 0));
+                    bool Accept(GeneratedCard card) => !HasSly(card)
+                        && (!On("RepairOptions", 1) || SpecialXCardConverter.IsOrdinaryX(card)
+                            == SpecialXCardConverter.IsOrdinaryX(cards[index]))
+                        && generator.Policies.SupportGap(PolicyKind.OstySupport,
+                            ostyWithoutCandidate + (OstyPoolConstraintResolver.HasOstyEffect(card) ? 1 : 0),
+                            summonsWithoutCandidate + (OstyPoolConstraintResolver.HasSummonEffect(card) ? 1 : 0)) <= 0;
+                    var replacement = On("RepairOptions", 1) && SpecialXCardConverter.IsSpecial(cards[index])
+                        ? generator.GenerateReferenceFreeSpecialXMatching(rarities[index], Accept)
+                        : generator.GenerateReferenceFreeWithoutSpecialXMatching(rarities[index], Accept);
                     cards[index] = replacement;
                     replaced = true;
                 }

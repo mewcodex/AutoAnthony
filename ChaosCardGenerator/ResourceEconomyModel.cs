@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -7,32 +9,32 @@ namespace ChaosCardGenerator;
 /// </summary>
 internal static class ResourceEconomyModel
 {
-    private const double StarEnergyEquivalent = 0.5d;
+    private static double StarEnergyEquivalent => Factor("RefundRates");
     // Delayed resource and non-resource payoffs share the same temporal discount. Multi-turn refunds use the
     // geometric sum supplied by EffectBalanceModel rather than treating every future turn as equally valuable.
-    private const double NextTurnRefundFactor = EffectBalanceModel.NextTurnValueMultiplier;
-    private const double PersistentTriggerTurns = 2.4d;
+    private static double NextTurnRefundFactor => EffectBalanceModel.NextTurnValueMultiplier;
+    private static double PersistentTriggerTurns => Factor("RefundRates", 1);
     // Double Energy has no fixed numeric slot: its live result still depends on the player's current Energy.
     // For generation budgets, use the requested two-Energy expectation without reclassifying the proxy as an
     // ordinary Gain Energy operation (which would incorrectly make it numeric-upgradeable and require an icon).
-    private const double DoubleEnergyExpectedRefund = 2d;
+    private static double DoubleEnergyExpectedRefund => Factor("RefundRates", 2);
 
     // A card still consumes one draw at zero Energy, so zero cost retains meaningful positive budget.  Above one
     // Energy, draw efficiency makes the curve deliberately superlinear: 2 costs a little more than twice the
     // one-cost budget and 3 costs materially more than three times it.
-    private static readonly (double Cost, double Strength)[] DesiredCurve =
+    private static (double Cost, double Strength)[] DesiredCurve =>
     [
-        (-2d, 0.12d),
-        (-1d, 0.28d),
-        (0d, 0.55d),
-        (1d, 1d),
-        (2d, 2.15d),
-        (3d, 3.40d),
+        (-2d, Factor("StrengthCurve")),
+        (-1d, Factor("StrengthCurve", 1)),
+        (0d, Factor("StrengthCurve", 2)),
+        (1d, Factor("StrengthCurve", 3)),
+        (2d, Factor("StrengthCurve", 4)),
+        (3d, Factor("StrengthCurve", 5)),
         // Bury is the clean native four-Energy anchor: an Uncommon with one unconditional 52-damage line.
         // The 4.65 point keeps that result near 52 after the shared rarity sampler, while the monotone marginal
         // slope preserves one continuous curve for damage, Block, Forge and every other scalable reward.
-        (4d, 4.65d),
-        (5d, 6.00d)
+        (4d, Factor("StrengthCurve", 6)),
+        (5d, Factor("StrengthCurve", 7))
     ];
 
     // Numeric families were historically instantiated against these integer ExpectedLineValue tiers.  Keeping the
@@ -153,16 +155,16 @@ internal static class ResourceEconomyModel
     internal static int NegativeFamilyWeight(IEnumerable<ComponentAtom> family, double effectiveCost)
     {
         if (double.IsNaN(effectiveCost) || effectiveCost >= 0d) return 100;
-        var debt = Math.Min(3d, -effectiveCost);
+        var debt = Math.Min(Param("DebtSelection"), -effectiveCost);
         return family.Any(CardEffectRules.IsNegativeEffect)
-            ? (int)Math.Round(100d + debt * 180d)
-            : (int)Math.Round(Math.Max(35d, 100d - debt * 22d));
+            ? (int)Math.Round(100d + debt * Param("DebtSelection", 1))
+            : (int)Math.Round(Math.Max(Param("DebtSelection", 2), 100d - debt * Param("DebtSelection", 3)));
     }
 
-    internal static int NegativeExtraLineChance(double effectiveCost)
+    internal static int NegativeExtraLineChance(double effectiveCost, int[] settings)
     {
         if (double.IsNaN(effectiveCost) || effectiveCost >= 0d) return 0;
-        return (int)Math.Round(Math.Min(90d, 42d + -effectiveCost * 24d));
+        return (int)Math.Round(Math.Min(settings[2], settings[0] + -effectiveCost * settings[1]));
     }
 
     private static double Interpolate(IReadOnlyList<(double Cost, double Strength)> curve, double cost)
@@ -185,18 +187,19 @@ internal static class ResourceEconomyModel
 
     internal static double CostForBudgetStrength(double strength)
     {
-        if (strength <= DesiredCurve[0].Strength) return DesiredCurve[0].Cost;
-        for (var index = 1; index < DesiredCurve.Length; index++)
+        var curve = DesiredCurve;
+        if (strength <= curve[0].Strength) return curve[0].Cost;
+        for (var index = 1; index < curve.Length; index++)
         {
-            var right = DesiredCurve[index];
+            var right = curve[index];
             if (strength > right.Strength) continue;
-            var left = DesiredCurve[index - 1];
+            var left = curve[index - 1];
             var progress = (strength - left.Strength) / (right.Strength - left.Strength);
             return left.Cost + (right.Cost - left.Cost) * progress;
         }
 
-        var last = DesiredCurve[^1];
-        var prior = DesiredCurve[^2];
+        var last = curve[^1];
+        var prior = curve[^2];
         var slope = (last.Strength - prior.Strength) / (last.Cost - prior.Cost);
         return last.Cost + (strength - last.Strength) / slope;
     }

@@ -29,6 +29,9 @@
     <Reference Include="0Harmony"><HintPath>$(Sts2LibDir)\0Harmony.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\ChaosCardGenerator\GenerationPolicies.cs" Link="Generator\GenerationPolicies.cs" />
+    <Compile Include="..\ChaosCardGenerator\GenerationParameters.cs" Link="Generator\GenerationParameters.cs" />
+    <Compile Include="..\ChaosCardGenerator\GenerationExclusions.cs" Link="Generator\GenerationExclusions.cs" />
     <Compile Include="..\ChaosCardGenerator\RandomCardGenerator.cs" Link="Generator\RandomCardGenerator.cs" />
     <Compile Include="..\ChaosCardGenerator\GeneratedCardTagPolicy.cs" Link="Generator\GeneratedCardTagPolicy.cs" />
     <Compile Include="..\ChaosCardGenerator\FoolComponentDefinitions.cs" Link="Generator\FoolComponentDefinitions.cs" />
@@ -77,6 +80,8 @@
     <EmbeddedResource Include="..\ChaosCardGenerator\Data\catalog_runtime_specs.json" Link="Data\catalog_runtime_specs.json" />
     <EmbeddedResource Include="..\ChaosCardGenerator\Data\fool_components.json" Link="Data\fool_components.json" />
     <EmbeddedResource Include="..\ChaosCardGenerator\Data\catalog_recipes.json" Link="Data\catalog_recipes.json" />
+    <EmbeddedResource Include="..\ChaosCardGenerator\Data\generation_rules_original.json" Link="Data\generation_rules_original.json" />
+    <EmbeddedResource Include="..\ChaosCardGenerator\Data\generation_parameters.json" Link="Data\generation_parameters.json" />
     <EmbeddedResource Include="..\ChaosCardGenerator\Data\native_reference_cards.json" Link="Data\native_reference_cards.json" />
     <EmbeddedResource Include="..\ChaosCardGenerator\Data\native_reference_components.json" Link="Data\native_reference_components.json" />
   </ItemGroup>

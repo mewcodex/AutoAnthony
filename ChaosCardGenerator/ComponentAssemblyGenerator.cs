@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 internal enum NativeComponentRole { Unlinked, AbilityFoundation, AbilityPayoff, ConditionalPayoff }
@@ -19,17 +21,16 @@ public sealed partial class ComponentAssemblyGenerator
     static partial void AuditFallback(GeneratedCard card, Func<GeneratedCard, bool>? accept);
     static partial void AuditAssemblyValidationFailure(IReadOnlyList<GeneratorOperation> operations, Exception error);
 
-    private const int AssemblyAttemptsPerShell = 64;
-    private const int ShellRerollLimit = 4;
+    private static int AssemblyAttemptsPerShell => Param("AssemblyTries");
+    private static int ShellRerollLimit => Param("AssemblyTries", 1);
     // Pool repair predicates commonly constrain card type, resource class and one combat role at once. Repeating
     // 64 component rolls on an unsuitable native shell created the multi-second/GB-allocation generation tail.
     // Spread the same bounded search across more independent shells; ordinary unconstrained generation retains
     // its historical 4 x 64 path and therefore keeps its seed/output distribution unchanged.
-    private const int MatchingAssemblyAttemptsPerShell = 4;
-    private const int MatchingShellRerollLimit = 32;
-    private const int DuplicateFailuresPerDensityStep = 3;
-    private const int MaximumAdaptiveEffectCount = 8;
-    internal const double BalancedUpperBoundMultiplier = 1.15d;
+    private static int MatchingAssemblyAttemptsPerShell => Param("AssemblyTries", 2);
+    private static int MatchingShellRerollLimit => Param("AssemblyTries", 3);
+
+    internal static double BalancedUpperBoundMultiplier => Factor("BalanceMax");
     private sealed record ShellFrequencyIndex(
         IReadOnlyDictionary<GeneratedRarity, int> RecipeCountsByRarity,
         IReadOnlyDictionary<GeneratedRarity, int> MinimumEffectCountsByRarity,
@@ -93,6 +94,17 @@ public sealed partial class ComponentAssemblyGenerator
     private readonly ISet<string>? _usedEffectSignatures;
     private readonly ISet<string>? _usedPoolUniqueComponents;
     private readonly SpecialXGenerationMode _specialXMode;
+    internal GenerationExclusions Exclusions { get; init; } = GenerationExclusions.Default;
+    private GenerationPolicies Policies => Exclusions.Policies;
+    private GenerationStyle Style => Exclusions.Style ?? GenerationStyle.For(_unlockComponentRoles);
+    private int ApplyReward(ComponentAtom atom, int value) => _valuePolicy is BuiltInComponentValuePolicy
+        ? Style.Reward(atom, value) : _valuePolicy.ApplyValueBonuses(atom, value, _character, _unlockComponentRoles);
+    internal bool CanRetryPool { get; init; }
+    internal Dictionary<string, int> PoolCounts { get; init; } = new(StringComparer.Ordinal);
+
+    private bool PoolFull(string key) => Policies.PoolMaximum == 1
+        ? _usedPoolUniqueComponents?.Contains(key) == true
+        : PoolCounts.GetValueOrDefault(key) >= Policies.PoolMaximum;
     private GeneratedCharacter? BalanceCharacter => _unlockComponentRoles ? null : _character;
 
     public ComponentAssemblyGenerator(Random random, ISet<string>? usedChineseNames = null, ISet<string>? usedEnglishNames = null)
@@ -126,7 +138,9 @@ public sealed partial class ComponentAssemblyGenerator
         _valuePolicy = profile.ValuePolicy;
         _keywordPolicy = profile.KeywordPolicy;
         _profileId = profileRegistrationId ?? profile.Id;
-        var index = ShellFrequencyIndexes.GetValue(_catalog, CreateShellFrequencyIndex);
+        var index = Row("ShellOdds").SequenceEqual(GenerationParameters.Specs["ShellOdds"].Defaults) && On("ShellRules")
+            ? ShellFrequencyIndexes.GetValue(_catalog, CreateShellFrequencyIndex)
+            : CreateShellFrequencyIndex(_catalog);
         _recipeCountsByRarity = index.RecipeCountsByRarity;
         _minimumEffectCountsByRarity = index.MinimumEffectCountsByRarity;
         _tagCountsByRarity = index.TagCountsByRarity;
@@ -160,7 +174,7 @@ public sealed partial class ComponentAssemblyGenerator
         ShellSampleTable BuildSampleTable(GeneratedRarity rarity)
         {
             bool SameRarity(IroncladCardRecipe recipe) => recipe.OriginalRarity == rarity
-                || rarity == GeneratedRarity.Ancient && recipe.OriginalRarity == GeneratedRarity.Rare;
+                || On("ShellRules") && rarity == GeneratedRarity.Ancient && recipe.OriginalRarity == GeneratedRarity.Rare;
             var fixedCount = fixedEnergy.Count(SameRarity);
             var xCount = energyX.Count(SameRarity);
             return new(fixedCount + xCount, xCount, Weigh(fixedEnergy, fixedCount), Weigh(energyX, xCount));
@@ -169,11 +183,11 @@ public sealed partial class ComponentAssemblyGenerator
             {
                 // About 90% of shells come from the same native rarity. Keep every cross-rarity shell reachable.
                 var sameRarityWeight = sameRarityCount == 0 ? 1
-                    : Math.Max(1, (int)Math.Ceiling(9d * (recipes.Length - sameRarityCount) / sameRarityCount));
+                    : Math.Max(1, (int)Math.Ceiling((double)Param("ShellOdds") * (recipes.Length - sameRarityCount) / sameRarityCount));
                 var cumulative = 0L;
                 var weights = recipes.Select(recipe => cumulative +=
                     (SameRarity(recipe) ? sameRarityWeight : 1)
-                    * (rarity == GeneratedRarity.Basic && recipe.Type == GeneratedCardType.Power ? 25 : 100)).ToArray();
+                    * (rarity == GeneratedRarity.Basic && recipe.Type == GeneratedCardType.Power ? Param("ShellOdds", 1) : 100)).ToArray();
                 return new WeightedShells(recipes, weights);
             }
         }
@@ -198,13 +212,11 @@ public sealed partial class ComponentAssemblyGenerator
 
     public GeneratedCard Generate()
     {
-        var rarity = _unlockComponentRoles
-            ? Pick((GeneratedRarity.Basic, 4), (GeneratedRarity.Common, 20), (GeneratedRarity.Uncommon, 35), (GeneratedRarity.Rare, 25), (GeneratedRarity.Ancient, 2))
-            : _character == GeneratedCharacter.Colorless
-            ? Pick((GeneratedRarity.Uncommon, 31), (GeneratedRarity.Rare, 21))
-            : _character != GeneratedCharacter.Ironclad
-            ? Pick((GeneratedRarity.Basic, 4), (GeneratedRarity.Common, 20), (GeneratedRarity.Uncommon, 35), (GeneratedRarity.Rare, 25), (GeneratedRarity.Ancient, 2))
-            : Pick((GeneratedRarity.Basic, 3), (GeneratedRarity.Common, 20), (GeneratedRarity.Uncommon, 35), (GeneratedRarity.Rare, 25), (GeneratedRarity.Ancient, 2));
+        using var policyScope = new GenerationPolicies.Scope(Policies);
+        var rarity = !_unlockComponentRoles && _character == GeneratedCharacter.Colorless
+            ? (GeneratedRarity)((int)GeneratedRarity.Uncommon + WeightedIndex(_random, "StandaloneColorless"))
+            : (GeneratedRarity)WeightedIndex(_random, !_unlockComponentRoles && _character == GeneratedCharacter.Ironclad
+                ? "StandaloneWarrior" : "StandaloneRarity");
         return Generate(rarity);
     }
 
@@ -222,21 +234,21 @@ public sealed partial class ComponentAssemblyGenerator
     internal GeneratedCard GenerateMatching(GeneratedRarity rarity, Func<GeneratedCard, bool>? accept,
         bool shortRepairSearch = false)
     {
+        using var scope = new GenerationPolicies.Scope(Policies);
         // These are card-level mode rolls, not assembly-attempt rolls. A difficult shell therefore cannot bias
         // either advertised probability merely by consuming more retries than an ordinary shell.
         var raiseAggressiveEffectFloor = !_balancedValues
-            && AggressiveModeTuning.ShouldRaiseEffectCountFloor(false, _random.Next(100));
+            && Policies.Get(PolicyKind.AggressiveFloor) is { } floor && _random.Next(100) < floor[0];
         var softenAggressiveNegative = !_balancedValues
             && AggressiveModeTuning.ShouldOptimizeNegatives(false, _random.Next(100));
-        var wantsNonBasicStarPayment = NumericGenerationTuning.SampleNonBasicStarPayment(
-            _random, _unlockComponentRoles || _character == GeneratedCharacter.Regent, rarity,
-            ultimateChaos: _unlockComponentRoles);
+        var wantsNonBasicStarPayment = (Style.SharedResources || _character == GeneratedCharacter.Regent)
+            && rarity != GeneratedRarity.Basic && _random.Next(Style.StarEvery) == 0;
         IroncladCardRecipe? lastShell = null;
         var duplicateFailures = 0;
         // A pool-repair predicate may require a different card type/resource shell (for example starter damage).
         // Give that bounded search enough independent shells instead of failing and regenerating the entire pool.
         var shellRerollLimit = accept is null ? ShellRerollLimit : MatchingShellRerollLimit;
-        if (shortRepairSearch) shellRerollLimit = Math.Min(shellRerollLimit, 8);
+        if (shortRepairSearch) shellRerollLimit = Math.Min(shellRerollLimit, Param("RepairAttempts"));
         var assemblyAttemptsPerShell = accept is null
             ? AssemblyAttemptsPerShell : MatchingAssemblyAttemptsPerShell;
         for (var shellAttempt = 0; shellAttempt < shellRerollLimit; shellAttempt++)
@@ -253,7 +265,7 @@ public sealed partial class ComponentAssemblyGenerator
         string? lastFallbackFailure = null;
         // A local pool repair can try other slots or a new pool. Do not spend the full standalone-card
         // recovery budget on each incompatible slot. Count-based limits stay deterministic across peers.
-        var fallbackLimit = shortRepairSearch ? 8 : 256;
+        var fallbackLimit = shortRepairSearch ? Param("RepairAttempts", 1) : Param("RepairAttempts", 2);
         for (var fallbackAttempt = 0; fallbackAttempt < fallbackLimit; fallbackAttempt++)
         {
             // A predicate can require a card type/resource class that the final speculative shell cannot express.
@@ -277,6 +289,7 @@ public sealed partial class ComponentAssemblyGenerator
                 continue;
             }
             AuditFallback(fallback, accept);
+            if (!Policies.Accepts(_random, fallback.Operations, rarity, fallback.Type, fallback.Cost)) continue;
             if (TryFinalizeUniqueCard(fallback, ref duplicateFailures, accept, out var finalized)) return finalized;
         }
         throw new InvalidOperationException($"Could not produce a unique emergency fallback for {_character}/{rarity}. "
@@ -291,10 +304,10 @@ public sealed partial class ComponentAssemblyGenerator
         var shoot = _shootSampling.Modifier;
         // Select this exclusive shape once per shell, using native rarity/type coverage. Sampling the modifier
         // only after ordinary component selection made Rare Shoot cards vanish behind multi-effect assemblies.
-        var wantsShoot = shoot is not null && shell.Type == GeneratedCardType.Attack
+        var wantsShoot = shoot is not null && Policies.Available(shoot) && shell.Type == GeneratedCardType.Attack
             && shell.Target == TargetMode.SingleEnemy
             && _shootSampling.Chance.TryGetValue(CharacterComponentCatalogs.ComponentRarity(rarity), out var shootChance)
-            && _random.NextDouble() < shootChance;
+            && _random.NextDouble() < shootChance * (Policies.Weight(shoot) / 100d) * Factor("ShellOdds", 2);
         // Rejected assemblies are expected. Keep them in an iterative loop: rare shells with a very low legal
         // acceptance rate must not accumulate one stack frame per retry or keep the worker alive forever.
         for (var assemblyAttempt = 0; assemblyAttempt < assemblyAttemptLimit; assemblyAttempt++)
@@ -302,11 +315,10 @@ public sealed partial class ComponentAssemblyGenerator
         // Type and target still come from the native shell distribution. On an assembly failure, keep that shell and
         // redraw components so type-specific acceptance rates cannot distort the sampled distribution. Sample cost
         // first so it can constrain both effect count and numeric tier on cheap cards.
-        var usesSharedResourceShell = _unlockComponentRoles || _character == GeneratedCharacter.Regent;
+        var usesSharedResourceShell = Style.SharedResources || _character == GeneratedCharacter.Regent;
         var nativeStarCost = usesSharedResourceShell ? shell.StarCost : -1;
         var hasStarCostX = wantsNonBasicStarPayment && usesSharedResourceShell && shell.HasStarCostX
-            && NumericGenerationTuning.KeepStarXCost(_random, hasStarCostX: true,
-                ultimateChaos: _unlockComponentRoles);
+            && NumericGenerationTuning.KeepStarX(_random, Style);
         var starCost = hasStarCostX
             ? -1
             : rarity == GeneratedRarity.Basic
@@ -315,21 +327,20 @@ public sealed partial class ComponentAssemblyGenerator
                     ? NumericGenerationTuning.SampleNonBasicFixedStarCost(_random, nativeStarCost, rarity)
                     : -1;
         var budgetCost = SampleCost(shell.Type, rarity, shell.Cost == -1, starCost > 0 || hasStarCostX);
-        var plannedCost = NumericGenerationTuning.ApplyUltimateEnergyCostDiscount(
-            _random, budgetCost, _unlockComponentRoles);
+        var plannedCost = Style.Discount(_random, budgetCost);
         // A printed 0-Energy card with no Star payment has already reached the floor: any effect that lowers
         // this card's own cost is dead text. Fixed/X Star costs still represent a real resource payment and are
         // intentionally excluded from this rule.
         var isZeroResourceCard = plannedCost == 0 && starCost <= 0 && !hasStarCostX;
         // Two fixed Stars buy one ordinary Energy tier. Keep the conversion linear at high Star costs too:
         // for example, 1 Energy + 2 Stars is budgeted exactly like a 2-Energy card.
-        var starBudget = hasStarCostX ? 2 : CardEffectRules.StarCostEnergyEquivalent(starCost);
+        var starBudget = hasStarCostX ? Param("StarBudget") : CardEffectRules.StarCostEnergyEquivalent(starCost);
         var effectiveBudget = budgetCost < 0 ? budgetCost : budgetCost + starBudget;
         var printedResourceCost = ResourceEconomyModel.PrintedCost(plannedCost, starCost,
             hasEnergyX: plannedCost < 0, hasStarX: hasStarCostX);
         // Start from the native effect-count distribution, then apply mild cost and rarity adjustments.
-        var componentCount = NumericGenerationTuning.ApplyUltimateComponentBonus(
-            _random, PickComponentCount(rarity, effectiveBudget, shell.Type), _unlockComponentRoles);
+        var componentCount = Policies.Bonus(
+            _random, PickComponentCount(rarity, effectiveBudget, shell.Type), Style.ExtraEffects);
         var (temporaryMinimum, temporaryMaximum) = AdaptiveEffectCountWindow(duplicateFailures);
         var rarityEffectCountMinimum = RarityEffectCountMinimum(rarity);
         if (raiseAggressiveEffectFloor)
@@ -338,6 +349,8 @@ public sealed partial class ComponentAssemblyGenerator
             temporaryMaximum = Math.Max(temporaryMaximum, temporaryMinimum);
         }
         componentCount = Math.Clamp(componentCount, temporaryMinimum, temporaryMaximum);
+        if (Policies.Get(PolicyKind.PlannedRange, rarity) is { } range)
+            componentCount = Math.Clamp(componentCount, range[0], range[1]);
         var operations = new List<GeneratorOperation>();
         var slots = new CardSlotContext();
         var difficultConditionBonusGranted = false;
@@ -355,8 +368,9 @@ public sealed partial class ComponentAssemblyGenerator
                 if (wantsShoot && (!CardEffectRules.IsEnemyDamage(candidate)
                     || OperationRuntimeSpecCompiler.GetOrCompile(candidate).Target != "selected_enemy"
                     || GeneratedCardTagPolicy.IsOstyAttackCard([CreateCatalogOperation(candidate)]))) continue;
+                if (Policies.AtCapacity(candidate.SemanticId, PoolCounts)) continue;
                 if (ComponentPolicy.PoolUniqueKey(candidate) is { } uniqueKey
-                    && _usedPoolUniqueComponents?.Contains(uniqueKey) == true) continue;
+                    && PoolFull(uniqueKey)) continue;
                 // Resources were resampled above. The native recipe supplies type/target, not the final X kind.
                 if (!IsCompatible(shell.Type, shell.Target, plannedCost, hasStarCostX, candidate, operations)
                     || !slots.CanResolve(candidate.CardReference)) continue;
@@ -370,7 +384,7 @@ public sealed partial class ComponentAssemblyGenerator
                         || CardEffectRules.IsDependencyPrefix(candidate))) continue;
                 // Shuffle still requires an existing draw slot. Count prefixes reserve a local payoff slot below,
                 // exactly like ordinary triggers, instead of disappearing from short Common assemblies.
-                if (index >= componentCount - 1 && candidate.Template == "D:ShuffleAllUnexhaustedIntoDraw") continue;
+                if (On("Flow") && index >= componentCount - 1 && candidate.Template == "D:ShuffleAllUnexhaustedIntoDraw") continue;
                 if (CardEffectRules.IsNextAttackGrantTrigger(candidate)
                     && (shell.Type == GeneratedCardType.Power || index != componentCount - 2)) continue;
                 // Do not spend the final planned slot on an operation that cannot complete the sampled shell.
@@ -379,10 +393,10 @@ public sealed partial class ComponentAssemblyGenerator
                         candidate)) continue;
                 // The first Power component establishes its persistent purpose; until one exists, later slots may
                 // only take the restricted effect paired with a valid first-slot anchor.
-                if (shell.Type == GeneratedCardType.Power && index == 0
+                if (On("Flow", 2) && shell.Type == GeneratedCardType.Power && index == 0
                     && !CardEffectRules.IsPersistentPowerFoundation(candidate)
                     && !CanAnchorRestrictedPowerFoundation(candidate)) continue;
-                if (shell.Type == GeneratedCardType.Power && index != 0 && !powerHasFoundation
+                if (On("Flow", 2) && shell.Type == GeneratedCardType.Power && index != 0 && !powerHasFoundation
                     && !CardEffectRules.IsRestrictedEffect(candidate)) continue;
                 _compatibleCandidates.Add(candidate);
             }
@@ -395,15 +409,15 @@ public sealed partial class ComponentAssemblyGenerator
             var payoffBudget = effectiveBudget
                 + EffectSelectionTuning.PayoffBudgetBonus(operations);
             var atom = InstantiateNumericSlotsStructured(
-                PickForRarity(_compatibleCandidates, rarity, payoffBudget, shell.Type, shell.Target, operations,
-                    currentEffectiveCost),
+                Policies.Prepare(PickForRarity(_compatibleCandidates, rarity, payoffBudget, shell.Type, shell.Target, operations,
+                    currentEffectiveCost)),
                 rarity,
                 payoffBudget,
                 wantsShoot ? 1 : componentCount,
                 operations,
                 plannedCost == 0 && starBudget == 0,
                 shell.Type, arrowDamageHost: wantsShoot);
-            atom = ResolveSlots(atom, effectiveBudget,
+            atom = ResolveSlots(Policies.BoundSample(atom), effectiveBudget,
                 operations.LastOrDefault()?.Template == "D:ForEachEnemy", rarity, out var resolvedSlot);
             var parameters = new Dictionary<string, int>();
             var triggerIndex = LinkedTriggerIndex(operations, atom);
@@ -415,13 +429,15 @@ public sealed partial class ComponentAssemblyGenerator
                 // Flame Barrier's printed clause is two executable components: the attacked trigger and damage.
                 if (triggerIndex < 0)
                 {
+                    if (!Policies.Available("ironclad/flamebarrier/1")) continue;
                     var attackedTriggerIndex = operations.Count;
                     operations.Add(new GeneratorOperation(
                         "C:untilTurnEnd",
                         OperationScope.ConditionalTrigger,
                         "本回合每当你受到一次攻击时。",
                         new Dictionary<string, int>(),
-                        RuntimeSpec: CatalogRuntimeSpecRegistry.Get("ironclad/flamebarrier/1")));
+                        RuntimeSpec: CatalogRuntimeSpecRegistry.Get("ironclad/flamebarrier/1"),
+                        LocalizationId: Policies.SourceId("ironclad/flamebarrier/1")));
                     parameters["triggerIndex"] = attackedTriggerIndex;
                 }
                 var damage = OperationRuntimeSpecCompiler.FixedValue(atom, "damage",
@@ -434,7 +450,7 @@ public sealed partial class ComponentAssemblyGenerator
                     cardTargetSlot,
                     atom.RequiresSingleTarget,
                     RuntimeSpec: OperationRuntimeSpecCompiler.StandaloneRetaliateDamage(
-                        OperationRuntimeSpecCompiler.GetOrCompile(atom))));
+                        OperationRuntimeSpecCompiler.GetOrCompile(atom)), LocalizationId: Policies.SourceId(atom.SemanticId)));
                 continue;
             }
             var nextAttackPayload = triggerIndex >= 0
@@ -450,44 +466,45 @@ public sealed partial class ComponentAssemblyGenerator
             if (wantsShoot && operations.Count == 1)
             {
                 operations.Add(new(shoot!.Template, shoot.Scope, shoot.ChineseText, new Dictionary<string, int>(),
-                    RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(shoot), LocalizedText: LocalizedText(shoot)));
+                    RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(shoot), LocalizedText: LocalizedText(shoot),
+                    LocalizationId: Policies.SourceId(shoot.SemanticId)));
                 break;
             }
             // This fixed rule is priced above a stand-alone ordinary shell. Its native payment is two separate
             // components (Skill-play trigger + referenced Exhaust), not part of the rule. Leave room to sample
             // that continuation instead of repeatedly attempting an unaffordable one-line reconstruction.
             // The continuation remains optional and still passes ordinary legality and whole-card budgets.
-            if (generatedOperation.Template == "A:rule"
+            if (generatedOperation.Template == "A:rule" && Policies.Get(PolicyKind.SkillBonus) is { } skill
                 && OperationRuntimeSpecCompiler.GetOrCompile(generatedOperation).Variant == "skills_cost_zero")
-                componentCount = Math.Min(5, Math.Max(componentCount, operations.Count + 2));
+                componentCount = Math.Min(skill[1], Math.Max(componentCount, operations.Count + skill[0]));
             if (CardEffectRules.IsCurrentBlockDamageModifier(generatedOperation))
                 NormalizeCurrentBlockDamageAnchor(operations, operations.Count - 1);
             var updatedEffectiveCost = ResourceEconomyModel.EffectiveCost(printedResourceCost, operations);
-            if (!resourceDebtBonusLineGranted && componentCount < 5
-                && ResourceEconomyModel.NegativeExtraLineChance(updatedEffectiveCost) is var debtLineChance
+            if (!resourceDebtBonusLineGranted && Policies.Get(PolicyKind.DebtBonus) is { } debt
+                && componentCount < debt[3]
+                && ResourceEconomyModel.NegativeExtraLineChance(updatedEffectiveCost, debt) is var debtLineChance
                 && debtLineChance > 0 && _random.Next(100) < debtLineChance)
             {
                 // Net-resource-positive cards remain legal, including free refund cards.  They merely reserve one
                 // more opportunity for a downside, whose family weight is raised by the same effective-cost debt.
-                componentCount = Math.Min(5, Math.Max(componentCount + 1, operations.Count + 1));
+                componentCount = Math.Min(debt[3], Math.Max(componentCount + 1, operations.Count + 1));
                 resourceDebtBonusLineGranted = true;
             }
             // Explicit downsides never buy extra printed components. Their direct multiplier or linear price is
             // converted later into printed numeric scaling and—only for extreme/non-scalable
             // cases—a cost adjustment. Rarity/cost therefore remain the sole source of ordinary effect density.
-            // Hard one-shot conditions do not consume the ordinary payoff count. Reserve room for two payoffs,
-            // but keep the global five-operation ceiling.
-            if (!difficultConditionBonusGranted
+            // Optional compensation is independent of mandatory trigger completion below.
+            if (!difficultConditionBonusGranted && Policies.Get(PolicyKind.ConditionBonus) is { } bonus
                 && EffectSelectionTuning.DifficultConditionTier(generatedOperation) >= 2
                 && CardEffectRules.TriggerNeedsLinkedEffect(generatedOperation)
-                && componentCount < 5)
+                && componentCount < bonus[1])
             {
-                componentCount = Math.Min(5, Math.Max(componentCount + 1, operations.Count + 2));
+                componentCount = Math.Min(bonus[1], Math.Max(componentCount + 1, operations.Count + bonus[0]));
                 difficultConditionBonusGranted = true;
             }
             if ((CardEffectRules.TriggerNeedsLinkedEffect(generatedOperation)
                  || CardEffectRules.IsDependencyPrefix(generatedOperation))
-                && operations.Count >= componentCount && componentCount < 5)
+                && operations.Count >= componentCount && componentCount < Param("TailBudget"))
             {
                 // Reserve exactly one locally sampled payoff for an ordinary trigger selected in the final planned
                 // slot. This replaces the old hard-coded Block 5 completion without rejecting the whole assembly.
@@ -500,10 +517,18 @@ public sealed partial class ComponentAssemblyGenerator
         if (operations.LastOrDefault() is { } unfinishedDependency
             && CardEffectRules.IsDependencyPrefix(unfinishedDependency))
             continue;
+        if (operations.Count == 0 && !Policies.Available("ironclad/defendironclad/0")) continue;
         if (operations.Count == 0)
-            operations.Add(new GeneratorOperation("N:B", OperationScope.NonTargeted, "获得5点格挡。",
-                new Dictionary<string, int> { ["block"] = 5 },
-                RuntimeSpec: CatalogRuntimeSpecRegistry.Get("ironclad/defendironclad/0")));
+        {
+            const string id = "ironclad/defendironclad/0";
+            var block = Policies.FallbackValue(id, "block", Param("EmptyBlock"));
+            var spec = CatalogRuntimeSpecRegistry.Get(id);
+            if (block != 5)
+                spec = OperationRuntimeSpecCompiler.ApplyUpgradeDelta(spec, "block",
+                    block - spec.Values.Single(v => v.Id == "block").BaseValue);
+            operations.Add(new GeneratorOperation("N:B", OperationScope.NonTargeted, $"获得{block}点格挡。",
+                new Dictionary<string, int> { ["block"] = block }, RuntimeSpec: spec, LocalizationId: Policies.SourceId(id)));
+        }
         // A trigger selected as the final component has no semantic payoff. The old emergency completion appended
         // a hard-coded Block 5, bypassing rarity/cost/trigger-frequency budgets and producing cards such as a
         // one-cost “next turn: gain 5 Block”. Reject and reassemble so the linked effect is sampled normally.
@@ -517,12 +542,12 @@ public sealed partial class ComponentAssemblyGenerator
         // Glass/Plasma consume more per Orb than Lightning/Frost. Rebalance the other scalable rewards against the
         // actual rolled Orb payload. Keep a small unadjusted branch for exact native reconstruction and naturally
         // occurring high-roll combinations.
-        if (_random.Next(100) >= 8)
+        if (_random.Next(100) >= Param("OrbSkip"))
             ApplyOrbBudgetCompensation(operations, rarity, effectiveBudget);
 
         var hasExtremeLifecycleDownside = operations.Any(CardEffectRules.IsExtremeLifecycleDownside);
         AuditAssembly(operations, "02_legal");
-        if (!_unlockComponentRoles && hasExtremeLifecycleDownside && shell.Type == GeneratedCardType.Power
+        if (On("Restrictions", 2) && !_unlockComponentRoles && hasExtremeLifecycleDownside && shell.Type == GeneratedCardType.Power
             && _character is GeneratedCharacter.Ironclad or GeneratedCharacter.Silent)
             continue;
         if (shell.Type == GeneratedCardType.Power
@@ -543,7 +568,7 @@ public sealed partial class ComponentAssemblyGenerator
         // A shell specifies only the resulting type and target. Components remain independently assembled. Reject a
         // result that does not support its shell (for example an Attack without damage, or a targeted shell with no
         // target consumer). This preserves native shell distributions without creating fake target selection.
-        if (finalType != shell.Type || finalTarget != shell.Target)
+        if (On("ShellRules", 1) && (finalType != shell.Type || finalTarget != shell.Target))
             continue;
         // Extreme lifecycle payments now own explicit direct multipliers. They enter the same cost-discount and
         // whole-card scaling pipeline as every other multiplier downside instead of receiving a second hidden
@@ -554,17 +579,11 @@ public sealed partial class ComponentAssemblyGenerator
         // cost discounts and again by the completed-card validator so no generation route can reintroduce a trap.
         if (!operations.Any(CardEffectRules.IsBeneficialEffect))
             continue;
-        var hasVitalityEffect = operations.Any(CardEffectRules.IsHealingOrMaxHp);
         AuditAssembly(operations, "03_shape");
-        var hasRestrictedEffect = operations.Any(CardEffectRules.IsRestrictedEffect);
-        if (!CardEffectRules.HasNoRestrictedSelfCopyAssembly(operations))
-            continue;
-        var movesThisCardAfterPlay = operations.Any(operation => operation.Template is
-            "R:PutThisOnDraw" or "R:ReturnThisToHand");
-        if (movesThisCardAfterPlay && (finalType == GeneratedCardType.Power || hasRestrictedEffect))
-            continue;
-        if (hasVitalityEffect && finalType != GeneratedCardType.Power
-            && operations.Any(CardEffectRules.IsCombatBaseDamageIncrease))
+        var forceExhaust = Policies.ForcesExhaust(operations);
+        if (!Exclusions.AllowsShape(operations, finalType)
+            || finalType == GeneratedCardType.Power && operations.Any(operation =>
+                operation.Template is "R:PutThisOnDraw" or "R:ReturnThisToHand"))
             continue;
         // Sly is deliberately sampled later. It must not participate in downside compensation, numeric scaling,
         // whole-card envelopes or any other budget multiplier.
@@ -572,7 +591,7 @@ public sealed partial class ComponentAssemblyGenerator
         tags = GeneratedCardTagPolicy.NormalizeOperationDerivedTags(tags, operations);
         var customKeywords = SampleCustomKeywords(finalType, operations, rarity, finalCost, starCost,
             hasStarCostX, tags);
-        if (hasRestrictedEffect && finalType != GeneratedCardType.Power && !tags.Contains(CardTag.Exhaust))
+        if (forceExhaust && finalType != GeneratedCardType.Power && !tags.Contains(CardTag.Exhaust))
             tags = tags.Append(CardTag.Exhaust).ToArray();
         // Some useful effects (for example exhausting Statuses) have no scalable printed number. If an explicit
         // payment is attached to such a card, numeric multiplication cannot compensate it at all; grant one cost
@@ -616,10 +635,10 @@ public sealed partial class ComponentAssemblyGenerator
             continue;
         if (!CardEffectRules.HasValidReturnThisToHandCost(printedFinalCost, finalStarCost, hasStarCostX, operations))
             continue;
-        var exactNativeEffectAssembly = IsExactNativeEffectAssembly(rarity, printedFinalCost, finalStarCost, hasStarCostX,
+        var exactNativeEffectAssembly = On("NativeExempt") && IsExactNativeEffectAssembly(rarity, printedFinalCost, finalStarCost, hasStarCostX,
             finalType, finalTarget, operations);
         var exactNativeAssembly = rarity is GeneratedRarity.Rare or GeneratedRarity.Ancient
-            && exactNativeEffectAssembly;
+            && On("NativeExempt", 1) && exactNativeEffectAssembly;
         var finalBudgetEffectiveCost = ResourceEconomyModel.BudgetEffectiveCost(templateFinalCost, finalStarCost,
             templateFinalCost < 0, hasStarCostX, operations);
         if (!exactNativeAssembly)
@@ -690,6 +709,7 @@ public sealed partial class ComponentAssemblyGenerator
             if (_random.Next(100) >= tinyRewardAcceptance)
                 continue;
         }
+        if (!Policies.Accepts(_random, operations, rarity, finalType, templateFinalCost)) continue;
         // Preserve balanced-mode seed output: the retired post-budget bonus branch consumed one percentile roll
         // here even though it could never append in balanced mode. Aggressive mode uses its card-level rolls above.
         if (_balancedValues)
@@ -727,7 +747,7 @@ public sealed partial class ComponentAssemblyGenerator
                 finalType, tags, hasFinalPrintedResourceCost, _balancedValues, _character,
                 _unlockComponentRoles, baseEnergyCost: printedFinalCost))
             continue;
-        if (SlyKeywordTuning.IsPureImmediateSelfRefund(templateFinalCost, operations) && !hasSly)
+        if (On("SlyRules", 3) && SlyKeywordTuning.IsPureImmediateSelfRefund(templateFinalCost, operations) && !hasSly)
             continue;
         if (hasSly)
             tags = tags.Append(CardTag.Sly).ToArray();
@@ -735,12 +755,13 @@ public sealed partial class ComponentAssemblyGenerator
         AuditAssembly(operations, "08_final_envelope");
         // Planned component weights alone cannot fully control visible density: a trigger selected in the last
         // slot must gain its payoff, while resource debt and meaningful downsides may reserve compensation lines.
-        // Apply a soft final-distribution correction to Basic cards only.  Dense legal cards retain a clear 70%
-        // acceptance chance, so every native structure remains reachable and no semantic clause is truncated.
+        // Count rendered lines separately from planned slots. Never truncate a completed trigger chain.
         var printedEffectLines = renderedChineseDescription.Count(character => character == '\n') + 1;
         if (raiseAggressiveEffectFloor && printedEffectLines < rarityEffectCountMinimum + 1)
             continue;
-        if (rarity == GeneratedRarity.Basic && printedEffectLines >= 3 && _random.Next(100) < 30)
+        if (Policies.Get(PolicyKind.LineLimit, rarity) is { } lines && printedEffectLines > lines[0])
+            continue;
+        if (Policies.Reroll(_random, rarity, printedEffectLines))
             continue;
         var baseCard = new GeneratedCard(
             printedFinalCost,
@@ -764,7 +785,7 @@ public sealed partial class ComponentAssemblyGenerator
         // the comparatively expensive upgrade search and final validation. Numeric-random mode must wait until its
         // deterministic post-roll projection in TryFinalizeUniqueCard.
         if (!_randomizeNumericValues && accept is not null && !accept(baseCard)) continue;
-        var upgrade = CardUpgradeGenerator.Generate(baseCard, _random, _unlockComponentRoles, _profileId,
+        var upgrade = CardUpgradeGenerator.GenerateForRules(Policies, baseCard, _random, _unlockComponentRoles, _profileId,
             _keywordPolicy);
         AuditAssembly(operations, upgrade.Effects.Count == 0
             ? $"upgrade_empty_cost_{baseCard.Cost}" : "upgrade_available");
@@ -784,7 +805,7 @@ public sealed partial class ComponentAssemblyGenerator
         // validator strict for snapshots and externally supplied definitions.
         try
         {
-            CardTemplateValidator.Validate(card);
+            CardTemplateValidator.ValidateForGeneration(card, Exclusions);
         }
         catch (InvalidOperationException error)
         {
@@ -812,11 +833,12 @@ public sealed partial class ComponentAssemblyGenerator
     internal (int Minimum, int Maximum) AdaptiveEffectCountWindow(int duplicateFailures)
     {
         var minimum = _catalog.ComponentCounts.Min();
-        // Five is the ordinary post-shell ceiling after Ultimate Chaos/condition completion bonuses. Do not
-        // narrow that existing tail merely because the source recipe catalog itself tops out at three or four.
-        var maximum = Math.Max(5, _catalog.ComponentCounts.Max());
-        var steps = Math.Max(0, duplicateFailures) / DuplicateFailuresPerDensityStep;
-        for (var step = 0; step < steps && minimum < MaximumAdaptiveEffectCount; step++)
+        // The initial ceiling may exceed the catalog maximum to allow compensation effects.
+        if (Policies.Get(PolicyKind.AdaptiveCount) is not { } density)
+            return (minimum, _catalog.ComponentCounts.Max());
+        var maximum = Math.Max(density[1], _catalog.ComponentCounts.Max());
+        var steps = Math.Max(0, duplicateFailures) / density[0];
+        for (var step = 0; step < steps && minimum < density[2]; step++)
         {
             if (minimum < maximum) minimum++;
             else
@@ -825,7 +847,7 @@ public sealed partial class ComponentAssemblyGenerator
                 maximum++;
             }
         }
-        return (minimum, Math.Max(minimum, Math.Min(maximum, MaximumAdaptiveEffectCount)));
+        return (minimum, Math.Max(minimum, Math.Min(maximum, density[2])));
     }
 
     private int RarityEffectCountMinimum(GeneratedRarity rarity) =>
@@ -835,8 +857,10 @@ public sealed partial class ComponentAssemblyGenerator
         Func<GeneratedCard, bool>? accept,
         out GeneratedCard finalized, bool skipVariableXBudget = false, double? fixedEffectiveCost = null)
     {
-        if (card.Operations.Select(ComponentPolicy.PoolUniqueKey)
-            .Any(key => key is not null && _usedPoolUniqueComponents?.Contains(key) == true))
+        if (!Exclusions.Allows(card.Operations)
+            || !Policies.ReserveSources(card.Operations, PoolCounts, false)
+            || card.Operations.Select(ComponentPolicy.PoolUniqueKey)
+            .Any(key => key is not null && PoolFull(key)))
         {
             finalized = null!;
             return false;
@@ -901,7 +925,7 @@ public sealed partial class ComponentAssemblyGenerator
         // naming search in its own stream: different native name-catalog sizes must not desynchronize Ultimate
         // Chaos card effects between characters.
         var nameNonce = _random.Next();
-        var nameProfile = _unlockComponentRoles ? "ultimate" : _character.ToString();
+        var nameProfile = Style.SharedNames ? "ultimate" : _character.ToString();
         var nameHash = SHA256.HashData(Encoding.UTF8.GetBytes(
             $"AutoAnthony/CardName/v3|{nameProfile}|{nameNonce}|{signature}"));
         var nameRandom = new Random(BitConverter.ToInt32(nameHash, 0) & int.MaxValue);
@@ -927,11 +951,15 @@ public sealed partial class ComponentAssemblyGenerator
         }
         _usedChineseNames?.Add(completed.Name!.Chinese);
         _usedEnglishNames?.Add(completed.Name!.English);
+        Policies.ReserveSources(completed.Operations, PoolCounts, true);
         _frequencyTracker.Observe(completed);
         if (_usedPoolUniqueComponents is not null)
             foreach (var uniqueKey in completed.Operations.Select(ComponentPolicy.PoolUniqueKey)
                          .Where(key => key is not null).Cast<string>().Distinct(StringComparer.Ordinal))
+            {
                 _usedPoolUniqueComponents.Add(uniqueKey);
+                if (Policies.PoolMaximum != 1) PoolCounts[uniqueKey] = PoolCounts.GetValueOrDefault(uniqueKey) + 1;
+            }
         finalized = completed;
         return true;
     }
@@ -950,11 +978,12 @@ public sealed partial class ComponentAssemblyGenerator
     }
 
     private bool HasPoolIdentity(string exactKey, string templateKey) =>
-        _usedEffectSignatures is { } signatures && (signatures.Contains(exactKey) || signatures.Contains(templateKey));
+        _usedEffectSignatures is { } signatures && (signatures.Contains(exactKey) || On("Similar") && signatures.Contains(templateKey));
 
     private bool TryReservePoolIdentity(string exactKey, string templateKey)
     {
         if (_usedEffectSignatures is not { } signatures) return true;
+        if (!On("Similar")) return signatures.Add(exactKey);
         if (signatures.Contains(templateKey) || !signatures.Add(exactKey)) return false;
         if (signatures.Add(templateKey)) return true;
         signatures.Remove(exactKey);
@@ -986,9 +1015,9 @@ public sealed partial class ComponentAssemblyGenerator
         var curseLinear = NegativeEffectTuning.TotalLinearCompensationValue(operations, card.Rarity);
         var currentPositive = EffectBalanceModel.EstimatedPositiveCardValue(operations,
             hasPrintedResourceCost, card.Type, card.Tags, card.Cost);
-        var targetPositive = Math.Max(baselinePositive * 1.75d,
+        var targetPositive = Math.Max(baselinePositive * Factor("FuelBoost"),
             baselinePositive + Math.Max(0d, curseLinear - baselineLinear));
-        var scale = currentPositive <= 0d ? 1.75d : Math.Max(1.75d, targetPositive / currentPositive);
+        var scale = currentPositive <= 0d ? Factor("FuelBoost") : Math.Max(Factor("FuelBoost"), targetPositive / currentPositive);
         ApplyCurseStatusEasterEggCompensation(operations, scale);
 
         // Preserve the former Easter-egg discount without creating an invalid printed 0-Energy Sly card.
@@ -1003,18 +1032,23 @@ public sealed partial class ComponentAssemblyGenerator
         // selected upgrade or a component's cost requirement. Keep the curse and its numeric compensation even
         // when the printed cost must stay unchanged.
         if ((discountEnergy || discountStars)
-            && TryApplyCurseCosts(boosted, discountEnergy, discountStars, _randomizeNumericValues, out var discounted))
+            && TryApplyCurseCostsCore(boosted, discountEnergy, discountStars, _randomizeNumericValues, out var discounted, Exclusions))
             return discounted;
         if (discountEnergy && discountStars
-            && (TryApplyCurseCosts(boosted, true, false, _randomizeNumericValues, out discounted)
-                || TryApplyCurseCosts(boosted, false, true, _randomizeNumericValues, out discounted)))
+            && (TryApplyCurseCostsCore(boosted, true, false, _randomizeNumericValues, out discounted, Exclusions)
+                || TryApplyCurseCostsCore(boosted, false, true, _randomizeNumericValues, out discounted, Exclusions)))
             return discounted;
-        return TryApplyCurseCosts(boosted, false, false, _randomizeNumericValues, out var fullCost)
+        return TryApplyCurseCostsCore(boosted, false, false, _randomizeNumericValues, out var fullCost, Exclusions)
             ? fullCost : original;
     }
 
     internal static bool TryApplyCurseCosts(GeneratedCard card, bool discountEnergy, bool discountStars,
-        bool allowRandomizedNumericValues, out GeneratedCard result)
+        bool allowRandomizedNumericValues, out GeneratedCard result) =>
+        TryApplyCurseCostsCore(card, discountEnergy, discountStars, allowRandomizedNumericValues, out result,
+            GenerationExclusions.Default);
+
+    private static bool TryApplyCurseCostsCore(GeneratedCard card, bool discountEnergy, bool discountStars,
+        bool allowRandomizedNumericValues, out GeneratedCard result, GenerationExclusions exclusions)
     {
         var upgrade = card.Upgrade;
         if (upgrade is not null)
@@ -1037,7 +1071,7 @@ public sealed partial class ComponentAssemblyGenerator
         };
         try
         {
-            CardTemplateValidator.Validate(result, allowRandomizedNumericValues);
+            CardTemplateValidator.ValidateForGeneration(result, exclusions, allowRandomizedNumericValues);
             result = DerivativePoolConstraintResolver.RefreshDescriptions(result);
             return true;
         }
@@ -1053,19 +1087,23 @@ public sealed partial class ComponentAssemblyGenerator
     /// </summary>
     internal GeneratedCard CreateRegentStartingCoverageFallback(bool damage)
     {
+        using var policyScope = new GenerationPolicies.Scope(Policies);
         if (_character != GeneratedCharacter.Regent)
             throw new InvalidOperationException("Regent starter fallbacks cannot be created for another profile.");
 
         var baseCard = RegentStartingCoverageFallbackPrototype(damage);
+        if (baseCard.Type != GeneratedCardType.Power && Policies.ForcesExhaust(baseCard.Operations)
+            && !baseCard.Tags.Contains(CardTag.Exhaust))
+            baseCard = baseCard with { Tags = [.. baseCard.Tags, CardTag.Exhaust] };
         CardUpgradePlan? upgrade = null;
-        for (var attempt = 0; attempt < 32 && upgrade?.Effects.Count is not > 0; attempt++)
-            upgrade = CardUpgradeGenerator.Generate(baseCard, _random, _unlockComponentRoles, _profileId,
+        for (var attempt = 0; attempt < Param("RegentStarter", 2) && upgrade?.Effects.Count is not > 0; attempt++)
+            upgrade = CardUpgradeGenerator.GenerateForRules(Policies, baseCard, _random, _unlockComponentRoles, _profileId,
                 _keywordPolicy);
         if (upgrade?.Effects.Count is not > 0)
             throw new InvalidOperationException("The Regent starter fallback has no legal generated upgrade.");
 
         var completed = baseCard with { Upgrade = upgrade };
-        CardTemplateValidator.Validate(completed);
+        CardTemplateValidator.ValidateForGeneration(completed, Exclusions);
         var signature = GeneratedCardEffectIdentity.Signature(completed);
         var nameNonce = _random.Next();
         var nameHash = SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -1085,6 +1123,7 @@ public sealed partial class ComponentAssemblyGenerator
             _usedEffectSignatures.Add("exact::" + signature);
             _usedEffectSignatures.Add("template::" + GeneratedCardEffectIdentity.TemplateSignature(completed));
         }
+        Policies.ReserveSources(completed.Operations, PoolCounts, true);
         _frequencyTracker.Observe(completed);
         return completed;
     }
@@ -1094,10 +1133,10 @@ public sealed partial class ComponentAssemblyGenerator
         var template = damage ? "T:D" : "N:B";
         var scope = damage ? OperationScope.SingleEnemyOnly : OperationScope.NonTargeted;
         var slotId = damage ? "damage" : "block";
-        var value = damage ? 8 : 7;
-        var sourceSpec = CatalogRuntimeSpecRegistry.Get(damage
-            ? "regent/strikeregent/0"
-            : "regent/defendregent/0");
+        var value = damage ? Param("RegentStarter") : Param("RegentStarter", 1);
+        var id = damage ? "regent/strikeregent/0" : "regent/defendregent/0";
+        value = GenerationPolicies.Current.FallbackValue(id, slotId, value);
+        var sourceSpec = CatalogRuntimeSpecRegistry.Get(id);
         var sourceValue = sourceSpec.Values.Single(slot => slot.Id == slotId).BaseValue;
         var spec = OperationRuntimeSpecCompiler.ApplyUpgradeDelta(sourceSpec, slotId, value - sourceValue);
         var localized = damage
@@ -1108,7 +1147,7 @@ public sealed partial class ComponentAssemblyGenerator
             new Dictionary<string, int> { [slotId] = value },
             RequiresSingleTarget: damage,
             RuntimeSpec: spec,
-            LocalizedText: localized);
+            LocalizedText: localized, LocalizationId: GenerationPolicies.Current.SourceId(id));
         var operations = new[] { operation };
         return new GeneratedCard(
             Cost: 0,
@@ -1125,6 +1164,8 @@ public sealed partial class ComponentAssemblyGenerator
 
     internal GeneratedCard ApplyNumericRandomization(GeneratedCard card)
     {
+        if (Policies.Numeric is not { } distribution
+            || distribution.ExcludeStarters && card.Rarity == GeneratedRarity.Basic) return card;
         var operations = card.Operations.ToArray();
         var cardSignature = string.Join('|', operations.Select(operation =>
             OperationRuntimeSpecCompiler.GetOrCompile(operation).StableSignature()));
@@ -1137,18 +1178,18 @@ public sealed partial class ComponentAssemblyGenerator
                 // not scalable card output. Numeric Random mode varies gameplay magnitudes but must preserve those
                 // routing thresholds just as ordinary upgrades do.
                 if (!slot.Upgradable) continue;
+                // Preserve .195 seeded retries when validation rejects a randomized mandatory picker.
+                // On the last attempt (or standalone generation), keep its only executable count.
+                if (!CanRetryPool && slot.Id == "count" && OperationRuntimeSpecCompiler.GetOrCompile(operation) is
+                    { Opcode: "exhaust_card", Variant: "selected" } selection && !selection.Flags.Contains("up_to"))
+                    continue;
                 var original = slot.BaseValue + slot.Offset;
                 if (original <= 0) continue;
                 var hash = SHA256.HashData(Encoding.UTF8.GetBytes(
                     $"AutoAnthony/NumericRandom/v2|{cardSignature}|{operationIndex}|{slot.Id}"));
                 var bucketRoll = BitConverter.ToUInt32(hash, 0) % 10_000;
                 var rangeRoll = BitConverter.ToUInt32(hash, sizeof(uint));
-                var percent = bucketRoll switch
-                {
-                    < 5_000 => (int)(rangeRoll % 101),          // 50%: 0%-100%
-                    < 9_000 => 100 + (int)(rangeRoll % 201),   // 40%: 100%-300%
-                    _ => 300 + (int)(rangeRoll % 201)          // 10%: 300%-500%
-                };
+                var percent = distribution.Percent(bucketRoll, rangeRoll);
                 var randomized = Math.Max(1,
                     (int)Math.Round(original * percent / 100d, MidpointRounding.AwayFromZero));
                 // Reserve room for an already-authored positive upgrade so the upgraded card obeys the same
@@ -1176,9 +1217,9 @@ public sealed partial class ComponentAssemblyGenerator
                 randomized = PercentageValueTuning.NormalizeGeneratedValue(operation, slot.Id, randomized);
                 if (slot.Id == "amount"
                     && OperationRuntimeSpecCompiler.GetOrCompile(operation).Flags.Contains("plating_reference"))
-                    randomized = Math.Max(3, randomized);
+                    randomized = Math.Max(Param("PlatingMin"), randomized);
                 if (CardEffectRules.IsEnemyStrengthGain(operation))
-                    randomized = Math.Min(2, randomized);
+                    randomized = Math.Min(Param("StatCaps", 1), randomized);
                 if (operation.Template == "R:ReturnAfterSkillsPlayed")
                 {
                     var upgradeDelta = card.Upgrade?.Effects.Where(effect =>
@@ -1233,7 +1274,7 @@ public sealed partial class ComponentAssemblyGenerator
         // Numeric Random deliberately runs after ordinary balance validation and may exceed generation-time
         // caps. Revalidate its structure with the same relaxed numeric profile used by save/multiplayer restore,
         // so every card we serialize is guaranteed to be accepted by an authoritative peer.
-        CardTemplateValidator.Validate(randomizedCard, allowRandomizedNumericValues: true);
+        CardTemplateValidator.ValidateForGeneration(randomizedCard, Exclusions, allowRandomizedNumericValues: true);
         return randomizedCard;
     }
 
@@ -1373,7 +1414,7 @@ public sealed partial class ComponentAssemblyGenerator
         }
     }
 
-    private static int ReusablePersistentGainMaximum(int effectiveCost) => effectiveCost >= 2 ? 2 : 1;
+    private static int ReusablePersistentGainMaximum(int effectiveCost) => effectiveCost >= Param("PersistentMax") ? Param("PersistentMax", 1) : Param("PersistentMax", 2);
 
     private void ClampDurationOnlyStacks(IList<GeneratorOperation> operations)
     {
@@ -1407,14 +1448,14 @@ public sealed partial class ComponentAssemblyGenerator
 
         // The ordinary Draw operation is intentionally capped at four to avoid hand-size explosions. A pure
         // three-plus-cost draw card therefore cannot clear an acceptable efficiency floor and should be rerolled.
-        if (effectiveCost >= 2.5d) return false;
+        if (effectiveCost >= Factor("DrawFloor")) return false;
 
         var index = operations.IndexOf(rewards[0]);
         if (index < 0 || !OperationRuntimeSpecCompiler.TryGetPrimaryExplicitFixedValue(rewards[0], out _,
                 out var current)) return true;
         var minimum = delayed
-            ? effectiveCost <= 1.25d ? 3 : 4
-            : effectiveCost <= 1.25d ? 2 : 4;
+            ? effectiveCost <= Factor("DrawFloor", 1) ? Param("DrawFloor", 2) : Param("DrawFloor", 3)
+            : effectiveCost <= Factor("DrawFloor", 1) ? Param("DrawFloor", 4) : Param("DrawFloor", 5);
         if (current >= minimum) return true;
         ReplaceFirstNumeric(operations, index, minimum);
         return true;
@@ -1435,9 +1476,9 @@ public sealed partial class ComponentAssemblyGenerator
 
             int minimum;
             if (operation.Template is "N:B" or "N:NextTurnBlock")
-                minimum = Math.Max(2, BlockBudget(rarity, effectiveCost, BalanceCharacter) + 2);
+                minimum = Math.Max(2, BlockBudget(rarity, effectiveCost, BalanceCharacter) + Param("StarterMin"));
             else if (operation.Template is "N:Draw" or "N_DRAW" or "N:NextTurnDraw")
-                minimum = Math.Max(2, DrawBudget(rarity, effectiveCost) + 1);
+                minimum = Math.Max(2, DrawBudget(rarity, effectiveCost) + Param("StarterMin", 1));
             else
                 continue;
 
@@ -1462,7 +1503,7 @@ public sealed partial class ComponentAssemblyGenerator
             if (!OperationRuntimeSpecCompiler.TryGetPrimaryExplicitFixedValue(operation, out _, out var current))
                 continue;
             var proposed = Math.Max(current + 1,
-                (int)Math.Round(current * 1.10d, MidpointRounding.AwayFromZero));
+                (int)Math.Round(current * Factor("GrowthFloor"), MidpointRounding.AwayFromZero));
             var adjusted = _valuePolicy.ClampSampledValue(atom, 0, proposed,
                 operations.Take(index).ToArray(), _character, _unlockComponentRoles);
             if (adjusted <= current) return false;
@@ -1479,7 +1520,7 @@ public sealed partial class ComponentAssemblyGenerator
     {
         var type = shell.Type;
         var target = shell.Target;
-        var cost = _specialXMode == SpecialXGenerationMode.Forced ? 2 : 1;
+        var cost = _specialXMode == SpecialXGenerationMode.Forced ? Param("EmergencyCost") : Param("EmergencyCost", 1);
         var starCost = wantsNonBasicStarPayment
             ? NumericGenerationTuning.SampleNonBasicFixedStarCost(_random, shell.StarCost, rarity)
             : -1;
@@ -1562,7 +1603,7 @@ public sealed partial class ComponentAssemblyGenerator
                     ? new[] { fallbackOperations[0] }
                     : fallbackOperations.ToArray();
                 var complements = CatalogComplementCandidates(type, target, complementBase);
-                for (var ordinal = 0; ordinal < 32; ordinal++)
+                for (var ordinal = 0; ordinal < Param("EmergencyRolls"); ordinal++)
                 {
                     var complement = SelectCatalogComplement(complements,
                         preferredValue: 1, candidateOrdinal: ordinal + Math.Max(0, uniquenessBoost - 1));
@@ -1578,6 +1619,8 @@ public sealed partial class ComponentAssemblyGenerator
             fallbackOperations = fittedOperations;
         }
         var fallbackTags = GeneratedCardTagPolicy.NormalizeOperationDerivedTags([], fallbackOperations);
+        if (type != GeneratedCardType.Power && Policies.ForcesExhaust(fallbackOperations)
+            && !fallbackTags.Contains(CardTag.Exhaust)) fallbackTags = [.. fallbackTags, CardTag.Exhaust];
         GeneratedCard card = new(cost, type, target, rarity,
             CardDescriptionRenderer.Render(fallbackOperations), fallbackTags, fallbackOperations,
             EnglishDescription: EnglishCardDescriptionRenderer.Render(fallbackOperations), Character: _character,
@@ -1593,14 +1636,14 @@ public sealed partial class ComponentAssemblyGenerator
         // fallback. Reroll only its upgrade plan when a candidate violates a whole-card upgrade invariant; never
         // discard the already selected card-level density branch.
         string? lastUpgradeError = null;
-        for (var upgradeAttempt = 0; upgradeAttempt < 64; upgradeAttempt++)
+        for (var upgradeAttempt = 0; upgradeAttempt < Param("EmergencyRolls", 1); upgradeAttempt++)
         {
-            var upgrade = CardUpgradeGenerator.Generate(card, _random, _unlockComponentRoles, _profileId,
+            var upgrade = CardUpgradeGenerator.GenerateForRules(Policies, card, _random, _unlockComponentRoles, _profileId,
                 _keywordPolicy);
             var upgradedCard = card with { Upgrade = upgrade };
             try
             {
-                CardTemplateValidator.Validate(upgradedCard);
+                CardTemplateValidator.ValidateForGeneration(upgradedCard, Exclusions);
                 return upgradedCard;
             }
             catch (InvalidOperationException exception)
@@ -1626,7 +1669,7 @@ public sealed partial class ComponentAssemblyGenerator
             var minimallyUpgradedCard = card with { Upgrade = minimalUpgrade };
             try
             {
-                CardTemplateValidator.Validate(minimallyUpgradedCard);
+                CardTemplateValidator.ValidateForGeneration(minimallyUpgradedCard, Exclusions);
                 return minimallyUpgradedCard;
             }
             catch (InvalidOperationException exception)
@@ -1723,8 +1766,10 @@ public sealed partial class ComponentAssemblyGenerator
     }
 
     private IEnumerable<ComponentAtom> EmergencyCandidates() => _componentCatalog.Atoms
+            .Where(Policies.Available).Select(Policies.Prepare).Select(Policies.BoundSample)
+            .Where(atom => !Policies.AtCapacity(atom.SemanticId, PoolCounts))
             .Where(atom => ComponentPolicy.PoolUniqueKey(atom) is not { } uniqueKey
-                || _usedPoolUniqueComponents?.Contains(uniqueKey) != true)
+                || !PoolFull(uniqueKey))
             .Where(atom => atom.CardReference == CardReferenceRequirement.None
                 && atom.Scope is OperationScope.SingleEnemyOnly or OperationScope.NonTargeted
                 && (atom.LocalizedText is not null || ComponentLocalizationApi.TryGet(atom.SemanticId, out _))
@@ -1749,8 +1794,9 @@ public sealed partial class ComponentAssemblyGenerator
 
     private GeneratorOperation[] CatalogComplementCandidates(GeneratedCardType type, TargetMode target,
         IReadOnlyList<GeneratorOperation> existing) => EmergencyCandidates()
+            .Where(atom => !Policies.AtCapacity(atom.SemanticId, PoolCounts))
             .Where(atom => ComponentPolicy.PoolUniqueKey(atom) is not { } uniqueKey
-                || _usedPoolUniqueComponents?.Contains(uniqueKey) != true)
+                || !PoolFull(uniqueKey))
             .Where(atom => type != GeneratedCardType.Skill
                 || !CardEffectRules.HasAttackClassifyingDamage([CreateCatalogOperation(atom)]))
             .Where(atom => type != GeneratedCardType.Power
@@ -1868,7 +1914,7 @@ public sealed partial class ComponentAssemblyGenerator
         return false;
     }
 
-    private static bool TryRemoveOperationAndReindexTriggers(IList<GeneratorOperation> operations,
+    private bool TryRemoveOperationAndReindexTriggers(IList<GeneratorOperation> operations,
         int removedIndex)
     {
         if ((uint)removedIndex >= (uint)operations.Count
@@ -1937,7 +1983,7 @@ public sealed partial class ComponentAssemblyGenerator
         // Emergency cards are intentionally simple, but they must not bypass the same top-rarity quality floor as
         // normal assemblies. Increment the one measurable reward until it clears the floor; this path is extremely
         // rare and exists only after all ordinary assembly retries fail.
-        for (var attempt = 0; attempt < 100
+        for (var attempt = 0; attempt < Param("EmergencyBoost")
              && !EffectBalanceModel.HasAdequateTopRarityCardValue([operation], rarity, effectiveCost); attempt++)
         {
             if (!OperationRuntimeSpecCompiler.TryGetPrimaryExplicitFixedValue(operation, out _, out var current)
@@ -1984,7 +2030,7 @@ public sealed partial class ComponentAssemblyGenerator
         // Discrete Channel counts cannot be scaled smoothly. If the Orb payload alone consumes most of the card,
         // lower counts above one before squeezing an unrelated Damage/Block line down to a token value.
         while (orbIndices.Sum(index => EffectBalanceModel.EstimatedEffectValue(operations[index]))
-               > target * 0.72d)
+               > target * Factor("OrbShare"))
         {
             var reducible = orbIndices
                 .Select(index => (Index: index, Count: OperationRuntimeSpecCompiler.StaticLiteralValue(
@@ -2000,7 +2046,7 @@ public sealed partial class ComponentAssemblyGenerator
         var orbValue = orbIndices.Sum(index => EffectBalanceModel.EstimatedEffectValue(operations[index]));
         var scalableValue = scalableIndices.Sum(index => EffectBalanceModel.EstimatedEffectValue(operations[index]));
         if (scalableValue <= 0d || orbValue + scalableValue <= target) return;
-        var scale = Math.Clamp((target - orbValue) / scalableValue, 0.08d, 1d);
+        var scale = Math.Clamp((target - orbValue) / scalableValue, Factor("OrbShare", 1), 1d);
         foreach (var index in scalableIndices)
         {
             var operation = operations[index];
@@ -2082,7 +2128,7 @@ public sealed partial class ComponentAssemblyGenerator
             maximum = CopyThisCardValuation.BlendWithZeroCostEnvelope(maximum, zeroCostBounds.Maximum);
         }
 
-        for (var attempt = 0; attempt < 16; attempt++)
+        for (var attempt = 0; attempt < Param("Envelope"); attempt++)
         {
             if (baseEnergyCost is { } cost
                 && !CardEffectRules.ClampNumericSelfCostReductionAmounts(cost, operations)) return false;
@@ -2112,7 +2158,7 @@ public sealed partial class ComponentAssemblyGenerator
             // the ordinary rarity/cost floor, but its authored extra lines, cost discount and 1.75x numeric boost
             // must not be normalized back down by the ordinary whole-card ceiling.
             if (actual >= minimum && (skipUpperBound || actual <= maximum)) return true;
-            var targetNet = actual < minimum ? minimum * 1.01d : maximum * 0.99d;
+            var targetNet = actual < minimum ? minimum * Factor("Envelope", 1) : maximum * Factor("Envelope", 2);
             var target = targetNet * Math.Max(100, downsidePercent) / 100d + downsideFlatValue;
             var positive = EffectBalanceModel.EstimatedPositiveCardValue(current,
                 hasPrintedResourceCost, cardType, tags, baseEnergyCost);
@@ -2177,21 +2223,13 @@ public sealed partial class ComponentAssemblyGenerator
         var center = singleRewardCenter
             * Math.Max(100, downsidePercent) / 100d * Math.Max(1d, powerFactor)
             + Math.Max(0d, downsideFlatValue);
-        var (lowerPercent, upperPercent) = rarity switch
-        {
-            // One-Energy bands stay tightly centered on the shared rarity curve. Rare deliberately uses a narrower
-            // upper tail than the earlier 129% envelope; aggressive mode applies its global multiplier afterwards.
-            GeneratedRarity.Basic => (0.80d, 1.13d),
-            GeneratedRarity.Common => (0.84d, 1.15d),
-            GeneratedRarity.Uncommon => (0.88d, 1.18d),
-            GeneratedRarity.Rare => (0.85d, 1.20d),
-            GeneratedRarity.Ancient => (0.84d, 1.26d),
-            _ => (0.80d, 1.20d)
-        };
+        var band = GenerationPolicies.Current.Budget(rarity);
+        var lowerPercent = band[2] / 100d;
+        var upperPercent = band[3] / 100d;
         // Balanced mode is the canonical envelope. Aggressive mode remains a linear 50% expansion of that same
         // envelope, so global balance passes do not need to maintain a second set of rarity-specific bounds.
         upperPercent *= BalancedUpperBoundMultiplier;
-        if (!balancedValues) upperPercent *= 1.50d;
+        if (!balancedValues) upperPercent *= Factor("BudgetAggressive");
         // Every fixed-cost card must clear the same minimum efficiency as Strike 6 / Defend 5. Apply that anchor
         // through the shared nonlinear resource curve instead of a one-Energy-only constant: two and three Energy
         // therefore demand slightly more than two and three times the one-Energy output, while fractional Star
@@ -2213,19 +2251,8 @@ public sealed partial class ComponentAssemblyGenerator
     /// </summary>
     internal static double CalibratedWholeCardCenter(GeneratedRarity rarity, double effectiveCost)
     {
-        var (zeroCost, oneCost) = rarity switch
-        {
-            // Basic and Ancient zero-cost anchors use the mean zero/one ratio of Common, Uncommon and Rare
-            // (about 68.45%) instead of their sparse native zero-cost cells.
-            GeneratedRarity.Basic => (410d, 600d),
-            GeneratedRarity.Common => (750d, 1_200d),
-            GeneratedRarity.Uncommon => (1_000d, 1_400d),
-            GeneratedRarity.Rare => (1_360d, 1_900d),
-            // Native Ancient has few one-cost samples and a wide rules-heavy cluster. 2,400 keeps its established
-            // 20-30 one-cost capstone band while remaining inside that native cluster.
-            GeneratedRarity.Ancient => (1_640d, 2_400d),
-            _ => (750d, 1_200d)
-        };
+        var anchors = GenerationPolicies.Current.Budget(rarity);
+        double zeroCost = anchors[0], oneCost = anchors[1];
         if (double.IsNaN(effectiveCost)) return oneCost;
         if (effectiveCost <= 0d) return zeroCost;
         if (effectiveCost <= 1d)
@@ -2237,7 +2264,7 @@ public sealed partial class ComponentAssemblyGenerator
         double.IsNaN(effectiveCost)
             ? 0d
             : effectiveCost < 0d ? 0d
-            : 600d * ResourceEconomyModel.BudgetStrength(effectiveCost);
+            : Param("Playable") * ResourceEconomyModel.BudgetStrength(effectiveCost);
 
     internal static bool HasMinimumPlayableWholeCardValue(IReadOnlyList<GeneratorOperation> operations,
         double effectiveCost, GeneratedCardType cardType, IReadOnlyCollection<CardTag> tags,
@@ -2299,7 +2326,7 @@ public sealed partial class ComponentAssemblyGenerator
             && operation.Scope is not (OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger
                 or OperationScope.AbilityRule or OperationScope.Modifier)
             && !CardEffectRules.IsStackablePersistentCombatGain(operation)));
-        return 1d + 0.5d * immediateGroups / rewardGroups.Length;
+        return 1d + Factor("ImmediatePower") * immediateGroups / rewardGroups.Length;
     }
 
     private static bool ScaleWholeCardNumericRewards(IList<GeneratorOperation> operations, double scale,
@@ -2428,11 +2455,11 @@ public sealed partial class ComponentAssemblyGenerator
         var totalBlock = blockIndices.Sum(index =>
             OperationRuntimeSpecCompiler.FixedValue(operations[index],
                 CardEffectRules.PrintedBlockValueSlot(operations[index])!));
-        if (totalBlock >= 16)
+        if (totalBlock >= Param("BlockScaling"))
         {
             // Sixteen printed Block is a meaningful breakpoint. Every point above fifteen consumes an additional
             // half point of Block budget, yielding a smooth tax while retaining occasional large results.
-            var highBlockScale = 16d / (16d + (totalBlock - 15) * 0.50d);
+            var highBlockScale = (double)Param("BlockScaling") / (Param("BlockScaling") + (totalBlock - Param("BlockScaling") + 1) * Factor("BlockScaling", 1));
             var targetTotalBlock = Math.Max(1, (int)Math.Floor(totalBlock * highBlockScale));
             foreach (var index in blockIndices)
                 ScaleStructuredAmount(operations, index,
@@ -2608,10 +2635,7 @@ public sealed partial class ComponentAssemblyGenerator
         // Raising this card's own combat cost is paid immediately when the card is played. Attaching it to a
         // delayed/ability trigger would mutate a card that has already left the hand and cease to be a real cost.
         if (atom.Template == "D:IncreaseThisCardCost") return -1;
-        if (CardEffectRules.IsRestrictedEffect(atom)
-            && EffectBalanceModel.LinkedTrigger(operations) is { } restrictedTrigger
-            && CardEffectRules.IsRepeatedTriggerOrCondition(restrictedTrigger))
-            return -1;
+        if (Exclusions.AvoidLink(operations, atom)) return -1;
         if (CardEffectRules.IsStandaloneEventDependencyPrefix(atom)) return -1;
         if (operations[^1].Template == "D:ShuffleAllUnexhaustedIntoDraw")
             return operations[^1].Parameters.GetValueOrDefault("triggerIndex", -1);
@@ -2625,7 +2649,7 @@ public sealed partial class ComponentAssemblyGenerator
         if (!operations[^1].Parameters.TryGetValue("triggerIndex", out var triggerIndex)) return -1;
         var linkedCount = operations.Count(operation =>
             operation.Parameters.TryGetValue("triggerIndex", out var linked) && linked == triggerIndex);
-        if (linkedCount >= 2) return -1;
+        if (linkedCount >= Param("TriggerExtra")) return -1;
         var trigger = operations[triggerIndex];
         if (CardEffectRules.IsDoubleTargetVulnerable(atom) && CardEffectRules.IsFatalCondition(trigger))
             return -1;
@@ -2638,7 +2662,7 @@ public sealed partial class ComponentAssemblyGenerator
             return triggerIndex;
         // A trigger may own one or two effects. Dependent follow-ups (Aggression-style upgrade) must stay
         // in the same trigger; otherwise use a coin flip so both one-effect and two-effect assemblies remain possible.
-        return atom.Template == "I:UpgradeThatCard" || _random.Next(2) == 0 ? triggerIndex : -1;
+        return atom.Template == "I:UpgradeThatCard" || _random.Next(100) < Param("TriggerExtra", 1) ? triggerIndex : -1;
     }
 
     /// <summary>
@@ -2716,40 +2740,28 @@ public sealed partial class ComponentAssemblyGenerator
         if (!assembled.Any(CardEffectRules.IsBeneficialEffect))
             return false;
         if (!CardEffectRules.HasValidCopyThisCardAssembly(assembled)
-            || !CardEffectRules.HasNoRestrictedSelfCopyAssembly(assembled)
             || !CardEffectRules.HasValidRandomCardGenerationCount(assembled)
             || !CardEffectRules.HasValidAttackCostReductionAssembly(assembled)
             || !CardEffectRules.HasValidOstyAttackedCostAssembly(assembled)
-            || !CardEffectRules.HasValidOstyLifecycleOrdering(assembled)
+            || !CardEffectRules.HasValidLivingOstyOrder(assembled)
             || !CardEffectRules.HasValidSelfCostChangeAssembly(assembled)
             || !CardEffectRules.HasValidDeferredEnemyTargetAssembly(assembled)
             || !CardEffectRules.HasValidGrandFinaleAssembly(assembled)
             || !CardEffectRules.HasValidGrandFinaleCost(recipe.Cost, recipe.StarCost,
                 recipe.HasStarCostX, assembled)
             || !CardEffectRules.HasValidNumericSelfCostReductionAmounts(recipe.Cost, assembled)
-            || !CardEffectRules.HasAtMostTwoOfEachField(assembled)
-            || !CardEffectRules.HasNoDuplicateCardUniqueEffects(assembled)
-            || !CardEffectRules.HasNoDuplicateXEffectKinds(assembled)
-            || !CardEffectRules.HasValidDrawToFullHandAssembly(assembled)
+            || !Policies.AllowsRepeats(assembled)
+            || !Exclusions.Allows(assembled)
             || !CardEffectRules.HasValidShuffleThenDrawAssembly(assembled)
-            || !CardEffectRules.HasValidPreventDrawOrdering(assembled)
-            || !CardEffectRules.HasValidExhaustAllHandOrdering(assembled)
-            || !CardEffectRules.HasValidEmptyPileConditions(assembled)
             || !CardEffectRules.HasValidPlayerSelectedExhaustCounts(assembled)
             || !CardEffectRules.HasValidAllCardsCostIncreaseAssembly(assembled)
             || !CardEffectRules.HasValidHighCostThresholds(assembled)
             || !CardEffectRules.HasValidEnergyXDoubleThreshold(assembled)
-            || !CardEffectRules.HasNoRepeatedTriggeredRestrictedEffects(assembled)
-            || !CardEffectRules.HasNoRepeatedTriggeredCombatDamageGrowth(assembled)
-            || !CardEffectRules.HasNoRepeatedTriggeredNextTurnAttackDouble(assembled)
             || !CardEffectRules.HasNoFatalDoubleVulnerablePayoff(assembled)
             || !CardEffectRules.HasNoFatalSelectedEnemyPayoffs(assembled)
-            || !CardEffectRules.HasNoTurnEndDrawOrResourcePayoffs(assembled)
-            || !CardEffectRules.HasNoTurnEndTurnLocalPayoffs(assembled)
             || !CardEffectRules.HasNoTurnEndChoiceOrAutoplayPayoffs(assembled)
             || !CardEffectRules.HasValidEnemyTargetAssembly(finalTarget, assembled)
-            || !CardEffectRules.HasNoNegativeSelfExhaustPayoffs(assembled)
-            || !CardEffectRules.HasValidTriggerPayoffs(assembled)
+            || !CardEffectRules.HasExecutableTriggerPayoffs(assembled)
             || !CardEffectRules.HasValidTriggerPayloadAssembly(assembled)
             || !CardEffectRules.HasValidReturnThisToHandCost(recipe.Cost, recipe.StarCost,
                 recipe.HasStarCostX, assembled)
@@ -2787,9 +2799,8 @@ public sealed partial class ComponentAssemblyGenerator
 
     private bool TagsAreReachable(IroncladCardRecipe recipe, IReadOnlyList<GeneratorOperation> operations)
     {
-        // Restricted effects force Exhaust on generated non-Powers. A few native cards omit it; reachability still
-        // validates their operation assembly while accepting this deliberate safety keyword.
-        var forcedExhaust = operations.Any(CardEffectRules.IsRestrictedEffect) && recipe.Type != GeneratedCardType.Power;
+        // Reachability accepts the additional keyword required by the selected generation rules.
+        var forcedExhaust = Policies.ForcesExhaust(operations) && recipe.Type != GeneratedCardType.Power;
         foreach (var tag in Enum.GetValues<CardTag>())
         {
             if (!_keywordPolicy.AllowsBase(tag)) continue;
@@ -2798,7 +2809,7 @@ public sealed partial class ComponentAssemblyGenerator
                 CardTag.Strike => StrikeTagAllowed(recipe.Type, _character, _unlockComponentRoles),
                 CardTag.Defend => recipe.Type == GeneratedCardType.Skill,
                 CardTag.Innate => true,
-                CardTag.Exhaust => recipe.Type != GeneratedCardType.Power && !operations.Any(CardEffectRules.IsCombatBaseDamageIncrease),
+                CardTag.Exhaust => recipe.Type != GeneratedCardType.Power && (!On("TagRules", 2) || !operations.Any(CardEffectRules.IsCombatBaseDamageIncrease)),
                 _ => true
             };
             if (recipe.Tags.Contains(tag) && !allowed) return false;
@@ -2806,8 +2817,8 @@ public sealed partial class ComponentAssemblyGenerator
             var rarityRecipes = _catalog.Recipes.Where(candidate => candidate.OriginalRarity == recipe.OriginalRarity).ToArray();
             var globalCount = _catalog.TagCounts.GetValueOrDefault(tag);
             var rarityCount = rarityRecipes.Count(candidate => candidate.Tags.Contains(tag));
-            var numerator = rarityCount * 4 + globalCount;
-            var denominator = rarityRecipes.Length * 4 + _catalog.Recipes.Count;
+            var numerator = rarityCount * Param("KeywordVotes") + globalCount;
+            var denominator = rarityRecipes.Length * Param("KeywordVotes") + _catalog.Recipes.Count;
             if (recipe.Tags.Contains(tag))
             {
                 if (!forcedExhaust && numerator <= 0) return false;
@@ -2820,46 +2831,39 @@ public sealed partial class ComponentAssemblyGenerator
         return true;
     }
 
-    internal static bool HasValidTinkeringAssembly(IReadOnlyList<GeneratorOperation> operations) =>
-        HasValidOperationAssembly(operations, allowAllValueBelowFailableCondition: true);
+    internal static bool HasValidTinkeringAssembly(IReadOnlyList<GeneratorOperation> operations,
+        GenerationExclusions? rules = null) =>
+        HasValidOperationAssembly(operations, rules ?? GenerationExclusions.Default, allowAllValueBelowFailableCondition: true);
+
+    private bool HasValidOperationAssembly(IReadOnlyList<GeneratorOperation> operations) =>
+        HasValidOperationAssembly(operations, Exclusions);
 
     private static bool HasValidOperationAssembly(IReadOnlyList<GeneratorOperation> operations,
-        bool allowAllValueBelowFailableCondition = false) =>
+        GenerationExclusions exclusions, bool allowAllValueBelowFailableCondition = false) =>
         FoolComponentRules.HasValidShootAssembly(operations)
         && FoolComponentRules.HasValidAnchors(operations)
         && FoolComponentRules.HasValidExhaustDependencies(operations, ultimateChaos: true)
         && CardEffectRules.HasValidCopyThisCardAssembly(operations)
-        && CardEffectRules.HasNoRestrictedSelfCopyAssembly(operations)
         && CardEffectRules.HasValidCurrentBlockDamageAssembly(operations)
         && CardEffectRules.HasValidRandomCardGenerationCount(operations)
         && CardEffectRules.HasValidAttackCostReductionAssembly(operations)
         && CardEffectRules.HasValidOstyAttackedCostAssembly(operations)
-        && CardEffectRules.HasValidOstyLifecycleOrdering(operations)
+        && CardEffectRules.HasValidLivingOstyOrder(operations)
         && CardEffectRules.HasValidSelfCostChangeAssembly(operations)
         && CardEffectRules.HasValidDeferredEnemyTargetAssembly(operations)
         && CardEffectRules.HasValidGrandFinaleAssembly(operations)
-        && CardEffectRules.HasAtMostTwoOfEachField(operations)
-        && CardEffectRules.HasNoDuplicateCardUniqueEffects(operations)
-        && CardEffectRules.HasNoDuplicateXEffectKinds(operations)
-        && CardEffectRules.HasValidDrawToFullHandAssembly(operations)
+        && exclusions.Policies.AllowsRepeats(operations)
+        && exclusions.Policies.AllowsSequence(operations)
+        && exclusions.Allows(operations)
         && CardEffectRules.HasValidShuffleThenDrawAssembly(operations)
-        && CardEffectRules.HasValidPreventDrawOrdering(operations)
-        && CardEffectRules.HasValidExhaustAllHandOrdering(operations)
-        && CardEffectRules.HasValidEmptyPileConditions(operations)
         && CardEffectRules.HasValidPlayerSelectedExhaustCounts(operations)
         && CardEffectRules.HasValidAllCardsCostIncreaseAssembly(operations)
         && CardEffectRules.HasValidHighCostThresholds(operations)
         && CardEffectRules.HasValidEnergyXDoubleThreshold(operations)
-        && CardEffectRules.HasNoRepeatedTriggeredRestrictedEffects(operations)
-        && CardEffectRules.HasNoRepeatedTriggeredCombatDamageGrowth(operations)
-        && CardEffectRules.HasNoRepeatedTriggeredNextTurnAttackDouble(operations)
         && CardEffectRules.HasNoFatalDoubleVulnerablePayoff(operations)
         && CardEffectRules.HasNoFatalSelectedEnemyPayoffs(operations)
-        && CardEffectRules.HasNoTurnEndDrawOrResourcePayoffs(operations)
-        && CardEffectRules.HasNoTurnEndTurnLocalPayoffs(operations)
         && CardEffectRules.HasNoTurnEndChoiceOrAutoplayPayoffs(operations)
-        && CardEffectRules.HasNoNegativeSelfExhaustPayoffs(operations)
-        && CardEffectRules.HasValidTriggerPayoffs(operations)
+        && CardEffectRules.HasExecutableTriggerPayoffs(operations)
         && CardEffectRules.HasNoInvalidTriggeredStateEffects(operations)
         && CardEffectRules.HasNoStateConditionModifiers(operations)
         && CardEffectRules.HasValidTriggeredEndTurnAssembly(operations)
@@ -2905,7 +2909,7 @@ public sealed partial class ComponentAssemblyGenerator
         string? orbOutputId = null;
 
         if (OperationRuntimeSpecCompiler.GetOrCompile(atom).Flags.Contains("melody_subset_slot"))
-            atom = FoolMelodySubset.WithMask(atom, _random.Next(1, 8));
+            atom = FoolMelodySubset.WithMask(atom, WeightedIndex(_random, "Melodies") + 1);
 
         if (DerivativeSlotCatalog.IsSlotOperation(atom.Template))
         {
@@ -3107,34 +3111,18 @@ public sealed partial class ComponentAssemblyGenerator
         if (!FoolComponentRules.CanAppend(previous, atom, _unlockComponentRoles)) return false;
         if (OperationRuntimeSpecCompiler.EnableLegacyEquivalenceAssertions)
             AssertLegacyCompatibilityEquivalence(atom, previous);
-        // Idempotent state/rule effects are card-level singletons. Rejecting the candidate here, before numeric
-        // instantiation and whole-card budget evaluation, prevents a duplicate downside from buying compensation
-        // even temporarily. The final assembly validator repeats this check only as an invariant for imported or
-        // manually reconstructed operation lists.
-        if (CardEffectRules.WouldDuplicateCardUniqueEffect(previous, atom))
+        // Preserve the rejection point before projecting trigger ownership.
+        if (!Policies.Available(atom) || Policies.BlocksSingleton(previous, atom))
             return false;
-        if (CardEffectRules.WouldCombineReferencedUpgradeAndExhaust(previous, atom))
-            return false;
-        if (CardEffectRules.WouldConflictWithDrawToFullHand(previous, atom))
-            return false;
-        // A post-play "whenever you draw this turn" trigger is inert on the same card as Bullet Time's
-        // no-more-draw rule, regardless of printed order: both effects start only after this card is played.
-        // Reject the pair before numeric fitting so the unusable trigger cannot consume or grant budget.
-        if (CardEffectRules.WouldConflictWithPreventDraw(previous, atom))
-            return false;
-        if ((atom.Template == "C:playableIfDrawPileEmpty"
-                || previous.Any(operation => operation.Template is "CL:IfHandEmpty" or "C:playableIfDrawPileEmpty"))
-            && !CardEffectRules.HasValidEmptyPileConditions([.. previous,
+        if (Exclusions.Conflicts(previous, atom)) return false;
+        // Only project trigger ownership at the original decision point: it can consume a random draw.
+        if (Exclusions.NeedsProjection(previous, atom)
+            && !Exclusions.AllowsProjection([.. previous,
                 new GeneratorOperation(atom.Template, atom.Scope, string.Empty,
                     new Dictionary<string, int> { ["triggerIndex"] = LinkedTriggerIndex(previous, atom) },
                     RuntimeSpec: OperationRuntimeSpecCompiler.GetOrCompile(atom))]))
             return false;
-        if (CardEffectRules.FieldOccurrenceCount(previous, atom) >= 2)
-            return false;
-        if (CardEffectRules.XRequirement(atom) != XResourceRequirement.None
-            && previous.Where(operation => CardEffectRules.XRequirement(operation) != XResourceRequirement.None)
-                .Any(operation => CardEffectRules.HasSameXEffectKind(operation, atom)))
-            return false;
+        if (Policies.BlocksRepeat(previous, atom)) return false;
         if ((cost == -1 || hasStarCostX) && CardEffectRules.IsSelfCostChange(atom))
             return false;
         if (atom.Template == "R:DoubleEitherXAtThreshold"
@@ -3159,18 +3147,6 @@ public sealed partial class ComponentAssemblyGenerator
                 && (CardEffectRules.TriggerNeedsLinkedEffect(costPrior)
                     || CardEffectRules.IsDependencyPrefix(costPrior))))
             return false;
-        if (CardEffectRules.IsRestrictedEffect(atom)
-            && previous.LastOrDefault() is { } restrictedPrior
-            && (CardEffectRules.TriggerNeedsLinkedEffect(restrictedPrior)
-                || CardEffectRules.IsDependencyPrefix(restrictedPrior))
-            && CardEffectRules.IsRepeatedTriggerOrCondition(restrictedPrior))
-            return false;
-        // A copy of this card preserves its restricted run-level reward and can recreate itself after Exhaust.
-        // Reject either assembly order before numeric fitting so the one-shot lifecycle cannot be bypassed and the
-        // failed combination does not consume expensive whole-card retries.
-        if (CardEffectRules.IsRestrictedEffect(atom) && previous.Any(CardEffectRules.IsCopyThisCardToDiscard)
-            || CardEffectRules.IsCopyThisCardToDiscard(atom) && previous.Any(CardEffectRules.IsRestrictedEffect))
-            return false;
         // Fatal does not preserve a meaningful selected enemy: that enemy is already dead when the payoff runs.
         // Random-enemy and all-enemy payoffs remain valid because they resolve a fresh target themselves.
         if (previous.LastOrDefault() is { } fatalPrior
@@ -3178,16 +3154,6 @@ public sealed partial class ComponentAssemblyGenerator
             && CardEffectRules.TriggerNeedsLinkedEffect(fatalPrior)
             && CardEffectRules.RequiresSingleEnemyTarget(atom)
             && !CardEffectRules.UsesExplicitRandomEnemyTarget(atom))
-            return false;
-        // Drawing or refunding either resource at the end-of-turn boundary is too late to be usable and may race
-        // the game's normal hand/resource cleanup. Reject the combination before it reaches numeric generation.
-        if (previous.LastOrDefault() is { } turnEndPrior
-            && CardEffectRules.IsTurnEndTrigger(turnEndPrior)
-            && CardEffectRules.TriggerNeedsLinkedEffect(turnEndPrior)
-            && (CardEffectRules.IsImmediateDrawEffect(atom)
-                || CardEffectRules.IsImmediateEnergyGainOperation(atom)
-                || CardEffectRules.IsStarGainOperation(atom)
-                || CardEffectRules.IsTurnLocalEffect(atom)))
             return false;
         // These operations are resolved by card lifecycle hooks rather than the ordinary operation runner.
         // Nesting one under an unrelated trigger prints a condition that runtime cannot honor.
@@ -3206,10 +3172,6 @@ public sealed partial class ComponentAssemblyGenerator
                 || CardEffectRules.IsDependencyPrefix(endTurnOwner))
             && CardEffectRules.IsTurnBoundaryTrigger(endTurnOwner))
             return false;
-        if (CardEffectRules.IsCombatBaseDamageIncrease(atom)
-            && EffectBalanceModel.LinkedTrigger(previous) is { } damageGrowthTrigger
-            && CardEffectRules.IsRepeatedTriggerOrCondition(damageGrowthTrigger))
-            return false;
         // A per-item extra-hit clause defines the whole hit count. It cannot share a card with an X/multi-hit
         // damage line, which already defines a separate hit count. Static “additional times” modifiers remain
         // legal and are added on top of any fixed, random, area, or X hit count by the runtime interpreter.
@@ -3220,7 +3182,7 @@ public sealed partial class ComponentAssemblyGenerator
             && previous.Any(operation => operation.Template == "M:RepeatAreaOnKill")
             && atom.Template != "N:AllD")
             return false;
-        if (previous.LastOrDefault()?.Template == "D:ShuffleAllUnexhaustedIntoDraw"
+        if (On("Flow") && previous.LastOrDefault()?.Template == "D:ShuffleAllUnexhaustedIntoDraw"
             && !CardEffectRules.IsImmediateDrawEffect(atom))
             return false;
         if (type == GeneratedCardType.Power && (CardEffectRules.IsSelfCardMovementOrReplay(atom)
@@ -3235,7 +3197,7 @@ public sealed partial class ComponentAssemblyGenerator
             return false;
         // These gates inspect the hand/target at the moment the card starts resolving. Keeping them first prevents
         // an earlier generated effect from satisfying or invalidating the supposedly difficult condition itself.
-        if (atom.Template is "CL:IfHandEmpty" or "CL:IfNoAttacksInHand" or "C:ifTargetPoisoned"
+        if (On("Flow", 1) && atom.Template is "CL:IfHandEmpty" or "CL:IfNoAttacksInHand" or "C:ifTargetPoisoned"
             && previous.Count > 0)
             return false;
         // The Skill condition reads the immediately preceding draw. The ordinary generator uses the native Draw 1
@@ -3269,10 +3231,6 @@ public sealed partial class ComponentAssemblyGenerator
             return false;
         if (CardEffectRules.IsHitEnemyDamageVariant(atom)
             && !CardEffectRules.HasLightningEvokeTriggerContext(previous))
-            return false;
-        if (CardEffectRules.IsExtremeLifecycleDownside(atom)
-            && previous.LastOrDefault() is { } severePrior
-            && (CardEffectRules.TriggerNeedsLinkedEffect(severePrior) || severePrior.Parameters.ContainsKey("triggerIndex")))
             return false;
         // Energy-X and Star-X are distinct resources. An X operation must match the shell's X resource,
         // and an X-cost shell cannot be filled by a fixed-value operation.
@@ -3311,7 +3269,7 @@ public sealed partial class ComponentAssemblyGenerator
             && atom.Template is not ("CL:AfterTurns" or "CL:DieOnUnblockedAttack"))
             return false;
         var pendingTrigger = previous.LastOrDefault();
-        if (pendingTrigger is not null && !CardEffectRules.IsValidTriggerPayoff(
+        if (pendingTrigger is not null && !CardEffectRules.IsExecutableTriggerPayoff(
                 OperationRuntimeSpecCompiler.GetOrCompile(pendingTrigger),
                 OperationRuntimeSpecCompiler.GetOrCompile(atom), atom.RequiresSingleTarget))
             return false;
@@ -3323,11 +3281,6 @@ public sealed partial class ComponentAssemblyGenerator
             && pendingTrigger is not null
             && CardEffectRules.IsSelfZoneStateCondition(pendingTrigger))
             return false;
-        if (atom.Template == "I:DoubleAttackDamageNextTurn"
-            && pendingTrigger is not null
-            && CardEffectRules.TriggerNeedsLinkedEffect(pendingTrigger)
-            && EffectBalanceModel.HasRepeatedOrMultiplicativePayoff(pendingTrigger))
-            return false;
         if (atom.Template == "N:RetaliateDamage"
             && pendingTrigger is not null
             && CardEffectRules.TriggerNeedsLinkedEffect(pendingTrigger)
@@ -3336,11 +3289,6 @@ public sealed partial class ComponentAssemblyGenerator
         if (pendingTrigger is not null
             && CardEffectRules.TriggerNeedsLinkedEffect(pendingTrigger)
             && RequiresPlayerChoice(atom) && !TriggerSupportsPlayerChoice(pendingTrigger))
-            return false;
-        // An on-exhaust trigger carries benefits only; a negative payoff would turn voluntary Exhaust into a trap.
-        if (pendingTrigger is not null
-            && CardEffectRules.IsSelfExhaustEventTrigger(pendingTrigger)
-            && CardEffectRules.IsNegativeEffect(atom))
             return false;
         // A condition must be followed by an effect, not another condition that creates an empty unrenderable clause.
         if (atom.Scope is OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger
@@ -3456,7 +3404,7 @@ public sealed partial class ComponentAssemblyGenerator
             return false;
         // Grand Finale's extreme 60-damage variant is the payoff for its severe play restriction, not a
         // generally available AllD number. Other AllD values remain freely composable.
-        if (IsGrandFinalePayoff(atom) && !previous.Any(IsDrawPileEmptyCondition))
+        if (On("Restrictions") && IsGrandFinalePayoff(atom) && !previous.Any(IsDrawPileEmptyCondition))
             return false;
         return true;
     }
@@ -3604,13 +3552,13 @@ public sealed partial class ComponentAssemblyGenerator
             if (tag == CardTag.Defend && type != GeneratedCardType.Skill) continue;
             if (tag == CardTag.Exhaust
                 && (type == GeneratedCardType.Power
-                    || operations.Any(CardEffectRules.IsCombatBaseDamageIncrease)
-                    || operations.Any(operation => operation.Template is
-                        "D:IncreaseThisCardCost" or "D:IncreaseAllClaws" or "F:TransformThisToSadness"))) continue;
+                    || On("TagRules", 2) && operations.Any(CardEffectRules.IsCombatBaseDamageIncrease)
+                    || operations.Any(operation => operation.Template == "F:TransformThisToSadness"
+                        || On("TagRules", 3) && operation.Template is "D:IncreaseThisCardCost" or "D:IncreaseAllClaws"))) continue;
             if (tag is CardTag.Retain or CardTag.Ethereal
                 && tags.Any(existing => existing is CardTag.Retain or CardTag.Ethereal)) continue;
             var willHaveExhaust = tags.Contains(CardTag.Exhaust)
-                || type != GeneratedCardType.Power && operations.Any(CardEffectRules.IsRestrictedEffect);
+                || type != GeneratedCardType.Power && Policies.ForcesExhaust(operations);
             if (SampleTag(tag, operationsRarity, energyCost, starCost, hasStarCostX, type, willHaveExhaust))
                 tags.Add(tag);
         }
@@ -3623,8 +3571,8 @@ public sealed partial class ComponentAssemblyGenerator
         if (!_catalog.TagCounts.TryGetValue(tag, out var count)) return false;
         var rarityRecipeCount = _recipeCountsByRarity.GetValueOrDefault(rarity);
         var rarityCount = _tagCountsByRarity.GetValueOrDefault((rarity, tag));
-        var numerator = rarityCount * 4 + count;
-        var denominator = rarityRecipeCount * 4 + _catalog.Recipes.Count;
+        var numerator = rarityCount * Param("KeywordVotes") + count;
+        var denominator = rarityRecipeCount * Param("KeywordVotes") + _catalog.Recipes.Count;
         if (tag == CardTag.Sly)
             numerator = SlyKeywordTuning.AdjustTagNumerator(numerator, _character, _unlockComponentRoles);
         if (tag == CardTag.Strike)
@@ -3640,6 +3588,8 @@ public sealed partial class ComponentAssemblyGenerator
         if (numerator > 0)
             numerator = (int)Math.Max(1, PercentWeight.Apply(numerator,
                 EffectSelectionTuning.NegativeKeywordRarityWeight(tag, rarity)));
+        if (tag is >= CardTag.Strike and <= CardTag.Eternal)
+            numerator = (int)PercentWeight.Apply(numerator, Param("RollTags", (int)tag));
         return denominator > 0 && _random.Next(denominator) < numerator;
     }
 
@@ -3656,9 +3606,10 @@ public sealed partial class ComponentAssemblyGenerator
             var context = new ComponentKeywordGenerationContext(_profileId, _character, rarity, type,
                 energyCost, starCost, hasStarCostX, operations, nativeTags, selected);
             if (!ComponentKeywordApi.CanAttach(keywordId, context)) continue;
-            var numerator = _customKeywordCountsByRarity.GetValueOrDefault((rarity, keywordId)) * 4
+            var numerator = _customKeywordCountsByRarity.GetValueOrDefault((rarity, keywordId)) * Param("KeywordVotes", 1)
                 + _catalog.CustomKeywordCounts.GetValueOrDefault(keywordId);
-            var denominator = rarityRecipeCount * 4 + _catalog.Recipes.Count;
+            var denominator = rarityRecipeCount * Param("KeywordVotes", 1) + _catalog.Recipes.Count;
+            numerator = (int)PercentWeight.Apply(numerator, Param("RollTags", 8));
             if (numerator > 0 && denominator > 0 && _random.Next(denominator) < numerator)
                 selected.Add(keywordId);
         }
@@ -3667,7 +3618,7 @@ public sealed partial class ComponentAssemblyGenerator
 
     internal static bool StrikeTagAllowed(GeneratedCardType type, GeneratedCharacter character,
         bool unifiedChaos) => type == GeneratedCardType.Attack
-        || (character == GeneratedCharacter.Ironclad || unifiedChaos)
+        || On("TagRules") && (character == GeneratedCharacter.Ironclad || unifiedChaos)
         && type is GeneratedCardType.Skill or GeneratedCardType.Power;
 
     internal static int AdjustStrikeTagNumerator(int numerator, GeneratedCharacter character,
@@ -3675,12 +3626,12 @@ public sealed partial class ComponentAssemblyGenerator
     {
         if (type == GeneratedCardType.Attack)
             return character == GeneratedCharacter.Ironclad && !unifiedChaos
-                ? Math.Max(1, (numerator * 200 + 50) / 100)
+                ? Math.Max(1, (numerator * Param("KeywordClass") + 50) / 100)
                 : numerator;
         if (!StrikeTagAllowed(type, character, unifiedChaos)) return 0;
         // Special Strike names supplement Perfected Strike-style synergies without taking over the identity of
         // Ironclad Skills and Powers. Ordinary Attack Strikes retain their existing native-pool correction.
-        return Math.Max(1, (numerator * 65 + 50) / 100);
+        return Math.Max(1, (numerator * Param("KeywordClass", 1) + 50) / 100);
     }
 
     /// <summary>
@@ -3691,7 +3642,7 @@ public sealed partial class ComponentAssemblyGenerator
     /// </summary>
     internal static int AdjustEtherealTagNumerator(int numerator, GeneratedCharacter character,
         bool unifiedChaos) => character == GeneratedCharacter.Necrobinder && !unifiedChaos
-        ? Math.Max(1, (numerator * 150 + 50) / 100)
+        ? Math.Max(1, (numerator * Param("KeywordClass", 2) + 50) / 100)
         : numerator;
 
     private T Pick<T>(IReadOnlyList<T> values) => values[_random.Next(values.Count)];
@@ -3767,7 +3718,7 @@ public sealed partial class ComponentAssemblyGenerator
         adjusted = PercentWeight.Apply(adjusted,
             EffectSelectionTuning.RunBlockGrowthCompanionWeight(family, previous));
         adjusted = PercentWeight.Apply(adjusted,
-            EffectSelectionTuning.UltimateOstyFamilyWeight(family, _unlockComponentRoles));
+            EffectSelectionTuning.OstyFamilyWeight(family, Style.OstyPercent));
         adjusted = PercentWeight.Apply(adjusted,
             EffectSelectionTuning.TriggeredResourceGainWeight(family, previous));
         adjusted = PercentWeight.Apply(adjusted,
@@ -3779,7 +3730,10 @@ public sealed partial class ComponentAssemblyGenerator
         adjusted = PercentWeight.Apply(adjusted,
             AggressiveModeTuning.EnergyGainSelectionWeight(_balancedValues, family));
         adjusted = BasisPointWeight.Apply(adjusted,
-            EffectSelectionTuning.RepeatedFamilyWeightBasisPoints(family, previous));
+            EffectSelectionTuning.RepeatedFamilyWeightBasisPoints(family, previous, Policies));
+        adjusted = PercentWeight.Apply(adjusted, Policies.FamilyWeightPercent(family));
+        if (Policies.HasCustom)
+            adjusted = Policies.AdjustWeight(adjusted, PolicyKind.FamilyBias, family, previous, rarity, type, cost);
         adjusted = PercentWeight.Apply(adjusted,
             _frequencyTracker.SelectionWeight(rarity, type, family.Key, previous));
         return Math.Max(1, PercentWeight.Apply(adjusted,
@@ -3802,7 +3756,10 @@ public sealed partial class ComponentAssemblyGenerator
         weight = PercentWeight.Apply(weight, EffectSelectionTuning.BasicRareEffectWeight(atom, rarity));
         weight = PercentWeight.Apply(weight, EffectSelectionTuning.ExhaustSelectionWeight(atom, rarity, BalanceCharacter));
         weight = PercentWeight.Apply(weight, EffectSelectionTuning.SmallExhaustCounterWeight(atom, previous));
-        weight = PercentWeight.Apply(weight, EffectSelectionTuning.RepeatedVariantWeight(atom, previous));
+        weight = PercentWeight.Apply(weight, EffectSelectionTuning.RepeatedVariantWeight(atom, previous, Policies));
+        weight = PercentWeight.Apply(weight, Policies.Weight(atom));
+        if (Policies.HasCustom)
+            weight = Policies.AdjustWeight(weight, PolicyKind.VariantBias, [atom], previous, rarity, type, cost);
         weight = PercentWeight.Apply(weight,
             EffectSelectionTuning.CopyThisCardPowerWeight(atom, rarity, type));
         return Math.Max(1, weight * (finaleCondition ? FinaleVariantWeight(atom, variants) : 1));
@@ -3827,7 +3784,7 @@ public sealed partial class ComponentAssemblyGenerator
 
 
     private static bool IsGrandFinalePayoff(ComponentAtom atom) =>
-        atom.Template == "N:AllD" && OperationRuntimeSpecCompiler.FixedValue(atom, "damage") == 60;
+        atom.Template == "N:AllD" && OperationRuntimeSpecCompiler.FixedValue(atom, "damage") == Param("FinaleDamage");
 
     private static long FinaleVariantWeight(ComponentAtom atom, IReadOnlyList<ComponentAtom> variants)
     {
@@ -3835,7 +3792,7 @@ public sealed partial class ComponentAssemblyGenerator
         var maximum = variants.Select(candidate => TryBeneficialMagnitude(candidate, out var value) ? value : -1).Max();
         // The play restriction is exceptionally severe. Within whatever ordinary effect family was selected,
         // put virtually all mass on its largest original value without making lesser values unreachable.
-        return magnitude == maximum ? 10_000L : 1L;
+        return magnitude == maximum ? Param("StrongVariant") : 1L;
     }
 
     private static bool TryBeneficialMagnitude(ComponentAtom atom, out int magnitude)
@@ -3870,12 +3827,12 @@ public sealed partial class ComponentAssemblyGenerator
         // Helix Drill's divisor is a semantic threshold rather than a reward. Sample only the supported 1/2-Energy
         // interval; the balance model prices those outcomes as two/one resolutions from two Energy spent elsewhere.
         if (atom.Template == "D:ForEachEnergySpentThisTurn")
-            return ReplaceAtomFixedValue(atom, "threshold", _random.Next(2) + 1);
+            return ReplaceAtomFixedValue(atom, "threshold", _random.Next(Param("EnergyStep")) + 1);
         if (atom.Template == "C:grantNextAttacksThisTurn")
         {
             // One-Two Punch is overwhelmingly “the next 1 Attack”. A small tail broadens the slot without
             // turning the already-multiplicative grant into a routine multi-card engine.
-            var count = _random.Next(100) switch { < 90 => 1, < 99 => 2, _ => 3 };
+            var count = Band(_random.Next(100), "FollowAttacks") + 1;
             return ReplaceAtomFixedValue(atom, "threshold", count);
         }
         if (atom.Template == "N:Discard")
@@ -3927,21 +3884,21 @@ public sealed partial class ComponentAssemblyGenerator
         // operation is recombined independently, preserving those samples too often makes it systematically
         // under-budget. Exact original reconstruction remains possible, but most instances follow the shared curve.
         var preserveOriginalPercent = allowOriginalValueBranch
-            ? _valuePolicy.OriginalValueChance(atom, benefitLines)
+            ? Policies.KeepChance(atom) ?? _valuePolicy.OriginalValueChance(atom, benefitLines)
             : 0;
         if (rarity == GeneratedRarity.Basic)
-            preserveOriginalPercent = Math.Min(3, preserveOriginalPercent);
-        if (CardEffectRules.IsDelayedEffect(atom)
+            preserveOriginalPercent = Math.Min(Param("BasicOriginal"), preserveOriginalPercent);
+        if (On("ForceResample") && (CardEffectRules.IsDelayedEffect(atom)
             || EffectBalanceModel.LinkedTrigger(previous) is { } linkedTrigger
-                && CardEffectRules.IsDelayedEffect(linkedTrigger))
+                && CardEffectRules.IsDelayedEffect(linkedTrigger)))
             preserveOriginalPercent = 0;
-        else if (EffectBalanceModel.LinkedTrigger(previous) is { } repeatedTrigger
+        else if (On("ForceResample", 1) && EffectBalanceModel.LinkedTrigger(previous) is { } repeatedTrigger
                  && EffectBalanceModel.HasRepeatedOrMultiplicativePayoff(repeatedTrigger))
             // A native payoff number is balanced together with its native Power cost and complete rules text.
             // Arbitrary recombinations must always use trigger-frequency pricing. Exact source recipes already have
             // their own reconstruction route, so no fixed native number needs to bypass the scalable budget here.
             preserveOriginalPercent = 0;
-        if (rarity == GeneratedRarity.Basic && cost > 0 && CardEffectRules.IsStarGainOperation(atom))
+        if (On("ForceResample", 2) && rarity == GeneratedRarity.Basic && cost > 0 && CardEffectRules.IsStarGainOperation(atom))
             preserveOriginalPercent = 0;
         if (atom.Template.Contains(":Proxy", StringComparison.Ordinal) || _random.Next(100) < preserveOriginalPercent)
             return atom;
@@ -3992,8 +3949,7 @@ public sealed partial class ComponentAssemblyGenerator
                 var scaledEnergy = _valuePolicy.ScaleRewardCenter(atom, energy, benefitLines,
                     rarity, previous, _random, _balancedValues);
                 replacement = _valuePolicy.ClampSampledValue(atom, index,
-                    _valuePolicy.ApplyValueBonuses(atom, scaledEnergy, _character,
-                        _unlockComponentRoles),
+                    ApplyReward(atom, scaledEnergy),
                     previous, _character, _unlockComponentRoles);
             }
             else if (index == 0 && CardEffectRules.IsRandomCardGeneration(atom))
@@ -4036,7 +3992,7 @@ public sealed partial class ComponentAssemblyGenerator
             };
     }
 
-    private static ComponentAtom ReplaceAtomFixedValue(ComponentAtom atom, string slotId, int value)
+    internal static ComponentAtom ReplaceAtomFixedValue(ComponentAtom atom, string slotId, int value)
     {
         var operation = new GeneratorOperation(atom.Template, atom.Scope, atom.ChineseText,
             new Dictionary<string, int>(), RequiresSingleTarget: atom.RequiresSingleTarget,
@@ -4102,7 +4058,7 @@ public sealed partial class ComponentAssemblyGenerator
             scaled = Math.Max(1, (int)Math.Round(scaled
                 * DefenseGenerationTuning.AllocationMultiplier(atom, rarity, cardType, previous),
                 MidpointRounding.AwayFromZero));
-        return _valuePolicy.ApplyValueBonuses(atom, scaled, _character, _unlockComponentRoles);
+        return ApplyReward(atom, scaled);
     }
 
     private int NumericSlotCenterUnscaled(ComponentAtom atom, GeneratedRarity rarity, int cost, int slot, int original,
@@ -4117,21 +4073,21 @@ public sealed partial class ComponentAssemblyGenerator
         {
             // Orb count is much more multiplicative than ordinary scalar rewards. One is the low-cost mode,
             // two is reserved for cards that pay at least two total resource tiers, and three remains a tail.
-            return cost >= 2 ? 2 : 1;
+            return cost >= 2 ? Param("OrbGoal") : Param("OrbGoal", 1);
         }
         if (slot == 0 && rarity == GeneratedRarity.Basic && cost > 0
             && CardEffectRules.IsStarGainOperation(atom))
             // Venerate is the native starting-card reference: one Energy buys two Stars. A one-Star version loses
             // half the payoff while still consuming the same draw and Energy, so do not use it for random Basics.
-            return 2;
+            return Param("BasicStarGoal");
         // Losing an Orb Slot is a downside/payment, not a reward. Never make the payment harsher because the
         // shell is rarer or more expensive.
         if (slot == 0 && atom.Template == "D:LoseOrbSlots")
-            return 1;
+            return Param("OrbGoal", 2);
         if (slot == 0 && atom.Template == "D:GainOrbSlots")
-            return 1;
+            return Param("OrbGoal", 3);
         if (slot == 0 && atom.Template == "D:IncreaseAllClaws")
-            return rarity == GeneratedRarity.Ancient && cost >= 3 ? 3 : 2;
+            return rarity == GeneratedRarity.Ancient && cost >= 3 ? Param("ClawGoal") : Param("ClawGoal", 1);
         if (slot == 0 && atom.Template is "NCR:IncreaseAllCardCostsThisTurn" or "D:IncreaseThisCardCost")
             return 1;
         if (atom.Template == "I:DrawAndBlockIfSkill")
@@ -4228,7 +4184,7 @@ public sealed partial class ComponentAssemblyGenerator
                 : Math.Max(1, (int)Math.Round(value * 2d / 3d, MidpointRounding.AwayFromZero));
 
         return cardType == GeneratedCardType.Power && EffectBalanceModel.IsScalableReward(atom)
-            ? Math.Max(value, (int)Math.Round(value * 1.5d, MidpointRounding.AwayFromZero))
+            ? Math.Max(value, (int)Math.Round(value * Factor("PowerValue"), MidpointRounding.AwayFromZero))
             : value;
     }
 
@@ -4239,9 +4195,9 @@ public sealed partial class ComponentAssemblyGenerator
         // this_turn_reference flag is the canonical duration fact for both explicit and fallback specs.
         var temporary = spec.Flags.Contains("this_turn_reference");
         if (!temporary)
-            return rarity == GeneratedRarity.Ancient && cost >= 2 ? 2 : 1;
+            return rarity == GeneratedRarity.Ancient && cost >= 2 ? Param("EnemyTarget") : Param("EnemyTarget", 1);
 
-        var center = cost switch { <= 0 => 1, 1 => 2, 2 => 3, 3 => 4, _ => 5 };
+        var center = cost switch { <= 0 => Param("TempEnemy"), 1 => Param("TempEnemy", 1), 2 => Param("TempEnemy", 2), 3 => Param("TempEnemy", 3), _ => Param("TempEnemy", 4) };
         if (spec.Target == "all_enemies"
             || atom.Template is "N:AllTempStrengthLoss" or "R:EnemiesLoseStrengthThisTurn"
                 or "R:EnemiesLoseStrength")
@@ -4269,7 +4225,7 @@ public sealed partial class ComponentAssemblyGenerator
             // pool-wide Sovereign Blade all-enemy conversion.
             RareOperationTier.VeryRare => rarity switch
             {
-                GeneratedRarity.Basic => 5,
+                GeneratedRarity.Basic => Param("BasicRareBias"),
                 GeneratedRarity.Common => 12,
                 GeneratedRarity.Uncommon => 28,
                 GeneratedRarity.Rare or GeneratedRarity.Ancient => 45,
@@ -4277,7 +4233,7 @@ public sealed partial class ComponentAssemblyGenerator
             },
             _ => rarity switch
             {
-                GeneratedRarity.Basic => 10,
+                GeneratedRarity.Basic => Param("BasicRareBias", 1),
                 GeneratedRarity.Common => 22,
                 GeneratedRarity.Uncommon => 45,
                 GeneratedRarity.Rare or GeneratedRarity.Ancient => 70,
@@ -4347,80 +4303,47 @@ public sealed partial class ComponentAssemblyGenerator
             // weighting.  Rank four now means five-or-more lines and remains possible, but separately tunable.
             var rank = Math.Clamp(count - minimum, 0, 4);
             var rarityCount = _catalog.Recipes.Count(recipe => recipe.OriginalRarity == rarity && recipe.Atoms.Count == count);
-            var occurrenceWeight = rarityCount * 16 + _catalog.ComponentCountCounts[count];
+            var native = Policies.Get(PolicyKind.NativeCount);
+            var occurrenceWeight = native is null ? 1 :
+                rarityCount * native[0] + _catalog.ComponentCountCounts[count] * native[1];
             if (_unlockComponentRoles || _character != GeneratedCharacter.Ironclad)
             {
                 // The later characters have more trigger/modifier atoms per printed card.  Sampling their raw
                 // atom-count histogram directly makes cheap/basic generated cards much denser than Ironclad's.
                 // Use Ironclad as the common calibration prior while retaining each character's own histogram
                 // as positive smoothing, so every original assembly remains reachable.
-                var reference = CharacterComponentCatalogs.Get(GeneratedCharacter.Ironclad);
-                var referenceRarityCount = reference.Recipes.Count(recipe =>
-                    recipe.OriginalRarity == rarity && recipe.Atoms.Count == count);
-                var referenceGlobalCount = reference.ComponentCountCounts.GetValueOrDefault(count);
-                occurrenceWeight = referenceRarityCount * 32 + referenceGlobalCount * 2
-                    + rarityCount * 2 + _catalog.ComponentCountCounts[count] + 1;
+                if (Policies.Get(PolicyKind.SharedCount) is { } shared)
+                {
+                    var reference = CharacterComponentCatalogs.Get(GeneratedCharacter.Ironclad);
+                    var referenceRarityCount = reference.Recipes.Count(recipe =>
+                        recipe.OriginalRarity == rarity && recipe.Atoms.Count == count);
+                    var referenceGlobalCount = reference.ComponentCountCounts.GetValueOrDefault(count);
+                    occurrenceWeight = referenceRarityCount * shared[0] + referenceGlobalCount * shared[1]
+                        + rarityCount * shared[2] + _catalog.ComponentCountCounts[count] * shared[3] + shared[4];
+                }
             }
             return (long)occurrenceWeight
-                * ComponentCountRarityWeight(rarity, rank)
-                * ComponentCountCostWeight(cost, rank)
-                * ComponentCountTopRarityNonPowerWeight(rarity, type, rank)
-                * ComponentCountPowerWeight(type, rank);
+                * Policies.CountWeight(PolicyKind.RarityCount, rank, rarity)
+                * Policies.CountWeight(PolicyKind.CostCount, rank, cost: Math.Min(cost, 4))
+                * (type == GeneratedCardType.Power ? 100 : Policies.CountWeight(PolicyKind.NonPowerCount, rank, rarity))
+                * (type == GeneratedCardType.Power ? Policies.CountWeight(PolicyKind.PowerCount, rank) : 100);
         });
     }
 
-    internal static int ComponentCountRarityWeight(GeneratedRarity rarity, int rank) => rarity switch
-    {
-        // Basic/Common primarily occupy one or two printed operations.  Three remains a real outcome while the
-        // four/five-line tails are deliberately rare rather than forbidden.
-        GeneratedRarity.Basic => new[] { 70, 125, 5, 1, 1 }[rank],
-        GeneratedRarity.Common => new[] { 110, 100, 30, 8, 2 }[rank],
-        // Higher rarities shift smoothly toward two and three operations, retaining both concise one-line cards
-        // and uncommon high-density rolls.  Ancient shares Rare component rarity elsewhere, but may be denser.
-        GeneratedRarity.Uncommon => new[] { 90, 105, 85, 25, 7 }[rank],
-        GeneratedRarity.Rare => new[] { 70, 95, 120, 45, 14 }[rank],
-        GeneratedRarity.Ancient => new[] { 55, 85, 130, 65, 24 }[rank],
-        _ => 100
-    };
+    internal static int ComponentCountRarityWeight(GeneratedRarity rarity, int rank) =>
+        GenerationPolicies.Default.CountWeight(PolicyKind.RarityCount, rank, rarity);
 
-    private static int ComponentCountCostWeight(int cost, int rank) => cost switch
-    {
-        -1 => new[] { 100, 45, 18, 6, 2 }[rank],
-        0 => new[] { 100, 58, 28, 9, 3 }[rank],
-        1 => new[] { 100, 88, 72, 42, 17 }[rank],
-        2 => new[] { 100, 110, 123, 100, 52 }[rank],
-        3 => new[] { 100, 123, 148, 135, 82 }[rank],
-        >= 4 => new[] { 100, 133, 168, 160, 105 }[rank],
-        _ => 100
-    };
-
-    internal static int ComponentCountTopRarityNonPowerWeight(GeneratedRarity rarity,
-        GeneratedCardType type, int rank)
-    {
-        if (type == GeneratedCardType.Power) return 100;
-        return rarity switch
-        {
-            // A smooth right shift: one-effect weight is unchanged, while each denser tier gains a little more
-            // than the previous one. Ancient receives the larger but still controlled tail.
-            GeneratedRarity.Rare => new[] { 100, 104, 110, 116, 120 }[rank],
-            GeneratedRarity.Ancient => new[] { 100, 106, 114, 122, 130 }[rank],
-            _ => 100
-        };
-    }
+    internal static int ComponentCountTopRarityNonPowerWeight(GeneratedRarity rarity, GeneratedCardType type, int rank) =>
+        type == GeneratedCardType.Power ? 100 : GenerationPolicies.Default.CountWeight(PolicyKind.NonPowerCount, rank, rarity);
 
     internal static int ComponentCountPowerWeight(GeneratedCardType type, int rank) =>
-        type == GeneratedCardType.Power
-            // A Power already converts its persistent foundation and trigger block into multiple operations.
-            // Apply only a mild left shift so dense Powers remain possible without matching Attack/Skill density.
-            ? new[] { 110, 100, 88, 72, 58 }[rank]
-            : 100;
-
+        type == GeneratedCardType.Power ? GenerationPolicies.Default.CountWeight(PolicyKind.PowerCount, rank) : 100;
     private IroncladCardRecipe PickShell(GeneratedRarity rarity)
     {
         // X-energy is character-local. Derive its chance from that character's original cards so the
         // Regent's Star-X card cannot accidentally create an Energy-X shell, and no X mechanic leaks roles.
         var table = _shellSampleTables[rarity];
-        var useX = table.EnergyXCount > 0 && _random.Next(table.RarityCount) < table.EnergyXCount;
+        var useX = table.EnergyXCount > 0 && _random.Next(table.RarityCount) < table.EnergyXCount * Factor("ShellX");
         return (useX ? table.EnergyX : table.FixedEnergy).Sample(_random);
     }
 
@@ -4437,13 +4360,14 @@ public sealed partial class ComponentAssemblyGenerator
         // excluded from this cap.
         var costs = Enumerable.Range(0, 5)
             .Where(cost => CostRarityWeight(cost, rarity, hasStarPayment) > 0)
-            .Where(cost => type != GeneratedCardType.Power || cost > 0)
+            .Where(cost => type != GeneratedCardType.Power || cost > 0 || !On("ShellRules", 2))
             .ToArray();
+        if (costs.Length == 0) return type == GeneratedCardType.Power ? 1 : 0;
         return PickWeighted(costs, cost => CostRarityWeight(cost, rarity, hasStarPayment));
     }
 
     private int CostRarityWeight(int cost, GeneratedRarity rarity, bool hasStarPayment)
-        => EnergyCostTuning.Weight(cost, rarity, _character, _unlockComponentRoles, hasStarPayment);
+        => EnergyCostTuning.Weight(cost, rarity, _character, Style.SharedCosts, hasStarPayment);
 
     private static int BlockBudget(GeneratedRarity rarity, int cost, GeneratedCharacter? character)
     {
@@ -4451,12 +4375,12 @@ public sealed partial class ComponentAssemblyGenerator
         var rarityBonus = rarity == GeneratedRarity.Basic ? -1 : rank - 1;
         var budget = cost switch
         {
-            -1 => 6,
-            <= 0 => 4 + Math.Min(2, rank / 2),
-            1 => 6 + rarityBonus,
-            2 => 11 + rarityBonus,
-            3 => 16 + rarityBonus,
-            _ => 21 + rarityBonus
+            -1 => Param("BlockTarget"),
+            <= 0 => Param("BlockTarget", 1) + Math.Min(2, rank / 2),
+            1 => Param("BlockTarget", 2) + rarityBonus,
+            2 => Param("BlockTarget", 3) + rarityBonus,
+            3 => Param("BlockTarget", 4) + rarityBonus,
+            _ => Param("BlockTarget", 5) + rarityBonus
         };
         // Ironclad and Regent's original pools sit about one point above the shared one-cost block line.
         if (rarity != GeneratedRarity.Basic && cost > 0
@@ -4469,7 +4393,7 @@ public sealed partial class ComponentAssemblyGenerator
     {
         var rank = RarityRank(rarity);
         if (cost <= 0)
-            return cost == -1 ? 6 + rank : 5 + Math.Min(1, rank / 2);
+            return cost == -1 ? Param("DamageTarget") + rank : Param("DamageTarget", 1) + Math.Min(1, rank / 2);
         // One-Energy single-target damage is the calibration anchor for the shared numeric model:
         // Basic 5-7, Common 9-13, Uncommon 11-15, Rare 13-19 and Ancient 20-30 after whole-card floors and the
         // single-effect Ancient lift. Reuse each rarity offset at higher costs so cost growth stays monotonic
@@ -4477,20 +4401,20 @@ public sealed partial class ComponentAssemblyGenerator
         var rarityBonus = rarity switch
         {
             GeneratedRarity.Basic => -1,
-            GeneratedRarity.Common => 3,
-            GeneratedRarity.Uncommon => 5,
+            GeneratedRarity.Common => Param("DamageRarity"),
+            GeneratedRarity.Uncommon => Param("DamageRarity", 1),
             // Rare sits between Uncommon (+5) and Ancient (+10). Its additional whole-card calibration then
             // places the actual center almost exactly halfway between those two rarity centers.
-            GeneratedRarity.Rare => 8,
-            GeneratedRarity.Ancient => 10,
+            GeneratedRarity.Rare => Param("DamageRarity", 2),
+            GeneratedRarity.Ancient => Param("DamageRarity", 3),
             _ => 0
         };
-        return cost switch { 1 => 7, 2 => 12, 3 => 19, 4 => 25, _ => 30 } + rarityBonus;
+        return cost switch { 1 => Param("DamageTarget", 2), 2 => Param("DamageTarget", 3), 3 => Param("DamageTarget", 4), 4 => Param("DamageTarget", 5), _ => Param("DamageTarget", 6) } + rarityBonus;
     }
 
     private static int AllDamageBudget(GeneratedRarity rarity, int cost, GeneratedCharacter? character,
         bool multiHit = false) => Math.Max(1, (int)Math.Round(
-        TargetDamageBudget(rarity, cost, character) / (multiHit ? 1.75d : 1.55d),
+        TargetDamageBudget(rarity, cost, character) / (multiHit ? Factor("DamageDivisor") : Factor("DamageDivisor", 1)),
         MidpointRounding.AwayFromZero));
 
     // Osty damage is an ordinary damage operation performed by the companion. A flat one-point discount is too
@@ -4498,13 +4422,13 @@ public sealed partial class ComponentAssemblyGenerator
     private static int OstyDamageBudget(GeneratedRarity rarity, int cost)
     {
         var ordinaryDamage = TargetDamageBudget(rarity, cost, GeneratedCharacter.Necrobinder);
-        return ordinaryDamage >= 10 ? ordinaryDamage - 1 : ordinaryDamage;
+        return ordinaryDamage >= Param("OstyThreshold") ? Math.Max(1, ordinaryDamage - Param("OstyThreshold", 1)) : ordinaryDamage;
     }
 
     private static int OstyAllDamageBudget(GeneratedRarity rarity, int cost)
     {
         var ordinaryDamage = AllDamageBudget(rarity, cost, GeneratedCharacter.Necrobinder);
-        return ordinaryDamage >= 10 ? ordinaryDamage - 1 : ordinaryDamage;
+        return ordinaryDamage >= Param("OstyThreshold") ? Math.Max(1, ordinaryDamage - Param("OstyThreshold", 1)) : ordinaryDamage;
     }
 
     private static int DoomBudget(GeneratedRarity rarity, int cost)
@@ -4512,10 +4436,10 @@ public sealed partial class ComponentAssemblyGenerator
         var rarityBonus = rarity switch
         {
             GeneratedRarity.Basic => -1,
-            GeneratedRarity.Common => 0,
-            GeneratedRarity.Uncommon => 2,
-            GeneratedRarity.Rare => 7,
-            GeneratedRarity.Ancient => 8,
+            GeneratedRarity.Common => Param("DoomRarity"),
+            GeneratedRarity.Uncommon => Param("DoomRarity", 1),
+            GeneratedRarity.Rare => Param("DoomRarity", 2),
+            GeneratedRarity.Ancient => Param("DoomRarity", 3),
             _ => 0
         };
         // Native reference points: Scourge/No Escape are 10-13 Doom at 1 Energy, Deathbringer is 21 at 2,
@@ -4523,13 +4447,13 @@ public sealed partial class ComponentAssemblyGenerator
         // an ordinary damage operation at the same rarity and cost.
         var budget = cost switch
         {
-            -1 => 9,
-            0 => 10,
-            1 => 13,
-            2 => 22,
-            3 => 30,
-            4 => 38,
-            _ => 43
+            -1 => Param("DoomTarget"),
+            0 => Param("DoomTarget", 1),
+            1 => Param("DoomTarget", 2),
+            2 => Param("DoomTarget", 3),
+            3 => Param("DoomTarget", 4),
+            4 => Param("DoomTarget", 5),
+            _ => Param("DoomTarget", 6)
         };
         return Math.Max(1, budget + rarityBonus);
     }
@@ -4545,14 +4469,14 @@ public sealed partial class ComponentAssemblyGenerator
         var rarityBonus = rarity switch
         {
             GeneratedRarity.Basic => -1,
-            GeneratedRarity.Common => 0,
-            GeneratedRarity.Uncommon => 1,
-            GeneratedRarity.Rare => 2,
-            GeneratedRarity.Ancient => 3,
+            GeneratedRarity.Common => Param("PoisonRarity"),
+            GeneratedRarity.Uncommon => Param("PoisonRarity", 1),
+            GeneratedRarity.Rare => Param("PoisonRarity", 2),
+            GeneratedRarity.Ancient => Param("PoisonRarity", 3),
             _ => 0
         };
-        var targeted = cost switch { <= 0 => 3, 1 => 5, 2 => 7, 3 => 9, _ => 11 } + rarityBonus;
-        return Math.Max(1, allEnemies ? targeted - 3 : targeted);
+        var targeted = cost switch { <= 0 => Param("PoisonTarget"), 1 => Param("PoisonTarget", 1), 2 => Param("PoisonTarget", 2), 3 => Param("PoisonTarget", 3), _ => Param("PoisonTarget", 4) } + rarityBonus;
+        return Math.Max(1, allEnemies ? targeted - Param("PoisonTarget", 5) : targeted);
     }
 
     private static int ThornsBudget(GeneratedRarity rarity, int cost)
@@ -4560,73 +4484,39 @@ public sealed partial class ComponentAssemblyGenerator
         var rarityBonus = rarity switch
         {
             GeneratedRarity.Basic => -1,
-            GeneratedRarity.Common => 0,
-            GeneratedRarity.Uncommon => 0,
-            GeneratedRarity.Rare => 0,
-            GeneratedRarity.Ancient => 1,
+            GeneratedRarity.Common => Param("ThornsRarity"),
+            GeneratedRarity.Uncommon => Param("ThornsRarity", 1),
+            GeneratedRarity.Rare => Param("ThornsRarity", 2),
+            GeneratedRarity.Ancient => Param("ThornsRarity", 3),
             _ => 0
         };
         // The continuous effective-cost pass increases 2+ cost rewards superlinearly. These pre-correction anchors
         // therefore step earlier so the final distribution stays around Caltrops 3 and Abrasive 4 without a cap.
-        var budget = cost switch { <= 0 => 1, 1 => 2, 2 => 2, 3 => 3, _ => 3 } + rarityBonus;
+        var budget = cost switch { <= 0 => Param("ThornsTarget"), 1 => Param("ThornsTarget", 1), 2 => Param("ThornsTarget", 2), 3 => Param("ThornsTarget", 3), _ => Param("ThornsTarget", 4) } + rarityBonus;
         return Math.Max(1, budget);
     }
 
-    private static int VulnerableBudget(GeneratedRarity rarity, int cost) => rarity switch
-    {
-        GeneratedRarity.Basic => cost >= 2 ? 2 : 1,
-        GeneratedRarity.Common => cost switch { <= 1 => 1, _ => 2 },
-        GeneratedRarity.Uncommon => cost switch { <= 1 => 2, _ => 3 },
-        GeneratedRarity.Rare => cost switch { <= 1 => 2, _ => 3 },
-        GeneratedRarity.Ancient => 3,
-        _ => 1
-    };
+    private static int VulnerableBudget(GeneratedRarity rarity, int cost) =>
+        ByRarity(cost switch { <= 0 => "GoalVulnerable0", 1 => "GoalVulnerable1", 2 => "GoalVulnerable2", _ => "GoalVulnerable3" }, rarity);
 
     private static int RandomDamageBudget(GeneratedRarity rarity, int cost,
         GeneratedCharacter? character, bool multiHit = false) => Math.Max(1, (int)Math.Ceiling(
-        TargetDamageBudget(rarity, cost, character) / (multiHit ? 0.95d : 0.90d)));
+        TargetDamageBudget(rarity, cost, character) / (multiHit ? Factor("DamageDivisor", 2) : Factor("DamageDivisor", 3))));
 
-    private static int DrawBudget(GeneratedRarity rarity, int cost) => rarity switch
-    {
-        GeneratedRarity.Basic => 1,
-        GeneratedRarity.Common => cost >= 2 ? 2 : 1,
-        GeneratedRarity.Uncommon => cost <= 0 ? 1 : 2,
-        GeneratedRarity.Rare => cost <= 1 ? 2 : 3,
-        _ => cost <= 0 ? 2 : 3
-    };
+    private static int DrawBudget(GeneratedRarity rarity, int cost) =>
+        ByRarity(cost switch { <= 0 => "GoalDraw0", 1 => "GoalDraw1", 2 => "GoalDraw2", _ => "GoalDraw3" }, rarity);
 
-    private static int EnergyBudget(GeneratedRarity rarity, int cost) => rarity switch
-    {
-        GeneratedRarity.Basic => cost >= 3 ? 2 : 1,
-        GeneratedRarity.Common => cost >= 2 ? 2 : 1,
-        GeneratedRarity.Uncommon => cost switch { <= 0 => 1, <= 2 => 2, _ => 3 },
-        GeneratedRarity.Rare => cost <= 1 ? 2 : 3,
-        _ => 3
-    };
+    private static int EnergyBudget(GeneratedRarity rarity, int cost) =>
+        ByRarity(cost switch { <= 0 => "GoalEnergy0", 1 => "GoalEnergy1", 2 => "GoalEnergy2", _ => "GoalEnergy3" }, rarity);
 
-    private static int StrengthBudget(GeneratedRarity rarity, int cost) => rarity switch
-    {
-        GeneratedRarity.Basic => 1,
-        GeneratedRarity.Common => cost <= 1 ? 1 : 2,
-        GeneratedRarity.Uncommon => cost <= 1 ? 1 : 2,
-        GeneratedRarity.Rare => cost <= 0 ? 1 : 2,
-        _ => 2
-    };
+    private static int StrengthBudget(GeneratedRarity rarity, int cost) =>
+        ByRarity(cost switch { <= 0 => "GoalStrength0", 1 => "GoalStrength1", 2 => "GoalStrength2", _ => "GoalStrength3" }, rarity);
 
-    private static int PowerStrengthOrDexterityBudget(GeneratedRarity rarity, int cost) => rarity switch
-    {
-        // Inflame and Footwork establish the one-Energy Uncommon baseline at two. Lower-rarity smoothing keeps
-        // one, while Rare/Ancient do not automatically exceed the native amount merely for changing border color.
-        GeneratedRarity.Basic or GeneratedRarity.Common => 1,
-        _ => cost <= 0 ? 1 : 2
-    };
+    private static int PowerStrengthOrDexterityBudget(GeneratedRarity rarity, int cost) =>
+        ByRarity(cost switch { <= 0 => "GoalPowerStrengthOrDexterity0", 1 => "GoalPowerStrengthOrDexterity1", 2 => "GoalPowerStrengthOrDexterity2", _ => "GoalPowerStrengthOrDexterity3" }, rarity);
 
-    private static int PermanentFocusBudget(GeneratedRarity rarity, int cost) => rarity switch
-    {
-        GeneratedRarity.Basic or GeneratedRarity.Common => 1,
-        GeneratedRarity.Uncommon => cost >= 3 ? 2 : 1,
-        _ => cost >= 2 ? 2 : 1
-    };
+    private static int PermanentFocusBudget(GeneratedRarity rarity, int cost) =>
+        ByRarity(cost switch { <= 0 => "GoalPermanentFocus0", 1 => "GoalPermanentFocus1", 2 => "GoalPermanentFocus2", _ => "GoalPermanentFocus3" }, rarity);
 
     private static int RarityRank(GeneratedRarity rarity) => rarity switch
     {
@@ -4729,16 +4619,6 @@ public sealed partial class ComponentAssemblyGenerator
         return damage * Math.Max(1, hits);
     }
 
-    private T Pick<T>(params (T Value, int Weight)[] choices)
-    {
-        var roll = _random.Next(choices.Sum(choice => choice.Weight));
-        foreach (var (value, weight) in choices)
-        {
-            if (roll < weight) return value;
-            roll -= weight;
-        }
-        throw new InvalidOperationException();
-    }
 
     private T PickWeighted<T>(IReadOnlyList<T> values, Func<T, long> weightSelector)
     {
@@ -4760,23 +4640,20 @@ public static class CardEffectRules
     public static bool IsExhaustAction(OperationRuntimeSpec spec) => spec.Opcode == "exhaust_card"
         || spec.Variant is "i_playtopcardandexhaust" or "i_exhaustrandomattack" or "d_exhaustallstatuses";
 
-    private static bool IsReferencedUpgrade(OperationRuntimeSpec spec) => spec.Opcode == "upgrade_card"
+    internal static bool IsReferencedUpgrade(OperationRuntimeSpec spec) => spec.Opcode == "upgrade_card"
         && spec.Target is "referenced_card" or "this_card";
 
-    internal static bool WouldCombineReferencedUpgradeAndExhaust(IReadOnlyList<GeneratorOperation> previous,
-        ComponentAtom candidate)
-    {
-        var spec = OperationRuntimeSpecCompiler.GetOrCompile(candidate);
-        return IsReferencedUpgrade(spec) && previous.Any(op => IsExhaustAction(OperationRuntimeSpecCompiler.GetOrCompile(op)))
-            || IsExhaustAction(spec) && previous.Any(op => IsReferencedUpgrade(OperationRuntimeSpecCompiler.GetOrCompile(op)));
-    }
-
     public static bool IsValidTriggerPayoff(OperationRuntimeSpec trigger, OperationRuntimeSpec payoff,
-        bool requiresSingleTarget = false)
+        bool requiresSingleTarget = false) =>
+        !(IsReferencedUpgrade(payoff) && IsExhaustAction(trigger))
+        && IsExecutableTriggerPayoff(trigger, payoff, requiresSingleTarget);
+
+    internal static bool IsExecutableTriggerPayoff(OperationRuntimeSpec trigger, OperationRuntimeSpec payoff,
+        bool requiresSingleTarget)
     {
-        if (IsReferencedUpgrade(payoff) && (IsExhaustAction(trigger)
-            || trigger.Trigger?.Kind is "self_exhausted" or "card_exhausted"
-                or "for_each_exhausted_card" or "for_each_exhausted_non_attack" or "for_each_exhausted_status")) return false;
+        // A card that has already been exhausted cannot supply an upgrade target.
+        if (IsReferencedUpgrade(payoff) && trigger.Trigger?.Kind is "self_exhausted" or "card_exhausted"
+                or "for_each_exhausted_card" or "for_each_exhausted_non_attack" or "for_each_exhausted_status") return false;
         if (trigger.Trigger?.Kind is "next_attack" or "next_attacks_this_turn" or "next_card"
             && (requiresSingleTarget || payoff.Target == "selected_enemy")) return false;
         if ((trigger.Trigger?.Kind is "turn_start" or "next_turn_start" or "next_turns_start"
@@ -4786,27 +4663,27 @@ public static class CardEffectRules
     }
 
     public static bool HasValidTriggerPayoffs(IReadOnlyList<GeneratorOperation> operations) =>
-        HasValidTriggerPayoffs(operations, allowRandomizedNumericValues: false);
+        GenerationExclusions.OriginalAllows(operations, "upgrade-exhaust") && HasExecutableTriggerPayoffs(operations);
 
-    internal static bool HasValidTriggerPayoffs(IReadOnlyList<GeneratorOperation> operations,
-        bool allowRandomizedNumericValues)
+    internal static bool HasExecutableTriggerPayoffs(IReadOnlyList<GeneratorOperation> operations,
+        bool allowRandomizedNumericValues = false)
     {
-        if (operations.Any(op => IsReferencedUpgrade(OperationRuntimeSpecCompiler.GetOrCompile(op)))
-            && operations.Any(op => IsExhaustAction(OperationRuntimeSpecCompiler.GetOrCompile(op)))) return false;
         for (var index = 0; index < operations.Count; index++)
         {
             var effect = operations[index];
             var owner = effect.Parameters.GetValueOrDefault("triggerIndex", -1);
+            if (owner >= index || owner < -1) return false;
             if (owner < 0 && index > 0 && TriggerNeedsLinkedEffect(operations[index - 1])) owner = index - 1;
             for (var ancestor = owner; ancestor >= 0 && ancestor < index;)
             {
-                if (!IsValidTriggerPayoff(OperationRuntimeSpecCompiler.GetOrCompile(operations[ancestor]),
+                if (!IsExecutableTriggerPayoff(OperationRuntimeSpecCompiler.GetOrCompile(operations[ancestor]),
                         OperationRuntimeSpecCompiler.GetOrCompile(effect), effect.RequiresSingleTarget)) return false;
                 var next = operations[ancestor].Parameters.GetValueOrDefault("triggerIndex", -1);
                 if (next < 0 && ancestor > 0 && TriggerNeedsLinkedEffect(operations[ancestor - 1])) next = ancestor - 1;
                 if (next >= ancestor) break;
                 ancestor = next;
             }
+            // The small-payoff screen applies before numeric randomization only.
             if (!allowRandomizedNumericValues && owner >= 0 && owner < index
                 && IsForEachExhaustTrigger(operations[owner])
                 && (IsEnemyDamage(effect) || effect.Template == "N:B")
@@ -5213,8 +5090,7 @@ public static class CardEffectRules
     /// newly created copy retains the same reward and copy operation, allowing the card to reproduce indefinitely.
     /// </summary>
     public static bool HasNoRestrictedSelfCopyAssembly(IReadOnlyList<GeneratorOperation> operations) =>
-        !operations.Any(IsRestrictedEffect) || !operations.Any(operation =>
-            IsCopyThisCardToDiscard(operation) || operation.Template == "F:TransformSadnessToCopy");
+        GenerationExclusions.OriginalAllows(operations, "restricted-copy", "restricted-sadness");
 
     public static bool IsRepeatedTriggerOrCondition(GeneratorOperation operation) =>
         (operation.Scope is OperationScope.AbilityTrigger or OperationScope.ConditionalTrigger
@@ -5225,27 +5101,8 @@ public static class CardEffectRules
     /// Run-persistent rewards may sit behind a one-shot gate such as If Fatal, but never behind a trigger that can
     /// resolve repeatedly. Exhaust/Power restrictions are checked separately because they govern the card itself.
     /// </summary>
-    public static bool HasNoRepeatedTriggeredRestrictedEffects(IReadOnlyList<GeneratorOperation> operations)
-    {
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            if (!IsRestrictedEffect(operation)) continue;
-            // Follow the owner chain as well: a one-shot gate nested in a recurring trigger does not make its
-            // permanent reward one-shot. All links point backwards, so this walk cannot cycle.
-            var childIndex = index;
-            while (operations[childIndex].Parameters.TryGetValue("triggerIndex", out var triggerIndex))
-            {
-                if (triggerIndex < 0 || triggerIndex >= childIndex) return false;
-                if (IsRepeatedTriggerOrCondition(operations[triggerIndex])) return false;
-                childIndex = triggerIndex;
-            }
-            if (index > 0 && IsDependencyPrefix(operations[index - 1])
-                && IsRepeatedTriggerOrCondition(operations[index - 1]))
-                return false;
-        }
-        return true;
-    }
+    public static bool HasNoRepeatedTriggeredRestrictedEffects(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "repeat-restricted");
 
     /// <summary>
     /// Effects resolved by card lifecycle hooks must not borrow an unrelated trigger owner. ReturnNextTurn is a
@@ -5360,40 +5217,16 @@ public static class CardEffectRules
     /// End-of-turn Draw and resource refunds resolve after the player can use them and can race normal cleanup.
     /// They are not legal payoffs of either a Power turn-end trigger or a self-pile turn-end condition.
     /// </summary>
-    public static bool HasNoTurnEndDrawOrResourcePayoffs(IReadOnlyList<GeneratorOperation> operations)
-    {
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var effect = operations[index];
-            if (!effect.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
-                || triggerIndex < 0 || triggerIndex >= index
-                || !IsTurnEndTrigger(operations[triggerIndex]))
-                continue;
-            if (IsImmediateDrawEffect(effect) || IsImmediateEnergyGainOperation(effect)
-                || IsStarGainOperation(effect))
-                return false;
-        }
-        return true;
-    }
+    public static bool HasNoTurnEndDrawOrResourcePayoffs(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "end-draw", "end-energy", "end-stars");
 
     /// <summary>
     /// A payoff that expires at the current turn boundary has no useful lifetime when it is first applied by that
     /// same boundary. Keep those effects available for ordinary play and earlier triggers, but do not assemble them
     /// behind a turn-end trigger or turn-end pile condition.
     /// </summary>
-    public static bool HasNoTurnEndTurnLocalPayoffs(IReadOnlyList<GeneratorOperation> operations)
-    {
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var effect = operations[index];
-            if (!effect.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
-                || triggerIndex < 0 || triggerIndex >= index
-                || !IsTurnEndTrigger(operations[triggerIndex]))
-                continue;
-            if (IsTurnLocalEffect(effect)) return false;
-        }
-        return true;
-    }
+    public static bool HasNoTurnEndTurnLocalPayoffs(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "end-temporary");
 
     /// <summary>
     /// End-of-turn card selectors and autoplay routes can open a nested selector after the player phase has already
@@ -5451,38 +5284,16 @@ public static class CardEffectRules
     /// which cannot be represented by an ordinary linear trigger multiplier. Keep the native Rampage-style
     /// one-shot form and one-shot conditional forms, but reject repeatable owners.
     /// </summary>
-    public static bool HasNoRepeatedTriggeredCombatDamageGrowth(IReadOnlyList<GeneratorOperation> operations)
-    {
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            if (!IsCombatBaseDamageIncrease(operation)
-                || !operation.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
-                || triggerIndex < 0 || triggerIndex >= index)
-                continue;
-            if (IsRepeatedTriggerOrCondition(operations[triggerIndex])) return false;
-        }
-        return true;
-    }
+    public static bool HasNoRepeatedTriggeredCombatDamageGrowth(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "repeat-growth");
 
     /// <summary>
     /// Shadow Step's next-turn global Attack multiplier is a one-shot card payoff. Placing it behind a repeatable
     /// trigger can enqueue several independent global multipliers from one card and is not a meaningful assembly.
     /// One-shot conditions remain legal.
     /// </summary>
-    public static bool HasNoRepeatedTriggeredNextTurnAttackDouble(IReadOnlyList<GeneratorOperation> operations)
-    {
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            if (operation.Template != "I:DoubleAttackDamageNextTurn"
-                || !operation.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
-                || triggerIndex < 0 || triggerIndex >= index)
-                continue;
-            if (IsRepeatedTriggerOrCondition(operations[triggerIndex])) return false;
-        }
-        return true;
-    }
+    public static bool HasNoRepeatedTriggeredNextTurnAttackDouble(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "repeat-double");
 
     public static bool IsConditionalDamageVariant(ComponentAtom atom) =>
         RuntimeSpec(atom).Flags.Contains("conditional_damage_payoff");
@@ -6030,13 +5841,13 @@ public static class CardEffectRules
     }
 
     public static bool HasValidGrandFinaleAssembly(IReadOnlyList<GeneratorOperation> operations) =>
-        !operations.Any(operation => operation.Template == "N:AllD"
-            && OperationRuntimeSpecCompiler.FixedValue(operation, "damage") == 60)
+        !On("Restrictions") || !operations.Any(operation => operation.Template == "N:AllD"
+            && OperationRuntimeSpecCompiler.FixedValue(operation, "damage") == Param("FinaleDamage"))
         || operations.Any(operation => operation.Template == "C:playableIfDrawPileEmpty");
 
     public static bool HasValidGrandFinaleCost(int energyCost, int starCost, bool hasStarCostX,
         IReadOnlyList<GeneratorOperation> operations) =>
-        !operations.Any(operation => operation.Template == "C:playableIfDrawPileEmpty")
+        !On("Restrictions", 1) || !operations.Any(operation => operation.Template == "C:playableIfDrawPileEmpty")
         || energyCost == 0 && starCost <= 0 && !hasStarCostX;
 
     public static string FieldKey(GeneratorOperation operation) =>
@@ -6207,7 +6018,7 @@ public static class CardEffectRules
     public static bool IsImmediateDrawEffect(GeneratorOperation operation) =>
         IsImmediateDrawTemplate(operation.Template);
 
-    private static bool IsImmediateDrawTemplate(string template) => template is
+    internal static bool IsImmediateDrawTemplate(string template) => template is
         "N:Draw" or "N_DRAW" or "CL:DrawToFullHand" or "I:DrawAndBlockIfSkill" or "I:DrawWithRetain"
         or "I:DrawUntilNonAttack" or "I:DiscardHandDrawSame" or "D:DrawAndDiscardNonZero";
 
@@ -6216,38 +6027,19 @@ public static class CardEffectRules
     public static bool IsCardDrawEffect(GeneratorOperation operation) =>
         IsCardDrawTemplate(operation.Template);
 
-    private static bool IsCardDrawTemplate(string template) => template is
+    internal static bool IsCardDrawTemplate(string template) => template is
         "N:Draw" or "N_DRAW" or "N:NextTurnDraw" or "CL:DrawToFullHand"
         or "I:DrawAndBlockIfSkill" or "I:DrawWithRetain" or "I:DrawUntilNonAttack"
         or "I:DiscardHandDrawSame" or "D:DrawAndDiscardNonZero";
 
     public static bool WouldConflictWithDrawToFullHand(IReadOnlyList<GeneratorOperation> previous,
-        ComponentAtom candidate)
-    {
-        var candidateFillsHand = candidate.Template == "CL:DrawToFullHand";
-        var previousFillsHand = previous.Any(operation => operation.Template == "CL:DrawToFullHand");
-        return candidateFillsHand && previous.Any(operation => operation.Template == "CL:DrawToFullHand"
-                || IsCardDrawEffect(operation))
-            || previousFillsHand && IsCardDrawEffect(candidate);
-    }
+        ComponentAtom candidate) => GenerationExclusions.OriginalConflict(previous, candidate, "fill-hand-draw");
 
     public static bool WouldConflictWithPreventDraw(IReadOnlyList<GeneratorOperation> previous,
-        ComponentAtom candidate)
-    {
-        var candidatePreventsDraw = candidate.Template == "I:PreventDrawThisTurn";
-        var candidateNeedsFutureDraws = IsCurrentTurnFutureDrawTrigger(candidate.Template);
-        return candidatePreventsDraw && previous.Any(operation =>
-                   IsCurrentTurnFutureDrawTrigger(operation.Template))
-               || candidateNeedsFutureDraws && previous.Any(operation =>
-                   operation.Template == "I:PreventDrawThisTurn");
-    }
+        ComponentAtom candidate) => GenerationExclusions.OriginalConflict(previous, candidate, "prevent-draw-trigger");
 
-    public static bool HasValidDrawToFullHandAssembly(IReadOnlyList<GeneratorOperation> operations)
-    {
-        var fillsHand = operations.Count(operation => operation.Template == "CL:DrawToFullHand");
-        return fillsHand == 0 || fillsHand == 1 && !operations.Any(operation =>
-            operation.Template != "CL:DrawToFullHand" && IsCardDrawEffect(operation));
-    }
+    public static bool HasValidDrawToFullHandAssembly(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "fill-hand-draw");
 
     public static bool IsDelayedEffect(ComponentAtom atom) => IsDelayedEffect(atom.Template, RuntimeSpec(atom));
 
@@ -6264,6 +6056,7 @@ public static class CardEffectRules
 
     public static bool HasValidShuffleThenDrawAssembly(IReadOnlyList<GeneratorOperation> operations)
     {
+        if (!On("Flow")) return true;
         for (var index = 0; index < operations.Count; index++)
         {
             if (operations[index].Template != "D:ShuffleAllUnexhaustedIntoDraw") continue;
@@ -6283,55 +6076,15 @@ public static class CardEffectRules
     /// in the current OnPlay sequence. A post-play current-turn draw trigger is always incompatible with the lock:
     /// printed order cannot make any of its future draw events happen.
     /// </summary>
-    public static bool HasValidPreventDrawOrdering(IReadOnlyList<GeneratorOperation> operations)
-    {
-        if (operations.Any(operation => operation.Template == "I:PreventDrawThisTurn")
-            && operations.Any(operation => IsCurrentTurnFutureDrawTrigger(operation.Template)))
-            return false;
-        var preventIndex = -1;
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            if (operation.Template == "I:PreventDrawThisTurn")
-            {
-                preventIndex = index;
-                continue;
-            }
-            if (preventIndex >= 0 && IsCardDrawEffect(operation)
-                && !HasMultiTurnTriggerOwner(operations, index))
-                return false;
-        }
-        return true;
-    }
-
-    private static bool IsCurrentTurnFutureDrawTrigger(string template) =>
-        template == "C:untilTurnEndCardDrawn";
+    public static bool HasValidPreventDrawOrdering(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "prevent-draw-trigger", "prevent-later-draw");
 
     /// <summary>Empty-pile conditions cannot fund payoffs requiring cards from that pile.
     /// Actual draw commands remain legal because they can reshuffle the discard pile.</summary>
-    public static bool HasValidEmptyPileConditions(IReadOnlyList<GeneratorOperation> operations)
-    {
-        var emptyDraw = operations.Any(operation => operation.Template == "C:playableIfDrawPileEmpty");
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            if (emptyDraw && RequiresCardsFromEmptyZone(operation, "draw")) return false;
-            var owner = operation.Parameters.GetValueOrDefault("triggerIndex", -1);
-            if (owner < 0 && index > 0 && operations[index - 1].Template == "CL:IfHandEmpty")
-                owner = index - 1;
-            var child = index;
-            while (owner >= 0 && owner < child)
-            {
-                if (operations[owner].Template == "CL:IfHandEmpty"
-                    && RequiresCardsFromEmptyZone(operation, "hand")) return false;
-                child = owner;
-                owner = operations[owner].Parameters.GetValueOrDefault("triggerIndex", -1);
-            }
-        }
-        return true;
-    }
+    public static bool HasValidEmptyPileConditions(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "empty-draw-source", "empty-hand-source");
 
-    private static bool RequiresCardsFromEmptyZone(GeneratorOperation operation, string zone)
+    internal static bool RequiresCardsFromEmptyZone(GeneratorOperation operation, string zone)
     {
         var spec = OperationRuntimeSpecCompiler.GetOrCompile(operation);
         // effect_family_draw also labels searches/exhausting from Draw, so exempt only real draw commands.
@@ -6358,33 +6111,10 @@ public static class CardEffectRules
     /// A later operation may use hand cards only after an intervening draw/generation line repopulates the hand;
     /// effects owned by a different trigger are independent and are checked in their own group.
     /// </summary>
-    public static bool HasValidExhaustAllHandOrdering(IReadOnlyList<GeneratorOperation> operations)
-    {
-        var clearedGroups = new HashSet<int>();
-        var immediateHandCleared = false;
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var operation = operations[index];
-            var group = ResolutionGroup(operations, index);
-            var independentLaterResolution = HasMultiTurnTriggerOwner(operations, index);
-            if ((clearedGroups.Contains(group) || immediateHandCleared && !independentLaterResolution)
-                && RequiresExistingHandCards(operation))
-                return false;
-            if (clearedGroups.Contains(group) && ReplenishesHand(operation))
-                clearedGroups.Remove(group);
-            if (immediateHandCleared && !independentLaterResolution && ReplenishesHand(operation))
-                immediateHandCleared = false;
-            if (IsExhaustAllHand(operation))
-            {
-                clearedGroups.Add(group);
-                if (!independentLaterResolution)
-                    immediateHandCleared = true;
-            }
-        }
-        return true;
-    }
+    public static bool HasValidExhaustAllHandOrdering(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "clear-hand-source");
 
-    private static int ResolutionGroup(IReadOnlyList<GeneratorOperation> operations, int index)
+    internal static int ResolutionGroup(IReadOnlyList<GeneratorOperation> operations, int index)
     {
         var current = index;
         var visited = new HashSet<int>();
@@ -6395,7 +6125,7 @@ public static class CardEffectRules
         return current == index ? -1 : current;
     }
 
-    private static bool RequiresExistingHandCards(GeneratorOperation operation) =>
+    internal static bool RequiresExistingHandCards(GeneratorOperation operation) =>
         operation.Template is "N_SELECT_HAND_CARD" or "N_SELECT_HAND_ATTACK"
             or "I:AutoPlayRandomAttackFromHand" or "I:ExhaustRandomAttack"
             or "N:Discard" or "N:DiscardAll" or "N_EXHAUST_SELECTED"
@@ -6406,11 +6136,11 @@ public static class CardEffectRules
         || operation.Template == "N:Exhaust" && !IsExhaustAllHand(operation)
         || OperationRuntimeSpecCompiler.GetOrCompile(operation).Flags.Contains("requires_hand_cards");
 
-    private static bool ReplenishesHand(GeneratorOperation operation) =>
+    internal static bool ReplenishesHand(GeneratorOperation operation) =>
         IsImmediateDrawEffect(operation)
         || OperationRuntimeSpecCompiler.GetOrCompile(operation).Flags.Contains("replenishes_hand");
 
-    private static bool HasMultiTurnTriggerOwner(IReadOnlyList<GeneratorOperation> operations, int effectIndex)
+    internal static bool HasMultiTurnTriggerOwner(IReadOnlyList<GeneratorOperation> operations, int effectIndex)
     {
         var visited = new HashSet<int>();
         var current = effectIndex;
@@ -6471,19 +6201,8 @@ public static class CardEffectRules
         operation.CardTargetSlot == "thisCard"
         && OperationRuntimeSpecCompiler.GetOrCompile(operation).Trigger?.Kind == "self_exhausted";
 
-    public static bool HasNoNegativeSelfExhaustPayoffs(IReadOnlyList<GeneratorOperation> operations)
-    {
-        for (var index = 0; index < operations.Count; index++)
-        {
-            var effect = operations[index];
-            if (!effect.Parameters.TryGetValue("triggerIndex", out var triggerIndex)
-                || triggerIndex < 0 || triggerIndex >= index
-                || !IsSelfExhaustEventTrigger(operations[triggerIndex]))
-                continue;
-            if (IsNegativeEffect(effect)) return false;
-        }
-        return true;
-    }
+    public static bool HasNoNegativeSelfExhaustPayoffs(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "self-exhaust-negative");
 
     public static bool IsOrdinaryOnPlayEffect(GeneratorOperation operation) =>
         !operation.Parameters.ContainsKey("triggerIndex")
@@ -6534,6 +6253,7 @@ public static class CardEffectRules
 
     public static bool HasValidCopyThisCardAssembly(IReadOnlyList<GeneratorOperation> operations)
     {
+        if (!On("ExtraPayoff")) return true;
         for (var index = 0; index < operations.Count; index++)
         {
             if (!IsCopyThisCardToDiscard(operations[index])
@@ -6591,6 +6311,7 @@ public static class CardEffectRules
 
     public static bool HasValidAttackCostReductionAssembly(IReadOnlyList<GeneratorOperation> operations)
     {
+        if (!On("ExtraPayoff", 1)) return true;
         for (var index = 0; index < operations.Count; index++)
         {
             if (!IsAttackCostReductionRule(operations[index])) continue;
@@ -6609,7 +6330,7 @@ public static class CardEffectRules
                 || triggerIndex < 0 || triggerIndex >= index
                 || operations[triggerIndex].Template != "NCR:IfOstyAttackedThisTurn")
                 return false;
-            if (!operations.Where((_, candidateIndex) => candidateIndex != triggerIndex && candidateIndex != index)
+            if (On("ExtraPayoff", 2) && !operations.Where((_, candidateIndex) => candidateIndex != triggerIndex && candidateIndex != index)
                     .Any(IsOrdinaryOnPlayEffect))
                 return false;
         }
@@ -6621,30 +6342,31 @@ public static class CardEffectRules
     /// alive. Separate scheduled triggers are independent; on-play conditions/counts share their enclosing
     /// execution. Sacrifice's post-death Max HP calculation remains legal, as in the native card.
     /// </summary>
-    public static bool HasValidOstyLifecycleOrdering(IReadOnlyList<GeneratorOperation> operations)
+    public static bool HasValidOstyLifecycleOrdering(IReadOnlyList<GeneratorOperation> operations) =>
+        GenerationExclusions.OriginalAllows(operations, "osty-life") && HasValidLivingOstyOrder(operations);
+
+    internal static int ExecutionGroup(IReadOnlyList<GeneratorOperation> operations, int index)
     {
-        if (!operations.Any(operation => operation.Template == "NCR:KillOsty")) return true;
-        int ExecutionGroup(int index)
+        while (operations[index].Parameters.TryGetValue("triggerIndex", out var parent)
+            && parent >= 0 && parent < index)
         {
-            for (var remaining = operations.Count; remaining > 0; remaining--)
-            {
-                if (!operations[index].Parameters.TryGetValue("triggerIndex", out var parent)
-                    || parent < 0 || parent >= index) return -1;
-                if (OperationRuntimeSpecCompiler.GetOrCompile(operations[parent]).Trigger is not null
-                    && !IsDependencyPrefix(operations[parent])) return parent;
-                index = parent;
-            }
-            return -1;
+            if (OperationRuntimeSpecCompiler.GetOrCompile(operations[parent]).Trigger is not null
+                && !IsDependencyPrefix(operations[parent])) return parent;
+            index = parent;
         }
+        return -1;
+    }
+
+    internal static bool HasValidLivingOstyOrder(IReadOnlyList<GeneratorOperation> operations)
+    {
         for (var deathIndex = 0; deathIndex < operations.Count; deathIndex++)
         {
             if (operations[deathIndex].Template != "NCR:KillOsty") continue;
-            var group = ExecutionGroup(deathIndex);
+            var group = ExecutionGroup(operations, deathIndex);
             for (var index = 0; index < operations.Count; index++)
             {
-                if (index == deathIndex || ExecutionGroup(index) != group) continue;
+                if (index == deathIndex || ExecutionGroup(operations, index) != group) continue;
                 var operation = operations[index];
-                if (operation.Template is "NCR:Summon" or "NCR:SummonX") return false;
                 if (index > deathIndex && RequiresPreexistingLivingOsty(operation)
                     && operation.Template != "NCR:BlockTripleOstyMaxHp") return false;
             }
@@ -6760,7 +6482,7 @@ public static class CardEffectRules
             "attack_played_cost_reduction" or "skill_played_cost_reduction";
 
     public static bool HasValidSelfCostChangeAssembly(IReadOnlyList<GeneratorOperation> operations) =>
-        !operations.Any(IsSelfCostChange)
+        !On("ExtraPayoff", 3) || !operations.Any(IsSelfCostChange)
         || operations.Any(operation => !IsSelfCostChange(operation) && IsBeneficialEffect(operation));
 
     /// <summary>Direct enemy damage from this card, used for Attack/Skill classification and Fatal legality.</summary>
@@ -7083,6 +6805,7 @@ public static class CardEffectRules
     /// </summary>
     public static bool HasValidFailableConditionAssembly(IReadOnlyList<GeneratorOperation> operations)
     {
+        if (!On("ExtraPayoff", 4)) return true;
         var conditionIndices = operations.Select((operation, index) => (operation, index))
             .Where(item => IsFailableOneShotCondition(item.operation))
             .Select(item => item.index).ToHashSet();

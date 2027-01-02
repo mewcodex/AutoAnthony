@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -9,6 +11,16 @@ namespace ChaosCardGenerator;
 /// </summary>
 public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
 {
+    // FeedbackV1 stores a master index, four optional strengths (-1 follows the index),
+    // target %, prior in hundredths of a card, then four weight caps in percent.
+    private const int Group = 0, Pool = 1, Dependency = 2, Companion = 3;
+    private int[]? _feedback = GenerationPolicies.Default.Get(PolicyKind.FeedbackV1);
+    internal void Configure(GenerationPolicies policies) => _feedback = policies.Get(PolicyKind.FeedbackV1);
+
+    internal static int AdjustFeedback(int weight, int strength, int ceiling) =>
+        strength == 100 ? weight : Math.Clamp((int)Math.Round(100d + (weight - 100) * strength / 100d,
+            MidpointRounding.AwayFromZero), 1, ceiling);
+
     private const double PriorCards = 0.5d;
     private readonly GeneratedCharacter _catalogCharacter;
     private int _observedPoolCards;
@@ -196,41 +208,44 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
     public int SelectionWeight(GeneratedRarity rarity, GeneratedCardType type, string family,
         IReadOnlyList<GeneratorOperation> currentCard)
     {
-        rarity = CharacterComponentCatalogs.ComponentRarity(rarity);
-        var role = ComponentAssemblyGenerator.SelectionRole(currentCard, type,
-            _atomsByFamily.GetValueOrDefault(family) ?? []);
-        var targetRate = TargetRate(rarity, type, role, family);
-        var observedCards = _observedCardsByRarityType.GetValueOrDefault((rarity, type));
-        var observedOccurrences = _observedOccurrencesByRarityTypeRole
-            .GetValueOrDefault((rarity, type, role, family));
-        var currentOccurrences = EnumerateRoleFamilies(type, currentCard)
-            .Count(item => item.Role == role && item.Family == family);
-        // Dependent families have far fewer legal selection opportunities than standalone actions. The old
-        // universal 4x ceiling prevented the feedback controller from ever closing those persistent deficits.
-        // Keep the native target unchanged and stop boosting as soon as finalized cards contain the family.
-        var dependencyBound = _dependencyBoundFamilies.Contains(family);
-        var weight = AuditSelectionWeight(targetRate, observedCards, observedOccurrences, currentOccurrences,
-            dependencyBound || _dependencyParentFamilies.Contains(family) ? 10_000 : 400);
-        if (!dependencyBound && !_dependencyParentFamilies.Contains(family)
-            && !_ordinaryPoolFeedbackFamilies.Contains(family)) return weight;
+        var settings = _feedback;
+        if (settings is null || settings[0] == 0) return 100;
+        int Strength(int branch) => settings[1 + branch] < 0 ? settings[0] : settings[1 + branch];
+        int Correct(int branch, double rate, int cards, int seen, int current)
+        {
+            var cap = settings[7 + branch];
+            var raw = CalculateWeight(rate * (settings[5] / 100d), cards, seen, current, cap, settings[6] / 100d);
+            return AdjustFeedback(raw, Strength(branch), cap);
+        }
+
+        var dependent = _dependencyBoundFamilies.Contains(family) || _dependencyParentFamilies.Contains(family);
+        if (!dependent && !_ordinaryPoolFeedbackFamilies.Contains(family))
+        {
+            rarity = CharacterComponentCatalogs.ComponentRarity(rarity);
+            var role = ComponentAssemblyGenerator.SelectionRole(currentCard, type,
+                _atomsByFamily.GetValueOrDefault(family) ?? []);
+            var observed = _observedOccurrencesByRarityTypeRole.GetValueOrDefault((rarity, type, role, family));
+            var current = EnumerateRoleFamilies(type, currentCard)
+                .Count(item => item.Role == role && item.Family == family);
+            return Correct(Group, TargetRate(rarity, type, role, family),
+                _observedCardsByRarityType.GetValueOrDefault((rarity, type)), observed, current);
+        }
         // A family selected in a different shell/role still counts toward the same pool incidence. Otherwise
         // stronger deficit correction can fill every rarity stream separately with the same native singleton.
         var poolRate = _poolTargetRates.GetValueOrDefault(family);
-        var poolWeight = AuditSelectionWeight(poolRate, _observedPoolCards,
+        var poolWeight = Correct(dependent ? Dependency : Pool, poolRate, _observedPoolCards,
             _observedPoolFamilies.GetValueOrDefault(family),
-            currentCard.Count(operation => NumericTextSchema.Family(operation.Template) == family),
-            dependencyBound || _dependencyParentFamilies.Contains(family) ? 10_000 : 1_600);
+            currentCard.Count(operation => NumericTextSchema.Family(operation.Template) == family));
         // A generic payoff may already have filled the parent's quota without ever offering its native modifier.
         // When a real host is now present, let the missing child reserve another soft parent opportunity.
         // Bound this completion correction; it ends as soon as the child's own accepted-pool target is met.
-        if (_nativeModifierChildren.TryGetValue(family, out var children))
+        if (Strength(Companion) > 0 && _nativeModifierChildren.TryGetValue(family, out var children))
             foreach (var child in children)
                 if (CardEffectRules.HasNumericModifierAnchor(child, currentCard))
-                    poolWeight = Math.Max(poolWeight, AuditSelectionWeight(
+                    poolWeight = Math.Max(poolWeight, Correct(Companion,
                         _poolTargetRates.GetValueOrDefault(child.FamilyKey), _observedPoolCards,
                         _observedPoolFamilies.GetValueOrDefault(child.FamilyKey),
-                        currentCard.Count(operation => NumericTextSchema.Family(operation.Template) == child.FamilyKey),
-                        1_600));
+                        currentCard.Count(operation => NumericTextSchema.Family(operation.Template) == child.FamilyKey)));
         // SourcePriorWeight already supplies the native shell/role preference. Applying the sparse role
         // deficit a second time starves legal cross-shell completions (and a child's one available parent).
         // Dependencies therefore close the accepted-frequency loop at pool level, not independently per shell.
@@ -255,9 +270,9 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
         // illegal. Keep unanchored recombination reachable, but favor the scarce legal completion opportunities.
         if (_nativeModifierChildren.TryGetValue(family, out var modifiers))
             rate *= modifiers.Any(modifier => CardEffectRules.HasNumericModifierAnchor(modifier, currentCard))
-                ? 24d : 0.02d;
+                ? Factor("NativeLinks") : Factor("NativeLinks", 1);
         if (_nativeSelfReplayParents.Contains(family))
-            rate *= currentCard.Any(CardEffectRules.IsOrdinaryOnPlayEffect) ? 24d : 0.02d;
+            rate *= currentCard.Any(CardEffectRules.IsOrdinaryOnPlayEffect) ? Factor("NativeLinks") : Factor("NativeLinks", 1);
         if (_dependencyBoundFamilies.Contains(family)
             && currentCard.LastOrDefault() is { } parent
             && _dependencyPayoffRates.TryGetValue((NumericTextSchema.Family(parent.Template), family),
@@ -265,9 +280,9 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
             // Native-only payoff paths otherwise compete with the entire generic reward menu despite having
             // just one eligible parent opportunity. A 12:1 completion prior preserves recombination while avoiding
             // dilution by that larger menu. Pool-level feedback is still the cap on accepted occurrences.
-            rate = Math.Max(rate, conditionalRate * 12d * _rarityTargetMultipliers.GetValueOrDefault((rarity, family), 1d));
+            rate = Math.Max(rate, conditionalRate * Factor("NativeMin") * _rarityTargetMultipliers.GetValueOrDefault((rarity, family), 1d));
         if (_recoveryCompanions.Any(link => link.ChildFamily == family && MatchesRecoveryCompanion(link, currentCard)))
-            rate = Math.Max(rate, 16d);
+            rate = Math.Max(rate, Factor("NativeMin", 1));
         return Math.Max(1, (int)Math.Round(rate * 10_000d,
             MidpointRounding.AwayFromZero));
     }
@@ -286,13 +301,13 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
             ? _roleShellSchemaCounts.GetValueOrDefault((role, rarity, type, target, atom.SchemaKey))
             : _shellSchemaCounts.GetValueOrDefault((rarity, type, target, atom.SchemaKey));
         var allCount = hasNativeRole ? roleCount : _schemaCounts.GetValueOrDefault(atom.SchemaKey);
-        var weight = shellCount * 16 + rarityCount * 4 + allCount;
+        var weight = shellCount * Param("NativeVotes") + rarityCount * Param("NativeVotes", 1) + allCount;
         var roleWeight = hasNativeRole
             ? weight
-            : Math.Max(1, (int)Math.Min(int.MaxValue, PercentWeight.Apply(weight, 12)));
+            : Math.Max(1, (int)Math.Min(int.MaxValue, PercentWeight.Apply(weight, Param("NativeRole"))));
         var recoveryWeight = _recoveryWeights.GetValueOrDefault(atom.SchemaKey, 100);
         if (_recoveryCompanions.Any(link => link.ChildSchema == atom.SchemaKey && MatchesRecoveryCompanion(link, currentCard)))
-            recoveryWeight = Math.Max(recoveryWeight, 10_000);
+            recoveryWeight = Math.Max(recoveryWeight, Param("NativeRole", 1));
         return Math.Max(1, (int)Math.Min(int.MaxValue, PercentWeight.Apply(roleWeight, recoveryWeight)));
     }
 
@@ -371,11 +386,11 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
 
     private double ComputeTargetMultiplier(IReadOnlyList<ComponentAtom> atoms)
     {
-        var multiplier = atoms.Any(ComponentPolicy.HasReplaceableSlot) ? 1.10d : 1d;
+        var multiplier = atoms.Any(ComponentPolicy.HasReplaceableSlot) ? Factor("NativeFamily") : 1d;
         multiplier *= EffectSelectionTuning.NativeCategoryWeight(atoms, _catalogCharacter, _unifiedChaos) / 100d;
         multiplier *= EffectSelectionTuning.NativeFinalOccurrenceCalibrationWeight(atoms) / 100d;
         // Shared combat-rule family: recover its selected variants, not every rule's target count.
-        multiplier *= atoms.All(atom => atom.Template == "A:rule") ? 2d
+        multiplier *= atoms.All(atom => atom.Template == "A:rule") ? Factor("NativeFamily", 1)
             : atoms.Average(atom => _recoveryWeights.GetValueOrDefault(atom.SchemaKey, 100)) / 100d;
         multiplier *= EffectSelectionTuning.NecrobinderBlockAndSummonWeight(atoms, _catalogCharacter,
             _unifiedChaos) / 100d;
@@ -397,7 +412,7 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
             var rarityCards = _sourceCardsByRarity.GetValueOrDefault(rarity);
             var rarityOccurrences = _sourceOccurrencesByRarityRole.GetValueOrDefault((rarity, role, family));
             if (rarityCards > 0 && rarityOccurrences > 0)
-                targetRate = rarityOccurrences / (double)rarityCards * 0.12d;
+                targetRate = rarityOccurrences / (double)rarityCards * Factor("NativeCross");
             else
             {
                 // Cross-rarity/role recombination remains possible but rare. This is deliberately much smaller
@@ -409,7 +424,7 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
                     : _sourceOccurrences.GetValueOrDefault(family)
                         // A reviewed independent downside does not require its native card's Power-foundation
                         // role. Keep the cross-rarity allowance but do not additionally suppress that role transfer.
-                        * (_recoveredIndependentDownsides.Contains(family) ? 1d : 0.12d)) / poolCards * 0.02d;
+                        * (_recoveredIndependentDownsides.Contains(family) ? 1d : Factor("NativeCross", 1))) / poolCards * Factor("NativeCross", 2);
             }
         }
         var resolved = Math.Max(0.001d,
@@ -419,13 +434,17 @@ public sealed class NativeComponentFrequencyTracker : IComponentOccurrencePolicy
     }
 
     internal static int AuditSelectionWeight(double targetRate, int observedCards, int observedOccurrences,
-        int currentOccurrences = 0, int maximumWeight = 400)
+        int currentOccurrences = 0, int maximumWeight = 400) =>
+        CalculateWeight(targetRate, observedCards, observedOccurrences, currentOccurrences, maximumWeight, PriorCards);
+
+    private static int CalculateWeight(double targetRate, int observedCards, int observedOccurrences,
+        int currentOccurrences, int maximumWeight, double smoothing)
     {
         targetRate = Math.Max(0.001d, targetRate);
-        var expected = targetRate * (observedCards + PriorCards);
-        var actual = observedOccurrences + currentOccurrences + targetRate * PriorCards;
+        var expected = targetRate * (observedCards + smoothing);
+        var actual = observedOccurrences + currentOccurrences + targetRate * smoothing;
         var ratio = expected / Math.Max(0.001d, actual);
-        return Math.Clamp((int)Math.Round(ratio * ratio * 100d,
+        return (int)Math.Clamp(Math.Round(ratio * ratio * 100d,
             MidpointRounding.AwayFromZero), 1, maximumWeight);
     }
 }

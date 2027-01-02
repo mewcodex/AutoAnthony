@@ -357,8 +357,14 @@ public static class CardTinkeringApi
         Math.Max(0d, EffectBalanceModel.EstimatedPositiveKeywordValue([tag]));
 
     public static CardTinkeringValidationResult Validate(GeneratedCard shell,
-        IReadOnlyList<GeneratorOperation> operations, CardTinkeringValidationOptions? options = null)
+        IReadOnlyList<GeneratorOperation> operations, CardTinkeringValidationOptions? options = null) =>
+        ValidateForRules(shell, operations, GenerationExclusions.Default, options);
+
+    internal static CardTinkeringValidationResult ValidateForRules(GeneratedCard shell,
+        IReadOnlyList<GeneratorOperation> operations, GenerationExclusions rules,
+        CardTinkeringValidationOptions? options = null)
     {
+        using var scope = new GenerationPolicies.Scope(rules.Policies);
         ArgumentNullException.ThrowIfNull(shell);
         ArgumentNullException.ThrowIfNull(operations);
         options ??= new CardTinkeringValidationOptions();
@@ -407,7 +413,7 @@ public static class CardTinkeringApi
                 errors.Add($"component {index} requires a Power shell");
         }
 
-        if (!ComponentAssemblyGenerator.HasValidTinkeringAssembly(attached))
+        if (!ComponentAssemblyGenerator.HasValidTinkeringAssembly(attached, rules))
             errors.Add("the component order violates a generated-card assembly invariant");
         if (!CardEffectRules.HasValidGrandFinaleCost(shell.Cost, shell.StarCost, shell.HasStarCostX, attached))
             errors.Add("the shell cost is incompatible with the installed Grand Finale component");
@@ -447,12 +453,16 @@ public static class CardTinkeringApi
     }
 
     public static GeneratedCard Rebuild(GeneratedCard shell, IReadOnlyList<GeneratorOperation> operations,
-        IReadOnlyList<CardUpgradeEffect>? operationUpgrades = null)
+        IReadOnlyList<CardUpgradeEffect>? operationUpgrades = null) =>
+        RebuildForRules(shell, operations, GenerationExclusions.Default, operationUpgrades);
+
+    internal static GeneratedCard RebuildForRules(GeneratedCard shell, IReadOnlyList<GeneratorOperation> operations,
+        GenerationExclusions rules, IReadOnlyList<CardUpgradeEffect>? operationUpgrades)
     {
         ArgumentNullException.ThrowIfNull(shell);
         ArgumentNullException.ThrowIfNull(operations);
         var attached = OperationRuntimeSpecCompiler.Attach(operations);
-        var validation = Validate(shell, attached);
+        var validation = ValidateForRules(shell, attached, rules);
         if (!validation.IsValid)
             throw new ArgumentException(string.Join("; ", validation.Errors), nameof(operations));
 

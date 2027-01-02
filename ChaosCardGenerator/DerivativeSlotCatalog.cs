@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 [Flags]
@@ -127,12 +129,12 @@ public static class DerivativeEnchantmentCatalog
         var roll = random.NextDouble();
         return enchantment.Id switch
         {
-            "adroit" => roll < 0.30 ? 2 : roll < 0.80 ? 3 : 4,
-            "momentum" => roll < 0.30 ? 4 : roll < 0.75 ? 5 : roll < 0.95 ? 6 : 7,
-            "nimble" or "sharp" => roll < 0.35 ? 1 : roll < 0.85 ? 2 : 3,
+            "adroit" => roll < Factor("Adroit") ? 2 : roll < Factor("Adroit", 1) ? 3 : 4,
+            "momentum" => roll < Factor("Momentum") ? 4 : roll < Factor("Momentum", 1) ? 5 : roll < Factor("Momentum", 2) ? 6 : 7,
+            "nimble" or "sharp" => roll < Factor("Nimble") ? 1 : roll < Factor("Nimble", 1) ? 2 : 3,
             // Swift should overwhelmingly remain at its native amount or one below it. Amount 3 is a jackpot.
-            "swift" => roll < 0.45 ? 1 : roll < 0.98 ? 2 : 3,
-            "vigorous" => roll < 0.10 ? 6 : roll < 0.30 ? 7 : roll < 0.70 ? 8 : roll < 0.90 ? 9 : 10,
+            "swift" => roll < Factor("Swift") ? 1 : roll < Factor("Swift", 1) ? 2 : 3,
+            "vigorous" => roll < Factor("Vigorous") ? 6 : roll < Factor("Vigorous", 1) ? 7 : roll < Factor("Vigorous", 2) ? 8 : roll < Factor("Vigorous", 3) ? 9 : 10,
             _ => enchantment.Amount
         };
     }
@@ -142,9 +144,9 @@ public static class DerivativeEnchantmentCatalog
     {
         // Blade of Ink's native pairing remains visibly more common. All other producer/enchantment pairs are
         // deliberately rare, including Inky on a Shiv created by another operation.
-        if (template == "N:CreateInkShiv" && derivative.Id == "shiv" && random.NextDouble() < 0.45)
+        if (template == "N:CreateInkShiv" && derivative.Id == "shiv" && random.NextDouble() < Factor("InkShiv"))
             return Definitions["inky"];
-        if (random.NextDouble() >= 0.04) return null;
+        if (random.NextDouble() >= Factor("EnchantChance")) return null;
         var candidates = Candidates(derivative);
         return candidates.Count == 0 ? null : candidates[random.Next(candidates.Count)];
     }
@@ -171,8 +173,8 @@ public static class DerivativeSlotCatalog
 {
     public const double FillHandDerivativeChance = 0.05d;
     public const double StatusCurseEasterEggChance = 0.01d;
-    private const int NormalNecrobinderSoulWeight = 75;
-    private const int NormalNecrobinderGazeWeight = 25;
+    private static int NormalNecrobinderSoulWeight => Param("SoulGaze");
+    private static int NormalNecrobinderGazeWeight => Param("SoulGaze", 1);
 
     private sealed record SlotSource(string DerivativeId, DerivativeSlotCapability Capability,
         bool CanUpgradeOutput, DerivativeSlotUsage Usage, string? EnchantmentId = null);
@@ -472,7 +474,7 @@ public static class DerivativeSlotCatalog
                 .Where(definition => (ultimateChaos || definition.Owner == currentCharacter)
                     && !IsStatus(definition) && !IsCurse(definition))
                 .ToArray();
-            if (replacements.Length > 0 && random.NextDouble() < FillHandDerivativeChance)
+            if (replacements.Length > 0 && random.NextDouble() < Factor("DerivativeChances"))
                 return replacements[random.Next(replacements.Length)];
         }
 
@@ -491,7 +493,7 @@ public static class DerivativeSlotCatalog
     internal static bool TryRollStatusCurseEasterEgg(Random random, string template,
         out DerivativeSlotDefinition curse)
     {
-        if (IsStatusProducer(template) && random.NextDouble() < StatusCurseEasterEggChance)
+        if (IsStatusProducer(template) && random.NextDouble() < Factor("DerivativeChances", 1))
         {
             curse = CurseEasterEggs[random.Next(CurseEasterEggs.Length)];
             return true;
