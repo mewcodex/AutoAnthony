@@ -27,7 +27,7 @@ internal static class UltimateChaosInitialArrowPatch
 {
     private static void Postfix(PlayerCombatState __instance)
     {
-        if (ChaosRunDefinitions.IsRunActive && ChaosRunDefinitions.ActiveUltimateChaos && __instance.Arrows.Count == 0)
+        if (ChaosRunDefinitions.IsRunActive && ChaosRunDefinitions.ActiveInitialArrow && __instance.Arrows.Count == 0)
             __instance.GainArrow();
     }
 }

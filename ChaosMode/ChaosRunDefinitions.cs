@@ -12,6 +12,8 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.CardPools;
 using MegaCrit.Sts2.Core.Models.Cards;
 
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace AutoAnthony;
 
 public sealed record ChaosCardDefinition(
@@ -30,7 +32,6 @@ public sealed record ChaosCardDefinition(
 
 public static class ChaosRunDefinitions
 {
-    private const int PoolGenerationAttemptLimit = 4;
     private sealed record ArtSource(
         GeneratedCharacter Owner,
         CardModel Card,
@@ -230,6 +231,7 @@ public static class ChaosRunDefinitions
     internal static async Task<PreparedPools> PreparePoolsAsync(string seed, ChaosPoolSnapshot.LiveRunOptions options,
         CancellationToken cancellationToken = default)
     {
+        options = GenerationRuleSettings.Capture(seed, options);
         await AsyncGenerationGate.WaitAsync(cancellationToken);
         ChaosGenerationProgressOverlay? progress = null;
         try
@@ -300,6 +302,10 @@ public static class ChaosRunDefinitions
         }
     }
 
+    private static string? _activeGenerationRules;
+    internal static bool ActiveInitialArrow { get; private set; }
+    internal static bool ActiveStarterRelics { get; private set; }
+
     private static void ApplyRunOptions(ChaosPoolSnapshot.LiveRunOptions options)
     {
         _ancientFuelActive = options.AncientFuel;
@@ -309,11 +315,16 @@ public static class ChaosRunDefinitions
         _activeNumericRandomMode = options.NumericRandomMode;
         _activePreserveOriginalCards = options.PreserveOriginalCards;
         _activeRandomCardArt = options.RandomCardArt;
+        _activeGenerationRules = options.GenerationRules;
+        var gameplay = GenerationRuleSettings.ForRun(options).Gameplay!;
+        ActiveInitialArrow = gameplay.InitialArrow;
+        ActiveStarterRelics = options.ReplaceStartingCards && gameplay.StarterRelics;
     }
 
     internal static ChaosPoolSnapshot.LiveRunOptions CurrentOptions =>
         new(AncientFuelActive, ActiveUltimateChaos, ActiveReplaceStartingCards, ActiveNumericBalanceOptimization,
-            ActiveNumericRandomMode, ActivePreserveOriginalCards, ActiveRandomCardArt);
+            ActiveNumericRandomMode, ActivePreserveOriginalCards, ActiveRandomCardArt)
+        { GenerationRules = _activeGenerationRules };
 
     private static ChaosPoolSnapshot.LiveRunOptions ActiveOptions(bool ultimateChaos, bool balancedValues,
         bool randomizeNumericValues) => CurrentOptions with
@@ -334,6 +345,7 @@ public static class ChaosRunDefinitions
         int completed, ChaosGenerationProgressOverlay progress, IReadOnlyList<ChaosCardDefinition>? previous,
         CancellationToken cancellationToken)
     {
+        var recovery = GenerationRuleSettings.ForRun(options).RulesFor(character).Policies.ValuesFor("Recovery");
         var stages = new[]
         {
             (Seed: seed, EnforceConstraints: true, SuppressDerivativeReferences: false, Name: "primary"),
@@ -345,6 +357,8 @@ public static class ChaosRunDefinitions
         Exception? lastFailure = null;
         foreach (var stage in stages)
         {
+            if (stage.Name == "constrained recovery" && recovery[0] == 0
+                || stage.Name == "relaxed recovery" && recovery[1] == 0) continue;
             cancellationToken.ThrowIfCancellationRequested();
             var latestInPool = 1;
             progress.Report(completed + latestInPool);
@@ -383,7 +397,7 @@ public static class ChaosRunDefinitions
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (previous?.Count == FullCountFor(character))
+        if (recovery[2] != 0 && previous?.Count == FullCountFor(character))
         {
             Log.Error($"[AutoAnthony] Reused the complete previous {character} pool after all deterministic "
                       + $"recovery stages failed. Last failure: {lastFailure}");
@@ -438,8 +452,9 @@ public static class ChaosRunDefinitions
         lock (Gate)
         {
             SetActiveCharacters(activeCharacters);
-            var options = new ChaosPoolSnapshot.LiveRunOptions(ShouldUseAncientFuel(seed), ultimateChaos,
-                replaceStartingCards, balancedValues, randomizeNumericValues, preserveOriginalCards, randomCardArt);
+            var options = GenerationRuleSettings.Capture(seed, new ChaosPoolSnapshot.LiveRunOptions(
+                ShouldUseAncientFuel(seed), ultimateChaos, replaceStartingCards, balancedValues,
+                randomizeNumericValues, preserveOriginalCards, randomCardArt));
             ApplyRunOptions(options);
             CaptureOriginalColorlessCards();
             var pendingPools = SupportedPools.Where(pool => NeedsBuild(pool, seed, options)).ToArray();
@@ -605,7 +620,13 @@ public static class ChaosRunDefinitions
         var stopwatch = Stopwatch.StartNew();
 #endif
         var random = new Random(StableSeed(character, seed));
-        var poolPolicy = PoolGenerationPolicy.For(character);
+        var preset = GenerationRuleSettings.ForRun(options);
+        var exclusions = preset.RulesFor(character);
+        var request = new ComponentProfileRequest(character, options.UltimateChaos);
+        var profile = preset.Profile(character);
+        var poolPolicy = PoolGenerationPolicy.For(character, exclusions.Policies);
+        using var policyScope = new GenerationPolicies.Scope(exclusions.Policies);
+        var poolAttempts = exclusions.Policies.Get(PolicyKind.PoolAttempts)?[0] ?? 1;
         var rarities = BuiltInPoolLayout.Rarities(character);
         var omitGeneratedAncients = enforcePoolConstraints && options.PreserveOriginalCards
             && character != GeneratedCharacter.Colorless;
@@ -657,12 +678,14 @@ public static class ChaosRunDefinitions
 #endif
             return cards;
         }
+        // Relaxed recovery skips pool quotas but must retain the run's card-level exclusions.
+        // Library previews supply default options.
         if (!enforcePoolConstraints)
         {
-            var previewGenerator = new RandomCardGenerator(character, random.Next(), options.UltimateChaos,
+            var previewGenerator = new RandomCardGenerator(request, exclusions, random.Next(),
                 options.AncientFuel, balancedValues: options.NumericBalanceOptimization,
                 randomizeNumericValues: options.NumericRandomMode,
-                suppressDerivativeReferences: suppressDerivativeReferences);
+                suppressDerivativeReferences: suppressDerivativeReferences, resolvedProfile: profile);
             generatedCards = GenerateCandidate(previewGenerator);
 #if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
             attemptsUsed = 1;
@@ -671,16 +694,18 @@ public static class ChaosRunDefinitions
         else
         {
             generatedCards = null;
-            for (var attempt = 0; attempt < PoolGenerationAttemptLimit; attempt++)
+            for (var attempt = 0; attempt < poolAttempts; attempt++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 #if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
                 attemptsUsed = attempt + 1;
 #endif
-                var generator = new RandomCardGenerator(character, random.Next(), options.UltimateChaos,
-                    options.AncientFuel,
-                    suppressDerivativeReferences: attempt == PoolGenerationAttemptLimit - 1,
-                    balancedValues: options.NumericBalanceOptimization, randomizeNumericValues: options.NumericRandomMode);
+                var generator = new RandomCardGenerator(request, exclusions, random.Next(), options.AncientFuel,
+                    suppressDerivativeReferences: suppressDerivativeReferences && On("Recovery", 3)
+                        || attempt == poolAttempts - 1
+                        && exclusions.Policies.Get(PolicyKind.FinalReferenceFree) is not null,
+                    balancedValues: options.NumericBalanceOptimization, randomizeNumericValues: options.NumericRandomMode,
+                    resolvedProfile: profile, canRetryPool: attempt + 1 < poolAttempts);
                 GeneratedCard[] candidateCards;
                 try
                 {
@@ -722,9 +747,9 @@ public static class ChaosRunDefinitions
         }
         if (generatedCards is null)
             throw new InvalidOperationException($"Could not assemble a constraint-consistent {character} pool after "
-                + $"{PoolGenerationAttemptLimit} bounded attempts: {poolConstraintFailure}");
+                + $"{poolAttempts} bounded attempts: {poolConstraintFailure}");
 
-        if (!ComponentPolicy.TryAuditPool(generatedCards, out var multiplicityFailure))
+        if (!ComponentPolicy.TryAuditGeneratedPool(generatedCards, exclusions.Policies, out var multiplicityFailure))
             throw new InvalidOperationException($"Generated {character} pool violates component multiplicity: "
                                                 + multiplicityFailure);
 
@@ -736,8 +761,9 @@ public static class ChaosRunDefinitions
 
         var multiplayer = MultiplayerCardGenerator.Generate(character,
             StableSeed(character, seed + "/multiplayer-v1"), options.UltimateChaos,
-            options.NumericBalanceOptimization, options.NumericRandomMode, options.AncientFuel, generatedCards);
-        if (!ComponentPolicy.TryAuditPool(multiplayer, out multiplicityFailure))
+            options.NumericBalanceOptimization, options.NumericRandomMode, options.AncientFuel, generatedCards,
+            exclusions, profile);
+        if (!ComponentPolicy.TryAuditGeneratedPool(multiplayer, exclusions.Policies, out multiplicityFailure))
             throw new InvalidOperationException($"Generated {character} multiplayer pool violates component multiplicity: "
                 + multiplicityFailure);
         for (var index = 0; index < multiplayer.Length; index++)
@@ -769,12 +795,89 @@ public static class ChaosRunDefinitions
         }
     }
 
+    // Only edit positions that can improve a violated count. Leave X allocation and all
+    // already satisfied quotas intact. The normal support passes get the final say.
+    private static int Contribution(GenerationPolicy rule, GeneratedCard card)
+    {
+        bool Has(GenerationEffect effect) => card.Operations.Any(op => EffectExclusion.Matches(effect, op));
+        var demand = Has(rule.Effect!.Value) ? 1 : 0;
+        if (rule.Kind != PolicyKind.SupplyRatio) return demand;
+        return (Has(rule.Partner!.Value) ? rule.Values[0] : 0) - demand * rule.Values[1];
+    }
+
+    private static int Gap(GenerationPolicy rule, int count) => rule.Kind == PolicyKind.SupplyRatio
+        ? Math.Max(0, -count) : Math.Abs(count - Math.Clamp(count, rule.Values[0], rule.Values[1]));
+
+    private static bool CheckQuotas(GeneratedCard[] cards, int starters, bool checkStartingDeck, out string failure)
+    {
+        foreach (var rule in GenerationPolicies.Current.Quotas)
+        {
+            if (!checkStartingDeck && rule.Kind == PolicyKind.StarterQuota) continue;
+            var count = cards.Take(rule.Kind == PolicyKind.StarterQuota ? starters : cards.Length)
+                .Sum(card => Contribution(rule, card));
+            if (Gap(rule, count) == 0) continue;
+            failure = rule.Kind == PolicyKind.SupplyRatio
+                ? $"Insufficient {rule.Partner} support for {rule.Effect}."
+                : $"{rule.Kind} {rule.Effect}: {count} outside {rule.Values[0]}–{rule.Values[1]}";
+            return false;
+        }
+        failure = string.Empty;
+        return true;
+    }
+
+    private static bool RepairQuotas(GeneratedCard[] cards, PoolGenerationPolicy policy, bool checkStartingDeck,
+        RandomCardGenerator generator, Random random, out string failure)
+    {
+        var rules = GenerationPolicies.Current.Quotas
+            .Where(q => checkStartingDeck || q.Kind != PolicyKind.StarterQuota).ToArray();
+        failure = string.Empty;
+        if (rules.Length == 0) return true;
+        int Length(GenerationPolicy rule) => rule.Kind == PolicyKind.StarterQuota
+            ? Math.Min(policy.StartingDeckSize, cards.Length) : cards.Length;
+        var counts = rules.Select(q => cards.Take(Length(q)).Sum(card => Contribution(q, card))).ToArray();
+        var limit = Math.Min(policy.ReplacementAttemptLimit, cards.Length * 2);
+        for (var attempt = 0; attempt < limit; attempt++)
+        {
+            var target = 0;
+            while (target < rules.Length && Gap(rules[target], counts[target]) == 0) target++;
+            if (target == rules.Length) return true;
+            var rule = rules[target];
+            var needMore = rule.Kind == PolicyKind.SupplyRatio || counts[target] < rule.Values[0];
+            var slots = Enumerable.Range(0, Length(rule))
+                .Where(i => needMore ? Contribution(rule, cards[i]) <= 0 : Contribution(rule, cards[i]) > 0).ToArray();
+            if (slots.Length == 0) break;
+            var index = slots[random.Next(slots.Length)];
+            var old = cards[index];
+            int Delta(GenerationPolicy q, GeneratedCard next) => index >= Length(q) ? 0 :
+                Contribution(q, next) - Contribution(q, old);
+            bool Accept(GeneratedCard next)
+            {
+                if (Gap(rule, counts[target] + Delta(rule, next)) >= Gap(rule, counts[target])
+                    || SpecialXCardConverter.IsOrdinaryX(old) != SpecialXCardConverter.IsOrdinaryX(next)) return false;
+                for (var i = 0; i < rules.Length; i++)
+                    if (Gap(rules[i], counts[i] + Delta(rules[i], next)) > Gap(rules[i], counts[i])) return false;
+                return true;
+            }
+            try
+            {
+                var next = SpecialXCardConverter.IsSpecial(old)
+                    ? generator.GenerateReferenceFreeSpecialXMatching(old.Rarity, Accept)
+                    : generator.GenerateReferenceFreeWithoutSpecialXMatching(old.Rarity, Accept);
+                for (var i = 0; i < rules.Length; i++) counts[i] += Delta(rules[i], next);
+                cards[index] = next;
+            }
+            catch (InvalidOperationException) { /* Bounded retry at another eligible slot. */ }
+        }
+        return CheckQuotas(cards, policy.StartingDeckSize, checkStartingDeck, out failure);
+    }
+
     private static bool TryResolvePoolSupportConstraints(GeneratedCard[] cards,
         IReadOnlyList<GeneratedRarity> rarities, RandomCardGenerator generator, Random random,
         PoolGenerationPolicy policy, bool checkStartingDeck, out string failure)
     {
         // Resolve the complete character pool first. Sly repair is reference-free and preserves the Osty ratio;
         // derivative repair then preserves both ratios while binding or replacing any remaining consumers.
+        if (!RepairQuotas(cards, policy, checkStartingDeck, generator, random, out failure)) return false;
         if (!OstyPoolConstraintResolver.TryResolve(cards, rarities, generator, random,
                 policy.ReplacementAttemptLimit, out failure)
             || !SlyPoolConstraintResolver.TryResolve(cards, rarities, generator, random,
@@ -797,7 +900,7 @@ public static class ChaosRunDefinitions
 
         if (!checkStartingDeck)
         {
-            return GeneratedCardEffectIdentity.TryAudit(cards, out failure);
+            return CheckQuotas(cards, policy.StartingDeckSize, checkStartingDeck, out failure) && GeneratedCardEffectIdentity.TryAudit(cards, out failure);
         }
 
         // The starting deck is the complete Basic subset (twelve for Silent, ten for the other characters).
@@ -826,7 +929,7 @@ public static class ChaosRunDefinitions
             failure = "Starting-deck repair invalidated the complete pool: " + exception.Message;
             return false;
         }
-        return GeneratedCardEffectIdentity.TryAudit(cards, out failure);
+        return CheckQuotas(cards, policy.StartingDeckSize, checkStartingDeck, out failure) && GeneratedCardEffectIdentity.TryAudit(cards, out failure);
     }
 
     private static IReadOnlyList<ChaosCardDefinition> BuildDefinitions(GeneratedCharacter character,
@@ -909,8 +1012,8 @@ public static class ChaosRunDefinitions
         var usedEnglish = current.Name is null
             ? new HashSet<string>(StringComparer.Ordinal)
             : new HashSet<string>([current.Name.English], StringComparer.Ordinal);
-        var nameCatalog = ComponentApi.Resolve(new ComponentProfileRequest(current.Character,
-            _runActive ? _activeUltimateChaos : ChaosModSettings.EffectiveUltimateChaos)).NameCatalog;
+        var nameCatalog = (_runActive ? GenerationRuleSettings.ForRun(CurrentOptions)
+            : GenerationRuleSettings.Live.Effective("Editor")).Profile(current.Character).NameCatalog;
         GeneratedCardName name;
         try
         {
@@ -1432,12 +1535,14 @@ public static class ChaosRunDefinitions
         if (cards.Length < policy.StartingDeckSize)
             throw new InvalidOperationException("The generated pool does not contain the complete starting deck.");
 
-        RepairCoverage(cards, generator, CountsAsStartingDamage, CountsAsStartingDefense,
+        void Damage() => RepairCoverage(cards, generator, CountsAsStartingDamage, CountsAsStartingDefense,
             policy.MinimumStartingDamage, policy.MinimumStartingDefense, policy.StartingDeckSize,
             policy.ReplacementAttemptLimit, "damage");
-        RepairCoverage(cards, generator, CountsAsStartingDefense, CountsAsStartingDamage,
+        void Defense() => RepairCoverage(cards, generator, CountsAsStartingDefense, CountsAsStartingDamage,
             policy.MinimumStartingDefense, policy.MinimumStartingDamage, policy.StartingDeckSize,
             policy.ReplacementAttemptLimit, "defense");
+        if (On("EarlyCoverage")) { Defense(); Damage(); }
+        else { Damage(); Defense(); }
 
         var damage = cards.Take(policy.StartingDeckSize).Count(CountsAsStartingDamage);
         var defense = cards.Take(policy.StartingDeckSize).Count(CountsAsStartingDefense);
@@ -1471,7 +1576,8 @@ public static class ChaosRunDefinitions
             }
 
             var protectedCount = cards.Take(deckSize).Count(protectedCoverage);
-            var slot = Enumerable.Range(0, deckSize).FirstOrDefault(index =>
+            var slots = Enumerable.Range(0, deckSize);
+            var slot = (On("EarlyCoverage", 1) ? slots.Reverse() : slots).FirstOrDefault(index =>
                 !required(cards[index])
                 && (!protectedCoverage(cards[index]) || protectedCoverage(replacement)
                     || protectedCount > protectedMinimum), -1);
@@ -1484,14 +1590,14 @@ public static class ChaosRunDefinitions
     private static void EnsureXCostDistribution(GeneratedCard[] cards, IReadOnlyList<GeneratedRarity> rarities,
         RandomCardGenerator generator, Random random, PoolGenerationPolicy policy)
     {
+        if (policy.OrdinaryXMaximum == int.MaxValue && !policy.EnforceSpecialXMinimum) return;
         var basicCount = cards.TakeWhile(card => card.Rarity == GeneratedRarity.Basic).Count();
 
         // Ordinary native X cards keep their original generator path, but no run pool may be flooded by them.
         var ordinary = Enumerable.Range(0, cards.Length)
             .Where(index => SpecialXCardConverter.IsOrdinaryX(cards[index]))
-            // Preserve the already-repaired ten-card combat coverage whenever a non-starting slot can satisfy the
-            // ordinary-X cap. Basic X cards remain replaceable as the bounded fallback, so the quota is unchanged.
-            .OrderBy(index => index < basicCount ? 1 : 0)
+            // Skip retains the first entries. The original ordinary-X order keeps non-starters first.
+            .OrderBy(index => (index < basicCount) == On("XPriority") ? 0 : 1)
             .ThenBy(_ => random.Next()).ToList();
         foreach (var index in ordinary.Skip(policy.OrdinaryXMaximum))
             cards[index] = GenerateNonX(rarities[index], generator, policy.ReplacementAttemptLimit);
@@ -1502,7 +1608,7 @@ public static class ChaosRunDefinitions
 
         var special = Enumerable.Range(0, cards.Length)
             .Where(index => SpecialXCardConverter.IsSpecial(cards[index]))
-            .OrderBy(index => index < basicCount ? 0 : 1)
+            .OrderBy(index => (index < basicCount) == On("XPriority", 1) ? 0 : 1)
             .ThenBy(_ => random.Next())
             .ToList();
         foreach (var index in special.Skip(targetSpecial))
@@ -1514,7 +1620,7 @@ public static class ChaosRunDefinitions
             var replacementSlots = Enumerable.Range(basicCount, cards.Length - basicCount)
                 .Where(index => !SpecialXCardConverter.IsSpecial(cards[index])
                     && !SpecialXCardConverter.IsOrdinaryX(cards[index])
-                    && rarities[index] != GeneratedRarity.Ancient)
+                    && (On("SlotProtection") || rarities[index] != GeneratedRarity.Ancient))
                 .OrderBy(_ => random.Next())
                 .Take(missing)
                 .ToArray();
@@ -1554,6 +1660,9 @@ public static class ChaosRunDefinitions
             _runActive = false;
             _ancientFuelActive = false;
             _activeUltimateChaos = false;
+            ActiveInitialArrow = false;
+            ActiveStarterRelics = false;
+            _activeGenerationRules = null;
             _activeNumericBalanceOptimization = true;
             _activeReplaceStartingCards = true;
             _activeNumericRandomMode = false;
@@ -1651,11 +1760,14 @@ public static class ChaosRunDefinitions
     public static IReadOnlyList<ChaosCardDefinition> AncientCards => GetCards(GeneratedCharacter.Ironclad)
         .Skip(TotalCount - AncientCount).Take(AncientCount).ToArray();
 
-    internal static bool ShouldUseAncientFuel(string seed)
+    internal static bool ShouldUseAncientFuel(string seed) => RollAncientFuel(seed, GenerationPolicies.Default);
+
+    internal static bool RollAncientFuel(string seed, GenerationPolicies policies)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(
             $"AutoAnthony/v111/easter/ancient-fuel-v1/{seed}"));
-        return BitConverter.ToUInt32(hash, 0) % 10u == 0u;
+        var roll = policies.ValuesFor("FuelRoll")[0];
+        return BitConverter.ToUInt32(hash, 0) % 10u < roll;
     }
 
     internal static string ReplaceFuelDisplay(string text, bool chinese, bool ancientFuel)

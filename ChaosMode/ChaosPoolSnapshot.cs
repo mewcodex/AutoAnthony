@@ -126,7 +126,7 @@ public static class ChaosPoolSnapshot
         bool NumericBalanceOptimization,
         bool NumericRandomMode,
         bool PreserveOriginalCards,
-        IReadOnlyList<PoolEnvelope> Pools, bool? RandomCardArt = null);
+        IReadOnlyList<PoolEnvelope> Pools, bool? RandomCardArt = null, string? GenerationRules = null);
     internal sealed record CachedRunPayload(IReadOnlyList<GeneratedCharacter> ActiveCharacters, string Seed,
         LiveRunOptions Options,
         IReadOnlyList<IReadOnlyList<ChaosCardDefinition>> PoolReferences, string Payload,
@@ -169,7 +169,7 @@ public static class ChaosPoolSnapshot
             .Select(character => CreatePoolEnvelope(character, pools[character])).ToArray();
         return Encode(new Envelope(SchemaVersion, ModVersion, activeCharacters, seed, options.AncientFuel,
             options.UltimateChaos, options.ReplaceStartingCards, options.NumericBalanceOptimization,
-            options.NumericRandomMode, options.PreserveOriginalCards, ordered, options.RandomCardArt));
+            options.NumericRandomMode, options.PreserveOriginalCards, ordered, options.RandomCardArt, options.GenerationRules));
     }
 
     internal static string RebindMultiplayerActiveCharacters(string payload,
@@ -799,7 +799,7 @@ public static class ChaosPoolSnapshot
             if (recovery.HasCard(saved.Slot))
                 throw new InvalidDataException($"Duplicate slot {saved.Slot}.");
             var definition = HydrateRuntimeSpecs(saved, requirePersisted: schema >= 8);
-            ValidateDefinitionCore(definition, character, rarities[saved.Slot], options.NumericRandomMode);
+            ValidateDefinitionCore(definition, character, rarities[saved.Slot], options);
             recovery.Accept(definition);
             failure = null;
             return true;
@@ -972,7 +972,10 @@ public static class ChaosPoolSnapshot
         bool NumericBalanceOptimization,
         bool NumericRandomMode,
         bool PreserveOriginalCards,
-        bool RandomCardArt);
+        bool RandomCardArt)
+    {
+        internal string? GenerationRules { get; init; }
+    }
 
     // Saves predating these settings used balanced values and replaced the starting deck. Menu preferences
     // must never silently change an existing run.
@@ -1014,7 +1017,11 @@ public static class ChaosPoolSnapshot
             ReadSnapshotBoolean(root, "preserveOriginalCards"),
             root.TryGetProperty("randomCardArt", out var randomArt)
                 && randomArt.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? randomArt.GetBoolean() : HasSavedPortraitVariant(root));
+                ? randomArt.GetBoolean() : HasSavedPortraitVariant(root))
+        {
+            GenerationRules = supportedLiveSchema && root.TryGetProperty("generationRules", out var rules)
+                ? GenerationRuleSettings.Parse(rules.GetString()).Snapshot : null
+        };
     }
 
     private static bool ReadSnapshotBoolean(JsonElement root, string propertyName, bool defaultValue = false) =>
@@ -1258,7 +1265,7 @@ public static class ChaosPoolSnapshot
     }
 
     private static void ValidateDefinitionCore(ChaosCardDefinition definition, GeneratedCharacter character,
-        GeneratedRarity expectedRarity, bool allowRandomizedNumericValues)
+        GeneratedRarity expectedRarity, LiveRunOptions options)
     {
         if (definition.Card is null || definition.Card.Character != character)
             throw new InvalidDataException($"Slot {definition.Slot} belongs to another pool.");
@@ -1330,7 +1337,10 @@ public static class ChaosPoolSnapshot
             || string.IsNullOrWhiteSpace(definition.Card.Name?.Chinese)
             || string.IsNullOrWhiteSpace(definition.Card.Name?.English))
             throw new InvalidDataException($"Slot {definition.Slot} is missing its name or visual identity.");
-        CardTemplateValidator.Validate(definition.Card, allowRandomizedNumericValues);
+        // Keep legacy validation for original pools. Custom rules govern generation, including replacement
+        // slots, but do not retroactively reject cards edited after generation or apply local preferences.
+        var exclusions = options.GenerationRules is null ? GenerationExclusions.Default : GenerationExclusions.None;
+        CardTemplateValidator.ValidateForGeneration(definition.Card, exclusions, options.NumericRandomMode);
         // RuntimeSpecs are the authoritative execution representation and both localized descriptions are already
         // persisted in the snapshot. Re-rendering them here made resume success depend on process-local legacy text
         // mappings that are populated incidentally while generating cards. An older but fully structured card could

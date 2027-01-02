@@ -19,22 +19,24 @@ internal sealed record PoolGenerationPolicy(
     int MinimumTotalX,
     int ReplacementAttemptLimit)
 {
-    private static readonly PoolGenerationPolicy CharacterPool = new(
-        EnforceStartingCoverage: true,
-        EnforceSpecialXMinimum: true,
-        StartingDeckSize: 10,
-        MinimumStartingDamage: 4,
-        MinimumStartingDefense: 4,
-        OrdinaryXMaximum: 2,
-        SpecialXMinimum: 1,
-        SpecialXMaximum: 2,
-        MinimumTotalX: 2,
-        ReplacementAttemptLimit: 20_000);
-
-    internal static PoolGenerationPolicy For(GeneratedCharacter character) =>
-        character == GeneratedCharacter.Colorless
-            ? CharacterPool with { EnforceStartingCoverage = false, EnforceSpecialXMinimum = false }
-            : CharacterPool with { StartingDeckSize = ChaosRunDefinitions.BasicCountFor(character) };
+    internal static PoolGenerationPolicy For(GeneratedCharacter character, GenerationPolicies? rules = null)
+    {
+        rules ??= GenerationPolicies.Default;
+        var coverage = rules.Get(PolicyKind.StartingCoverage);
+        var quotas = rules.Get(PolicyKind.XQuota);
+        var playable = character != GeneratedCharacter.Colorless;
+        return new PoolGenerationPolicy(
+            EnforceStartingCoverage: playable && coverage is not null,
+            EnforceSpecialXMinimum: playable && quotas is not null,
+            StartingDeckSize: ChaosRunDefinitions.BasicCountFor(character),
+            MinimumStartingDamage: coverage?[0] ?? 0,
+            MinimumStartingDefense: coverage?[1] ?? 0,
+            OrdinaryXMaximum: quotas?[0] ?? int.MaxValue,
+            SpecialXMinimum: quotas?[1] ?? 0,
+            SpecialXMaximum: quotas?[2] ?? int.MaxValue,
+            MinimumTotalX: quotas?[3] ?? 0,
+            ReplacementAttemptLimit: 20_000);
+    }
 
     internal int RollSpecialXTarget(Random random, int ordinaryXCount)
     {

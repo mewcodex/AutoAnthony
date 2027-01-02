@@ -39,7 +39,7 @@ internal static class ChaosAncientRelics
     internal static bool ShouldOverrideArchaicTooth(Player? player) => player is not null
         && (ExternalComponentCharacterApi.TryGetAncientRelicAdapter(player, out var external)
             ? external.ShouldOverrideArchaicTooth(player)
-            : IsSupportedCharacter(player) && ChaosRunDefinitions.ActiveReplaceStartingCards);
+            : IsSupportedCharacter(player) && ChaosRunDefinitions.ActiveStarterRelics);
 
     internal static bool ShouldOverrideDustyTome(Player? player) => player is not null
         && (ExternalComponentCharacterApi.TryGetAncientRelicAdapter(player, out var external)
