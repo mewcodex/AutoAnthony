@@ -1189,6 +1189,7 @@ internal static class SeedBeforeSingleplayerPatch
         {
             SurpriseCardKnowledge.BeginNewRun();
             ChaosRunDefinitions.DeactivateRun();
+            if (ChaosModSettings.EffectiveUltimateChaos) UltimateChaosStarters.Grant(player);
             return true;
         }
 
@@ -1250,6 +1251,8 @@ internal static class SeedBeforeSingleplayerPatch
         try
         {
             PreparedStartingDeck.Refresh(player);
+            if (ChaosRunDefinitions.IsRunActive && ChaosRunDefinitions.ActiveUltimateChaos)
+                UltimateChaosStarters.Grant(player);
             originalTask = game.StartNewSingleplayerRun(player, shouldSave, acts, modifiers, seed, gameMode,
                 isCustomGame, ascensionLevel, dailyTime);
         }
@@ -1455,7 +1458,13 @@ internal static class SeedBeforeMultiplayerPatch
                 .ToArray();
             runModifiers = BalanceAdjustmentModifier.Configure(runModifiers,
                 enabled && biweeklyBalanceAdjustments).ToArray();
-            foreach (var player in players) PreparedStartingDeck.Refresh(player);
+            var sharedStarters = enabled && addGeneratedCards && (characters.Length == 0
+                ? ultimateChaos : ChaosRunDefinitions.IsRunActive && ChaosRunDefinitions.ActiveUltimateChaos);
+            foreach (var player in players)
+            {
+                PreparedStartingDeck.Refresh(player);
+                if (sharedStarters) UltimateChaosStarters.Grant(player);
+            }
             originalTask = game.StartNewMultiplayerRun(players, lobby, shouldSave, acts, runModifiers, seed, ascensionLevel,
                 dailyTime);
         }

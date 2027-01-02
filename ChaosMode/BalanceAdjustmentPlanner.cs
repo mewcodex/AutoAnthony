@@ -377,7 +377,7 @@ internal static class BalanceAdjustmentPlanner
                            != candidate.Operations.Any(FoolComponentRules.IsShootModifier))) return null;
 
         var retained = candidate with { Name = name };
-        var withMelodies = FoolMelodyNames.ApplyNameTags(retained);
+        var withMelodies = builtIn ? FoolMelodyNames.ApplyPoolNameTags(retained) : FoolMelodyNames.ApplyNameTags(retained);
         return retained.Tags.SequenceEqual(withMelodies.Tags) || WithinExpandedEnvelope(withMelodies) ? withMelodies : null;
     }
 

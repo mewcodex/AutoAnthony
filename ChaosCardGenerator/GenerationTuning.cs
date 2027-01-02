@@ -44,8 +44,7 @@ internal static class LongDurationStatusVariant
 {
     internal const string Flag = "fixed_99_enemy_status";
     // Conditional roll on a scarce, non-repeating status candidate, not a per-card probability.
-    // Reduced by 80% from 0.15; final pool incidence also depends on eligibility and budget acceptance.
-    internal const double CandidateChance = 0.03d;
+    internal const double CandidateChance = 0.01d;
     // STS1 Terror: one-Energy Uncommon with Exhaust. Use the same full-shell valuation as other scarce effects.
     internal const int VulnerableValue = 2_030; // 1,400 * 1.45
     internal const int WeakValue = 2_250;

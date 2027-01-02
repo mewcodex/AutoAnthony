@@ -127,6 +127,8 @@ public abstract partial class ChaosCardModel : CardModel
             try
             {
                 var decoded = CardTinkeringApi.DeserializeCard(_tinkeredDefinitionPayload);
+                if (string.IsNullOrEmpty(DefinitionProfileId))
+                    decoded = ChaosPoolSnapshot.RestorePoolNameTags(decoded, ref _tinkeredDefinitionPayload);
                 EnsureSameShell(Definition.Card, decoded);
                 _tinkeredDefinition = decoded;
             }
@@ -213,6 +215,8 @@ public abstract partial class ChaosCardModel : CardModel
             {
                 var decoded = OperationRuntimeSpecCompiler.Attach(
                     CardTinkeringApi.DeserializeCard(_editorDefinitionPayload));
+                if (string.IsNullOrEmpty(DefinitionProfileId))
+                    decoded = ChaosPoolSnapshot.RestorePoolNameTags(decoded, ref _editorDefinitionPayload);
                 EnsureSameShell(Definition.Card, decoded, allowIdentityChange: true);
                 _editorDefinition = decoded;
                 _tinkeredDefinition = null;
@@ -354,6 +358,8 @@ public abstract partial class ChaosCardModel : CardModel
     protected override void AfterDeserialized()
     {
         base.AfterDeserialized();
+        if (_freeformDefinition is not null && BalancePoolEntryId.Length > 0 && string.IsNullOrEmpty(DefinitionProfileId))
+            _freeformDefinition = ChaosPoolSnapshot.RestorePoolNameTags(_freeformDefinition, ref _freeformDefinitionPayload);
         RebuildCachedCardState();
     }
 
@@ -378,7 +384,7 @@ public abstract partial class ChaosCardModel : CardModel
                 ExternalEditorCapabilities.GeneratedCardEditing);
         if (_editorDefinition is not null)
         {
-            definition ??= Definition.Card with { Name = _editorDefinition.Name };
+            definition ??= FoolMelodyNames.ApplyNameTags(Definition.Card with { Name = _editorDefinition.Name });
             definition = OperationRuntimeSpecCompiler.Attach(definition);
             EnsureSameShell(_editorDefinition, definition);
             _editorDefinition = definition;
@@ -485,7 +491,9 @@ public abstract partial class ChaosCardModel : CardModel
     private static void EnsureSameShell(GeneratedCard original, GeneratedCard candidate,
         bool allowIdentityChange = false)
     {
-        var sameTags = original.Tags.SequenceEqual(candidate.Tags)
+        var expectedTags = allowIdentityChange && candidate.Name?.MelodyTags is not null
+            ? FoolMelodyNames.ApplyNameTags(original with { Name = candidate.Name }).Tags : original.Tags;
+        var sameTags = expectedTags.SequenceEqual(candidate.Tags)
             && (original.CustomKeywords ?? []).SequenceEqual(candidate.CustomKeywords ?? [], StringComparer.Ordinal);
         var originalUpgrade = original.Upgrade;
         var candidateUpgrade = candidate.Upgrade;

@@ -104,7 +104,7 @@ internal sealed record ChaosHistorySnapshotRestore(
 
 public static class ChaosPoolSnapshot
 {
-    public const string ModVersion = "0.3.190";
+    public const string ModVersion = "0.3.195";
     private const int SchemaVersion = 10;
     // Schema 1-4 predate the stable all-pool/run-mode layout. They remain readable for historical card display,
     // but resuming one as a live run now regenerates the pool instead of retaining increasingly fragile gameplay
@@ -1082,7 +1082,7 @@ public static class ChaosPoolSnapshot
             && ChaosPortraitCompatibility.IsStableOriginalPath(saved.PortraitPath);
         return fallback with
         {
-            Card = fallback.Card with { Name = name },
+            Card = FoolMelodyNames.ApplyPoolNameTags(fallback.Card with { Name = name }),
             PortraitPath = hasSavedPortrait ? saved.PortraitPath : fallback.PortraitPath,
             // Old snapshots predate PortraitSourceId. If they have their own portrait path, leave the source null
             // so the compatibility resolver infers the original card from that saved path instead of incorrectly
@@ -1130,6 +1130,13 @@ public static class ChaosPoolSnapshot
                     && source.Trigger?.Kind == spec.Trigger?.Kind && source.Trigger?.Lifetime == spec.Trigger?.Lifetime))
             return text;
         return FoolComponentDefinitions.Localized(operation.Template);
+    }
+
+    internal static GeneratedCard RestorePoolNameTags(GeneratedCard card, ref string payload)
+    {
+        var restored = FoolMelodyNames.ApplyPoolNameTags(card);
+        if (!ReferenceEquals(restored, card)) payload = CardTinkeringApi.SerializeCard(restored);
+        return restored;
     }
 
     private static ChaosCardDefinition HydrateRuntimeSpecs(ChaosCardDefinition definition, bool requirePersisted)
@@ -1244,7 +1251,7 @@ public static class ChaosPoolSnapshot
         };
         return definition with
         {
-            Card = definition.Card with { Operations = operations, Upgrade = upgradedPlan },
+            Card = FoolMelodyNames.ApplyPoolNameTags(definition.Card with { Operations = operations, Upgrade = upgradedPlan }),
             RuntimeSpecs = specs,
             UpgradeValueSlots = upgradeSlots
         };

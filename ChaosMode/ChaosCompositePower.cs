@@ -63,6 +63,8 @@ public sealed partial class ChaosCompositePower : PowerModel
     private bool _defensiveTurnEffectsExpired;
     private int[] _capturedOperationValues = [];
     private HashSet<int> _activeTriggers = [];
+    private HashSet<CardModel>? _etherealExhausts;
+    private Dictionary<Player, int>? _drawsAfterFlush;
     private long _triggerLimitTimepoint = -1;
     private Dictionary<int, int> _triggerActivationsThisTimepoint = [];
 #if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
@@ -318,6 +320,8 @@ public sealed partial class ChaosCompositePower : PowerModel
     {
         base.AfterCloned();
         _activeTriggers = [];
+        _etherealExhausts = null;
+        _drawsAfterFlush = null;
         _rollingDamageGrowth = _rollingDamageGrowth.ToArray();
         _capturedOperationValues = _capturedOperationValues.ToArray();
         _triggerActivationsThisTimepoint = new(_triggerActivationsThisTimepoint);
@@ -737,6 +741,13 @@ public sealed partial class ChaosCompositePower : PowerModel
         // Expire each temporary trigger even while another trigger keeps this container alive.
         if (Owner.Side == side)
         {
+            if (_drawsAfterFlush is { } draws)
+            {
+                _drawsAfterFlush = null;
+                foreach (var (player, amount) in draws)
+                    if (player.Creature.IsAlive && player.PlayerCombatState is not null)
+                        await CardPileCmd.Draw(choiceContext, amount, player);
+            }
             if (!participants.Contains(Owner)) return;
             ExpireOwnerTurnEffects();
         }
@@ -784,10 +795,28 @@ public sealed partial class ChaosCompositePower : PowerModel
 
     public override async Task AfterCardExhausted(PlayerChoiceContext choiceContext, CardModel card, bool causedByEthereal)
     {
-        if (card.Owner == Owner.Player)
-            await FireTriggers("card_exhausted", choiceContext, eventCard: card);
-        else if (card.Owner.Creature.Side == Owner.Side)
-            await FirePartyTriggers("card_exhausted", choiceContext, card);
+        if (card.Owner.Creature.Side != Owner.Side || !HasTrigger("card_exhausted")) return;
+        var tracked = causedByEthereal && (_etherealExhausts ??= []).Add(card);
+        try
+        {
+            if (card.Owner == Owner.Player)
+                await FireTriggers("card_exhausted", choiceContext, eventCard: card);
+            else
+                await FirePartyTriggers("card_exhausted", choiceContext, card);
+        }
+        finally
+        {
+            if (tracked) _etherealExhausts!.Remove(card);
+        }
+    }
+
+    internal bool DeferEtherealDraw(CardModel exhausted, Player recipient, int amount)
+    {
+        if (_etherealExhausts?.Contains(exhausted) != true) return false;
+        if (amount <= 0) return true;
+        _drawsAfterFlush ??= [];
+        _drawsAfterFlush[recipient] = _drawsAfterFlush.GetValueOrDefault(recipient) + amount;
+        return true;
     }
 
     public override async Task AfterCardDrawn(PlayerChoiceContext choiceContext, CardModel card, bool fromHandDraw)

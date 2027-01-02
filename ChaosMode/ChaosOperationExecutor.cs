@@ -54,6 +54,7 @@ internal sealed class ChaosExecutionState
     public Dictionary<PowerModel, int>? TargetDebuffSnapshot { get; set; }
     public decimal EventAmount { get; init; }
     public bool IsTriggered { get; init; }
+    public bool ResolvingTurnEnd { get; init; }
     public int CurrentCardEnergySpent { get; init; }
     public int? PriorAttackHitsOnTargetAtPlayStart { get; init; }
     public bool EndTurnRequested { get; set; }
@@ -454,6 +455,8 @@ internal static partial class ChaosOperationExecutor
             EventCard = eventCard,
             EventAmount = eventAmount,
             IsTriggered = true,
+            ResolvingTurnEnd = owner.PlayerCombatState?.Phase is PlayerTurnPhase.AutoPostPlay or PlayerTurnPhase.End
+                || CardEffectRules.IsTurnEndTrigger(operations[triggerIndex]),
             UsePoweredCardDamage = TriggeredDamageUsesPoweredAttack(
                 source.Pile?.IsCombatPile == true, source.Type)
         };
@@ -606,6 +609,7 @@ internal static partial class ChaosOperationExecutor
             if (state.Target is not null)
                 ChaosDiagnostics.Trace($"[AutoAnthony] Resolved random enemy {state.Target.LogName} for operation {operation.Template} on slot {card.Definition.Slot}.");
         }
+        var hands = state.ResolvingTurnEnd ? WatchTurnEndHandGains(card, operation, state.Combat.State) : null;
         try
         {
             var exhaustedBefore = state.ExhaustedByCard.Count;
@@ -621,18 +625,43 @@ internal static partial class ChaosOperationExecutor
         }
         finally
         {
+            if (hands is not null)
+                foreach (var hand in hands) hand.CardAdded -= RetainUntilFlush;
             state.Target = originalTarget;
         }
     }
+
+    private static CardPile[]? WatchTurnEndHandGains(ChaosCardModel card, GeneratorOperation operation, ICombatState? combat)
+    {
+        var spec = OperationRuntimeSpecCompiler.RequireStructured(operation);
+        if (spec.DestinationZone != "hand" && !spec.Flags.Contains("replenishes_hand")
+            && !CardEffectRules.IsImmediateDrawEffect(operation)
+            && operation.Template is not ("CL:ReturnThisToHand" or "F:LookChooseDiscard" or "F:CreateSadness"
+                or "F:CreateTheShot" or "F:DrawShootToHand" or "F:RandomShootFree" or "R:ReturnThisToHand"
+                or "D:ReturnEventCardToHand" or "F:CreateJoy" or "F:DiscardShootToHand" or "F:RandomTarot"))
+            return null;
+        var hands = combat is not null && MultiplayerCardOperations.Has(operation, MultiplayerCardOperations.AllPlayers)
+            ? LivingPlayersIncludingOwner(card, combat).Select(p => PileType.Hand.GetPile(p)).ToArray()
+            : [PileType.Hand.GetPile(card.Owner)];
+        foreach (var hand in hands) hand.CardAdded += RetainUntilFlush;
+        return hands;
+    }
+
+    private static void RetainUntilFlush(CardModel card) => card.GiveSingleTurnRetain();
 
     private static async Task ResolveCardSelectionForOperation(ChaosCardModel card, int operationIndex,
         PlayerChoiceContext choiceContext, ChaosExecutionState state)
     {
         var operations = card.Generated.Operations;
         var selectedEffect = operations[operationIndex];
-        if (selectedEffect.CardTargetSlot is not { } slot
-            || state.CardSlots.ContainsKey(slot)
-            || state.CardSelections.ContainsKey(slot)) return;
+        if (selectedEffect.CardTargetSlot is not { } slot) return;
+        if (state.CardSlots.ContainsKey(slot) || state.CardSelections.ContainsKey(slot))
+        {
+            // Preserve linked consumers and trigger references. Only a new hand choice owns a new selection.
+            if (!StartsHandChoice(selectedEffect) || CardSelectorForSlot(operations, slot) is null) return;
+            state.CardSlots.Remove(slot);
+            state.CardSelections.Remove(slot);
+        }
 
         // Special-X batch/consumer operations are genuine no-ops at X=0.  Do not reserve a hand-selection
         // transaction before discovering that the consumer has zero executions: a directly played card would
@@ -655,12 +684,12 @@ internal static partial class ChaosOperationExecutor
             return;
         }
 
-        Func<CardModel, bool>? filter = selector.Template == "N_SELECT_HAND_ATTACK"
+        Func<CardModel, bool>? filter = selectedEffect.Template == "R:PlaySelectedSkillMultipleTimes"
+            ? IsSelectableSkill
+            : selector.Template == "N_SELECT_HAND_ATTACK"
             ? candidate => candidate.Type == CardType.Attack
             : selectedEffect.Template is "I:ProxyAtomic_Begone" or "I:ProxyAtomic_Guards" or "CL:TransformSelectedHandCards"
                 ? candidate => candidate.IsTransformable
-            : selectedEffect.Template == "R:PlaySelectedSkillMultipleTimes"
-                ? candidate => candidate.Type == CardType.Skill && !candidate.Keywords.Contains(CardKeyword.Unplayable)
             : selectedEffect.Template == "R:CopySelectedColorlessCard"
                 ? candidate => candidate.VisualCardPool.IsColorless
             : selectedEffect.Template == "NCR:AddVoidToSelectedHandCard"
@@ -693,7 +722,9 @@ internal static partial class ChaosOperationExecutor
             // target would make it playable from hand; AutoPlay supplies those semantics after selection.
             PretendCardsCanBePlayed = selectedEffect.Template == "R:PlaySelectedSkillMultipleTimes"
         };
-        var selected = (await SelectFromHandIfAny(choiceContext, card.Owner, prefs, filter, card)).ToArray();
+        var restoreAfterSelection = selectedEffect.Template is "NCR:AddVoidToSelectedHandCard"
+            or "NCR:AddRetainToSelectedHandCard" or "R:CopySelectedColorlessCard";
+        var selected = (await SelectFromHandIfAny(choiceContext, card.Owner, prefs, filter, card, restoreAfterSelection)).ToArray();
         // The selector marker and its consumer are one logical operation. Record an empty result too: otherwise
         // a selected Exhaust consumer cannot distinguish "no legal selection" from "not resolved yet" and opens
         // a second, spurious selection screen.
@@ -701,6 +732,17 @@ internal static partial class ChaosOperationExecutor
         if (selected.Length == 0) return;
         state.CardSlots[slot] = selected[0];
     }
+
+    private static bool StartsHandChoice(GeneratorOperation operation) =>
+        operation.Template is "CL:TransformSelectedHandCards" or "NCR:AddVoidToSelectedHandCard"
+            or "CL:PutSelectedHandCardOnDrawTop" or "NCR:AddRetainToSelectedHandCard"
+            or "R:CopySelectedColorlessCard" or "R:PutSelectedHandCardOnDraw" or "I:ProxyAtomic_Begone"
+            or "I:ProxyAtomic_Guards" or "R:PlaySelectedSkillMultipleTimes" or "R:PutSelectedHandCardsOnDraw"
+            or "D:ExhaustSelectedHandCard"
+        || operation.Template == "N:Exhaust" && OperationRuntimeSpecCompiler.RequireStructured(operation).Variant == "selected";
+
+    private static bool IsSelectableSkill(CardModel candidate) =>
+        candidate.Type == CardType.Skill && !candidate.Keywords.Contains(CardKeyword.Unplayable);
 
     internal static GeneratorOperation? CardSelectorForSlot(IReadOnlyList<GeneratorOperation> operations,
         string slot) => operations.FirstOrDefault(candidate =>
@@ -987,6 +1029,11 @@ internal static partial class ChaosOperationExecutor
                     card.Owner.Creature, card);
                 return true;
             case ("draw_cards", "immediate"):
+                // A dependent skill test must inspect the cards drawn by this exact operation.
+                if (state.EventCard is { } exhausted && TriggerPowers.TryGetValue(card, out var power)
+                    && (operationIndex + 1 >= card.Generated.Operations.Count
+                        || card.Generated.Operations[operationIndex + 1].Template != "C:ifLastDrawnSkill")
+                    && power.DeferEtherealDraw(exhausted, card.Owner, amount)) return true;
                 state.LastDrawnCards = await CardPileCmd.Draw(choiceContext, amount, card.Owner);
                 return true;
             case ("draw_cards", "next_turn"):
@@ -1698,11 +1745,9 @@ internal static partial class ChaosOperationExecutor
                     {
                         PretendCardsCanBePlayed = true
                     };
-                    selected = (await SelectFromHandIfAny(choiceContext, card.Owner,
-                        prefs,
-                        candidate => candidate.Type == CardType.Skill && !candidate.Keywords.Contains(CardKeyword.Unplayable), card)).FirstOrDefault();
+                    selected = (await SelectFromHandIfAny(choiceContext, card.Owner, prefs, IsSelectableSkill, card)).FirstOrDefault();
                 }
-                if (selected is not null)
+                if (selected?.Pile?.Type == PileType.Hand && IsSelectableSkill(selected))
                     for (var i = 0; i < repeats; i++) await CardCmd.AutoPlay(choiceContext, selected, null);
                 return;
             }

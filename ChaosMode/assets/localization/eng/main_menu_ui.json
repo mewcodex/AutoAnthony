@@ -21,7 +21,7 @@
   "AUTO_ANTHONY_REPLACE_STARTING_CARDS_ON": "Starting-card replacement enabled. New runs will use generated Basic cards and a generated starting deck.",
   "AUTO_ANTHONY_REPLACE_STARTING_CARDS_OFF": "Starting-card replacement disabled. New runs will keep the original Basic cards and starting deck.",
   "AUTO_ANTHONY_ULTIMATE_CHAOS": "Ultimate Chaos",
-  "AUTO_ANTHONY_ULTIMATE_CHAOS_DESCRIPTION": "Removes character component restrictions and generates generally stronger, denser cards. Takes effect in the next run.",
+  "AUTO_ANTHONY_ULTIMATE_CHAOS_DESCRIPTION": "Share components across characters, generate stronger cards with more effects, and start with all six base game starter relics. Takes effect in the next run.",
   "AUTO_ANTHONY_ULTIMATE_CHAOS_ON": "Ultimate Chaos enabled. Every character will use the same shared, stronger generation profile in new runs.",
   "AUTO_ANTHONY_ULTIMATE_CHAOS_OFF": "Ultimate Chaos disabled. New runs will use each character's normal component pool.",
   "AUTO_ANTHONY_NUMERIC_BALANCE_OPTIMIZATION": "Numeric Balance Optimization",

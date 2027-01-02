@@ -3599,7 +3599,7 @@ public sealed partial class ComponentAssemblyGenerator
             if (!_keywordPolicy.AllowsBase(tag)) continue;
             if (tag == CardTag.Sly) continue;
             // These mechanics tags come from actual operations, never from an independent source-card tag roll.
-            if (tag is CardTag.OstyAttack or CardTag.Shoot) continue;
+            if (tag is CardTag.OstyAttack or CardTag.Shoot || FoolMelodyNames.IsMelodyTag(tag)) continue;
             if (tag == CardTag.Strike && !StrikeTagAllowed(type, _character, _unlockComponentRoles)) continue;
             if (tag == CardTag.Defend && type != GeneratedCardType.Skill) continue;
             if (tag == CardTag.Exhaust
@@ -4785,7 +4785,11 @@ public static class CardEffectRules
         return true;
     }
 
-    public static bool HasValidTriggerPayoffs(IReadOnlyList<GeneratorOperation> operations)
+    public static bool HasValidTriggerPayoffs(IReadOnlyList<GeneratorOperation> operations) =>
+        HasValidTriggerPayoffs(operations, allowRandomizedNumericValues: false);
+
+    internal static bool HasValidTriggerPayoffs(IReadOnlyList<GeneratorOperation> operations,
+        bool allowRandomizedNumericValues)
     {
         if (operations.Any(op => IsReferencedUpgrade(OperationRuntimeSpecCompiler.GetOrCompile(op)))
             && operations.Any(op => IsExhaustAction(OperationRuntimeSpecCompiler.GetOrCompile(op)))) return false;
@@ -4803,7 +4807,7 @@ public static class CardEffectRules
                 if (next >= ancestor) break;
                 ancestor = next;
             }
-            if (owner >= 0 && owner < index
+            if (!allowRandomizedNumericValues && owner >= 0 && owner < index
                 && IsForEachExhaustTrigger(operations[owner])
                 && (IsEnemyDamage(effect) || effect.Template == "N:B")
                 && OperationRuntimeSpecCompiler.GetOrCompile(effect).Values.FirstOrDefault(v => v.Explicit)

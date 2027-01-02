@@ -10,6 +10,7 @@ public static class FoolMelodyNames
         .Get(GeneratedCharacter.Fool).Recipes.Select(recipe => recipe.Id).ToHashSet(StringComparer.Ordinal));
 
     private static string Normalize(string name) => string.Concat(name.Where(character => !char.IsWhiteSpace(character)));
+    internal static bool IsMelodyTag(CardTag tag) => tag is CardTag.Wah or CardTag.Cho or CardTag.Ki;
     private static CardTag? PrefixTag(string id) => id switch
     {
         "WahBlast" or "WahCho" or "WahChoKi" or "WahHammer" or "WahKi" or "WahSymphony" or "WahSweep" or "WahTouch" => CardTag.Wah,
@@ -33,7 +34,7 @@ public static class FoolMelodyNames
         var melody = (prefix is { } tag ? new[] { tag } : []).Concat(stemTags).Distinct().ToArray();
         var relevant = NativeIds.Value.Contains(first.Id) || NativeIds.Value.Contains(second.Id) || melody.Length > 0
             || card.Operations.Any(operation => operation.Template == "F:ShootArrow");
-        if (!relevant) return candidate;
+        if (!relevant) return candidate with { MelodyTags = Array.Empty<CardTag>() };
         var chinese = candidate.Chinese;
         var english = candidate.English;
         if (melody.Length > 0)
@@ -70,15 +71,25 @@ public static class FoolMelodyNames
         else if (chinese.EndsWith("射击", StringComparison.Ordinal) || english.EndsWith(" Shot", StringComparison.Ordinal))
             return null;
         if (NativeNames.Value.Contains(Normalize(chinese)) || NativeNames.Value.Contains(Normalize(english))) return null;
-        return candidate with { Chinese = chinese, English = english, MelodyTags = melody.Distinct().ToArray() };
+        return candidate with { Chinese = chinese, English = english, MelodyTags = melody };
     }
 
     private static bool IsShoot(GeneratorOperation operation) => operation.Template == "F:ShootArrow";
 
-    public static GeneratedCard ApplyNameTags(GeneratedCard card)
+    public static GeneratedCard ApplyNameTags(GeneratedCard card) =>
+        card.Name?.MelodyTags is not null ? ApplyPoolNameTags(card) : card;
+
+    // Only built-in pool identities can treat missing provenance as an empty melody.
+    internal static GeneratedCard ApplyPoolNameTags(GeneratedCard card)
     {
-        if (card.Name?.MelodyTags is not { } melody) return card;
-        return card with { Tags = card.Tags.Where(tag => tag is not (CardTag.Wah or CardTag.Cho or CardTag.Ki))
-            .Concat(melody).Distinct().ToArray() };
+        if (card.Name is not { } name) return card;
+        var melody = name.MelodyTags ?? Array.Empty<CardTag>();
+        if (melody.Count == 0 && !card.Tags.Any(IsMelodyTag)) return card;
+        if (card.Tags.Where(IsMelodyTag).SequenceEqual(melody)) return card;
+        return card with
+        {
+            Name = name.MelodyTags is null ? name with { MelodyTags = Array.Empty<CardTag>() } : name,
+            Tags = card.Tags.Where(tag => !IsMelodyTag(tag)).Concat(melody.Where(IsMelodyTag).Distinct()).ToArray()
+        };
     }
 }

@@ -172,11 +172,22 @@ public static class ExternalComponentCharacterApi
     public static bool TryGetActiveProfile(Player player, out string profileId)
     {
         ArgumentNullException.ThrowIfNull(player);
+        if (TryGetExternalProfile(player, activeOnly: true, out profileId)) return true;
+        if (ChaosCharacterMapping.From(player.Character) is { } character)
+        {
+            profileId = ComponentProfileRequest.BuiltInId(character);
+            return true;
+        }
+        return false;
+    }
+
+    internal static bool TryGetExternalProfile(Player player, bool activeOnly, out string profileId)
+    {
         foreach (var host in RegisteredRuntimeHosts)
         {
             try
             {
-                if (host.IsRunActive() && ReferenceEquals(host.CardPool(), player.Character.CardPool))
+                if ((!activeOnly || host.IsRunActive()) && ReferenceEquals(host.CardPool(), player.Character.CardPool))
                 {
                     profileId = host.ProfileId;
                     return true;
@@ -186,11 +197,6 @@ public static class ExternalComponentCharacterApi
             {
                 Log.Error($"[AutoAnthony] External runtime host '{host.ProfileId}' failed its active-profile query: {exception}");
             }
-        }
-        if (ChaosCharacterMapping.From(player.Character) is { } character)
-        {
-            profileId = ComponentProfileRequest.BuiltInId(character);
-            return true;
         }
         profileId = string.Empty;
         return false;

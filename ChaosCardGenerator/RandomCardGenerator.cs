@@ -569,7 +569,7 @@ public static class CardTemplateValidator
             throw new InvalidOperationException("回合结束触发器不能连接选牌或可能再次打开选择的自动打出效果。");
         if (!CardEffectRules.HasNoNegativeSelfExhaustPayoffs(card.Operations))
             throw new InvalidOperationException("“这张牌被消耗时”后面不能接负面效果。");
-        if (!CardEffectRules.HasValidTriggerPayoffs(card.Operations))
+        if (!CardEffectRules.HasValidTriggerPayoffs(card.Operations, allowRandomizedNumericValues))
             throw new InvalidOperationException("Trigger and payload require incompatible lifecycle or target contexts.");
         if (!CardEffectRules.HasNoInvalidTriggeredStateEffects(card.Operations))
             throw new InvalidOperationException("由卡牌状态钩子执行的效果不能嵌套在其他条件或重复触发条件之后。");
