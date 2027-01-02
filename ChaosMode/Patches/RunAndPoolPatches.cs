@@ -185,7 +185,8 @@ internal static class MultiplayerGenerationModePatch
 
         var provisionalCharacters = ProvisionalCharacters(__instance);
         if (provisionalCharacters.Length == 0
-            && __instance.Players.All(player => player.character is not RandomCharacter))
+            && __instance.Players.All(player => player.character is not RandomCharacter)
+            && (ExternalComponentCharacterApi.RegisteredCharacters.Count == 0 || GenerationRuleSettings.Live.IsOriginal))
         {
             if (supersededPreparation is not null)
                 BroadcastPreparationCancellation(__instance, supersededPreparation);
@@ -200,7 +201,8 @@ internal static class MultiplayerGenerationModePatch
                 randomCardArt: ChaosModSettings.RandomCardArt);
             return true;
         }
-        if (provisionalCharacters.Length == 0) provisionalCharacters = [GeneratedCharacter.Ironclad];
+        if (provisionalCharacters.Length == 0 && __instance.Players.Any(p => p.character is RandomCharacter))
+            provisionalCharacters = [GeneratedCharacter.Ironclad];
 
         var preparationId = PreparationProtocolPrefix + Guid.NewGuid().ToString("N");
         AddGenerationMarker(modifiers, poolSnapshot: null, generationFingerprint: null, enabled: true,
@@ -267,12 +269,18 @@ internal static class MultiplayerGenerationModePatch
         try
         {
             var options = OptionsFor(request);
-            var prepared = await ChaosRunDefinitions.PreparePoolsAsync(request.Seed, options, state.Lifetime.Token);
+            var externalOnly = provisionalCharacters.Length == 0;
+            var prepared = externalOnly
+                ? new ChaosRunDefinitions.PreparedPools(request.Seed, GenerationRuleSettings.Capture(request.Seed, options),
+                    new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>(), null)
+                : await ChaosRunDefinitions.PreparePoolsAsync(request.Seed, options, state.Lifetime.Token);
             generatedProgress = prepared.Progress;
             if (state.Cancelled) return;
-            var generationFingerprint = ChaosPoolSnapshot.MultiplayerGameplayFingerprint(prepared.Definitions);
-            var payload = ChaosPoolSnapshot.GetAuthoritativeMultiplayerPayload(provisionalCharacters,
-                request.Seed, prepared.Definitions, options);
+            var payload = externalOnly ? ChaosPoolSnapshot.EncodeExternalOptions(request.Seed, prepared.Options)
+                : ChaosPoolSnapshot.GetAuthoritativeMultiplayerPayload(provisionalCharacters,
+                    request.Seed, prepared.Definitions, prepared.Options);
+            var generationFingerprint = externalOnly ? ChaosPoolSnapshot.MultiplayerFingerprint(payload)
+                : ChaosPoolSnapshot.MultiplayerGameplayFingerprint(prepared.Definitions);
             if (payload.Length > MaximumSnapshotCharacters)
                 throw new InvalidDataException(
                     $"The authoritative multiplayer pool snapshot is too large ({payload.Length} characters).");
@@ -429,13 +437,28 @@ internal static class MultiplayerGenerationModePatch
                     return;
             }
             var characters = DecodeCharacters(state.Request.CharacterMask);
-            if (!ChaosPoolSnapshot.TryReadComplete(payload, characters, state.Request.Seed,
-                    out var definitions, out var options, out var report, requireCurrentSchema: true))
+            IReadOnlyDictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>> definitions;
+            ChaosPoolSnapshot.LiveRunOptions options;
+            if (state.Request.CharacterMask == 0)
+            {
+                options = ChaosPoolSnapshot.ReadExternalOptions(payload, state.Request.Seed);
+                definitions = new Dictionary<GeneratedCharacter, IReadOnlyList<ChaosCardDefinition>>();
+            }
+            else if (!ChaosPoolSnapshot.TryReadComplete(payload, characters, state.Request.Seed,
+                         out definitions, out options, out var report, requireCurrentSchema: true))
                 throw new InvalidDataException(report.Failure
                     ?? "The host-authored multiplayer snapshot was not complete.");
-            if (options != OptionsFor(state.Request))
+            var expected = OptionsFor(state.Request);
+            if (options.GenerationRules is not null)
+            {
+                var preset = GenerationRuleSettings.ForRun(options);
+                expected = expected with { AncientFuel = ChaosRunDefinitions.RollAncientFuel(state.Request.Seed,
+                    new GenerationPolicies(preset.Policies!, preset.Components!, null)) };
+            }
+            if (options with { GenerationRules = null } != expected)
                 throw new InvalidDataException("The host snapshot options differ from the lobby preparation request.");
-            var fingerprint = ChaosPoolSnapshot.MultiplayerGameplayFingerprint(definitions);
+            var fingerprint = state.Request.CharacterMask == 0 ? ChaosPoolSnapshot.MultiplayerFingerprint(payload)
+                : ChaosPoolSnapshot.MultiplayerGameplayFingerprint(definitions);
             if (!string.Equals(fingerprint, state.Fingerprint, StringComparison.Ordinal))
                 throw new InvalidDataException(
                     $"The restored host snapshot has gameplay fingerprint {fingerprint}, expected {state.Fingerprint}.");
@@ -740,6 +763,18 @@ internal static class MultiplayerGenerationModePatch
         finally
         {
             Interlocked.Decrement(ref _callingOriginal);
+        }
+    }
+
+    // Called before external adapters run their own high-priority start prefixes. The normal
+    // activation path still owns the preparation and its cancellation/progress lifetime.
+    internal static ChaosPoolSnapshot.LiveRunOptions? PeekOptions(StartRunLobby lobby, string seed)
+    {
+        lock (PreparationGate)
+        {
+            var pools = HostPreparations.TryGetValue(lobby, out var host) ? host.Pools
+                : RegisteredHandlers.TryGetValue(lobby, out var handlers) ? handlers.Client?.Pools : null;
+            return pools?.Seed == seed ? pools.Options : null;
         }
     }
 
@@ -1686,7 +1721,11 @@ internal static class SaveGeneratedPoolPatch
     internal static void AttachSnapshot(SerializableRun save, string? surpriseKnowledge)
     {
         var characters = ChaosRunDefinitions.ActiveCharacters;
-        if (characters.Count == 0) return;
+        if (characters.Count == 0)
+        {
+            ExternalGenerationScope.AttachSnapshot(save);
+            return;
+        }
         // Defensive replacement keeps repeated ToSave calls and combat replays from accumulating markers.
         _ = ChaosPoolSnapshot.ExtractFrom(save);
         save.Modifiers.Add(ChaosPoolSnapshot.ToCachedSerializableModifier(characters,
@@ -1760,7 +1799,15 @@ internal static class CanonicalizedMultiplayerSnapshotPatch
 
     private static void Postfix(SerializableRun save, SerializableRun __result)
     {
-        if (!ChaosRunDefinitions.IsRunActive) return;
+        if (!ChaosRunDefinitions.IsRunActive)
+        {
+            if (ChaosCharacterMapping.From(save).Length == 0 && ChaosPoolSnapshot.ReadFrom(save) is { Length: > 0 } payloadOnly)
+            {
+                _ = ChaosPoolSnapshot.ExtractFrom(__result);
+                __result.Modifiers.Add(ChaosPoolSnapshot.CreateSerializableModifier(payloadOnly));
+            }
+            return;
+        }
         SaveGeneratedPoolPatch.AttachSnapshot(__result, ChaosPoolSnapshot.ReadSurpriseKnowledge(save));
         var payload = ChaosPoolSnapshot.ReadFrom(__result)!;
         PreparedSaves.AddOrUpdate(__result, new PreparedSave(payload, ChaosRunDefinitions.CaptureRuntimeState()));

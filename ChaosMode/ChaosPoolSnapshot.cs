@@ -510,7 +510,7 @@ public static class ChaosPoolSnapshot
         }
     }
 
-    private static SerializableModifier CreateSerializableModifier(string payload, string? surpriseKnowledge = null)
+    internal static SerializableModifier CreateSerializableModifier(string payload, string? surpriseKnowledge = null)
     {
         var strings = new List<SavedProperties.SavedProperty<string>>
         {
@@ -984,7 +984,23 @@ public static class ChaosPoolSnapshot
             NumericBalanceOptimization: true, NumericRandomMode: false, PreserveOriginalCards: false,
             RandomCardArt: false);
 
-#if AUTOANTHONY_DEVELOPMENT_DIAGNOSTICS
+    // External-only games have no native card slots. Keep the same envelope and snapshot
+    // transport, with just the frozen settings needed by the character's own generator.
+    internal static string EncodeExternalOptions(string seed, LiveRunOptions options) =>
+        Encode(new Envelope(SchemaVersion, ModVersion, [], seed, options.AncientFuel, options.UltimateChaos,
+            options.ReplaceStartingCards, options.NumericBalanceOptimization, options.NumericRandomMode,
+            options.PreserveOriginalCards, [], options.RandomCardArt, options.GenerationRules));
+
+    internal static LiveRunOptions ReadExternalOptions(string payload, string seed)
+    {
+        using var document = Decode(payload);
+        var root = document.RootElement;
+        if (root.GetProperty("schema").GetInt32() != SchemaVersion
+            || root.GetProperty("seed").GetString() != seed || root.GetProperty("pools").GetArrayLength() != 0)
+            throw new InvalidDataException("Unexpected external generation snapshot.");
+        return ReadEnvelopeOptions(root, DefaultLiveRunOptions(seed));
+    }
+
     internal static LiveRunOptions ReadLiveRunOptions(string? payload, string seed)
     {
         var defaults = DefaultLiveRunOptions(seed);
@@ -1001,7 +1017,6 @@ public static class ChaosPoolSnapshot
             return defaults;
         }
     }
-#endif
 
     private static LiveRunOptions ReadEnvelopeOptions(JsonElement root, LiveRunOptions defaults)
     {
