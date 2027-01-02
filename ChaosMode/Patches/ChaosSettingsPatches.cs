@@ -184,6 +184,16 @@ internal static class ChaosSettingsToggle
             SyncPoolTickboxes();
     }
 
+    internal static void RefreshShortcuts(Node node)
+    {
+        for (Node? current = node; current is not null; current = current.GetParent())
+            if (current is AutoAnthonySettingsSubmenu menu)
+            {
+                menu.RefreshShortcuts();
+                return;
+            }
+    }
+
     internal static string ToastKey(Kind kind, bool value)
     {
         var stem = kind switch
@@ -671,6 +681,7 @@ internal static class UltimateChaosOnTickPatch
         ChaosSettingsToggle.SetValue(kind, true);
         var actual = ChaosSettingsToggle.GetValue(kind);
         __instance.IsTicked = actual;
+        ChaosSettingsToggle.RefreshShortcuts(__instance);
         ChaosSettingsToggle.FindSettingsScreen(__instance)?.ShowToast(
             new LocString("main_menu_ui", ChaosSettingsToggle.ToastKey(kind, actual)));
         return false;
@@ -687,6 +698,7 @@ internal static class UltimateChaosOnUntickPatch
         ChaosSettingsToggle.SetValue(kind, false);
         var actual = ChaosSettingsToggle.GetValue(kind);
         __instance.IsTicked = actual;
+        ChaosSettingsToggle.RefreshShortcuts(__instance);
         ChaosSettingsToggle.FindSettingsScreen(__instance)?.ShowToast(
             new LocString("main_menu_ui", ChaosSettingsToggle.ToastKey(kind, actual)));
         return false;
