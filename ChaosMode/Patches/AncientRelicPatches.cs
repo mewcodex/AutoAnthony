@@ -39,7 +39,7 @@ internal static class ChaosAncientRelics
     internal static bool ShouldOverrideArchaicTooth(Player? player) => player is not null
         && (ExternalComponentCharacterApi.TryGetAncientRelicAdapter(player, out var external)
             ? external.ShouldOverrideArchaicTooth(player)
-            : IsSupportedCharacter(player) && ChaosRunDefinitions.ActiveReplaceStartingCards);
+            : IsSupportedCharacter(player) && ChaosRunDefinitions.ActiveStarterRelics);
 
     internal static bool ShouldOverrideDustyTome(Player? player) => player is not null
         && (ExternalComponentCharacterApi.TryGetAncientRelicAdapter(player, out var external)
@@ -440,6 +440,16 @@ internal static class DustyTomeObtainedPatch
     }
 }
 
+[HarmonyPatch(typeof(TouchOfOrobas), "GetStarterRelic")]
+internal static class TouchOfOrobasPreviewPatch
+{
+    private static void Postfix(Player __0, ref RelicModel? __result)
+    {
+        if (UltimateChaosStarters.HasSharedStarters(__0))
+            __result = UltimateChaosStarters.OwnStarter(__0);
+    }
+}
+
 // Orobas builds one mutable relic option per player. In multiplayer those event instances are reconstructed and
 // executed on every peer. Never trust the starter-relic IDs cached while the option was built: a stale/rebound
 // option can otherwise ask the recipient to replace another player's starter relic, faulting the event task after
@@ -449,15 +459,17 @@ internal static class TouchOfOrobasMultiplayerOwnerPatch
 {
     private static bool Prefix(TouchOfOrobas __instance, ref Task __result)
     {
-        if (!ChaosRunDefinitions.IsRunActive) return true;
-        __result = ReplaceActualOwnersStarter(__instance);
+        var shared = UltimateChaosStarters.HasSharedStarters(__instance.Owner);
+        if (!ChaosRunDefinitions.IsRunActive && !shared) return true;
+        __result = ReplaceActualOwnersStarter(__instance, shared);
         return false;
     }
 
-    private static async Task ReplaceActualOwnersStarter(TouchOfOrobas touch)
+    private static async Task ReplaceActualOwnersStarter(TouchOfOrobas touch, bool shared)
     {
         var owner = touch.Owner;
-        var starter = owner.Relics.FirstOrDefault(relic => relic.Rarity == RelicRarity.Starter);
+        var starter = shared ? UltimateChaosStarters.OwnStarter(owner)
+            : owner.Relics.FirstOrDefault(relic => relic.Rarity == RelicRarity.Starter);
         if (starter is null)
         {
             // SetupForPlayer normally prevents this option from appearing. Treat an absent starter as a recovered

@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 internal static class MultiplayerCardOperations
@@ -59,15 +61,15 @@ internal static class MultiplayerCardOperations
     internal static double ValueFactor(GeneratorOperation operation, int index,
         IReadOnlyList<GeneratorOperation> operations)
     {
-        var factor = Has(operation, AllPlayers) || Has(operation, PartyRewards) ? 2d
-            : PassFlag(operation) is not null ? 0.5d : 1d;
+        var factor = Has(operation, AllPlayers) || Has(operation, PartyRewards) ? Factor("TeamValues")
+            : PassFlag(operation) is not null ? Factor("TeamValues", 1) : 1d;
         for (var owner = operation.Parameters.GetValueOrDefault("triggerIndex", -1);
              owner >= 0 && owner < index;
              owner = operation.Parameters.GetValueOrDefault("triggerIndex", -1))
         {
             index = owner;
             operation = operations[owner];
-            if (Has(operation, PartyEvents) || Has(operation, TeamTrigger)) return factor * 2d;
+            if (Has(operation, PartyEvents) || Has(operation, TeamTrigger)) return factor * Factor("TeamValues", 2);
         }
         return factor;
     }

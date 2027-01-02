@@ -551,10 +551,13 @@ public sealed class BalanceAdjustmentModifier : ModifierModel
                 || seen.Contains(entry.EntryId)) continue;
             try
             {
-                var definition = OperationRuntimeSpecCompiler.Attach(CardTinkeringApi.DeserializeCard(entry.CardPayload));
+                var cardPayload = entry.CardPayload;
+                var definition = OperationRuntimeSpecCompiler.Attach(CardTinkeringApi.DeserializeCard(cardPayload));
                 var profileId = string.IsNullOrWhiteSpace(entry.ProfileId)
                     ? ComponentProfileRequest.BuiltInId(definition.Character) : entry.ProfileId;
-                valid.Add(entry with { ProfileId = profileId, Definition = definition });
+                if (profileId == ComponentProfileRequest.BuiltInId(definition.Character))
+                    definition = ChaosPoolSnapshot.RestorePoolNameTags(definition, ref cardPayload);
+                valid.Add(entry with { ProfileId = profileId, Definition = definition, CardPayload = cardPayload });
                 seen.Add(entry.EntryId);
             }
             catch (Exception exception)

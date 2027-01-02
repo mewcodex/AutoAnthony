@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 using System.Text;
 using System.Runtime.CompilerServices;
 
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 public static class CardUpgradeGenerator
@@ -301,8 +303,13 @@ public static class CardUpgradeGenerator
     }
 
     public static CardUpgradePlan Generate(GeneratedCard card, Random random, bool unifiedChaos = false,
-        string? profileId = null, ComponentKeywordPolicy? keywordPolicy = null)
+        string? profileId = null, ComponentKeywordPolicy? keywordPolicy = null) =>
+        GenerateForRules(GenerationPolicies.Default, card, random, unifiedChaos, profileId, keywordPolicy);
+
+    internal static CardUpgradePlan GenerateForRules(GenerationPolicies policies, GeneratedCard card,
+        Random random, bool unifiedChaos, string? profileId, ComponentKeywordPolicy? keywordPolicy)
     {
+        using var policyScope = new GenerationPolicies.Scope(policies);
         keywordPolicy ??= ComponentKeywordPolicy.Default;
         var candidates = new List<Candidate>();
         for (var index = 0; index < card.Operations.Count; index++)
@@ -430,7 +437,7 @@ public static class CardUpgradeGenerator
                 if (hasNumber
                     && (!CardEffectRules.IsDirectOrbChannel(operation)
                         || value < directOrbMaximum)
-                    && (operation.Template != "NCR:BlockTripleOstyMaxHp" || value < 3))
+                    && (operation.Template != "NCR:BlockTripleOstyMaxHp" || value < Param("StatCaps", 5)))
                 {
                     // Channel count scales multiplicatively through evoke/passive effects. Its ordinary upgrade
                     // is therefore always +1 and never raises a generated operation above three Orbs.
@@ -445,7 +452,7 @@ public static class CardUpgradeGenerator
                     if (NumericGenerationTuning.UniversalFixedValueCap(operation, valueSlotId!) is { } valueCap)
                         delta = Math.Min(delta, Math.Max(0, valueCap - value));
                     if (operation.Template == "NCR:BlockTripleOstyMaxHp")
-                        delta = Math.Min(delta, 3 - value);
+                        delta = Math.Min(delta, Param("StatCaps", 5) - value);
                     if (delta <= 0) continue;
                     if (!card.Tags.Contains(CardTag.Sly) && CardEffectRules.IsEnergyGainOperation(operation))
                     {
@@ -454,7 +461,7 @@ public static class CardUpgradeGenerator
                                 ? ApplyNumericDelta(candidate, valueSlotId!, delta)
                                 : candidate)
                             .ToArray();
-                        if (SlyKeywordTuning.IsPureImmediateSelfRefund(card.Cost, prospectiveOperations))
+                        if (On("SlyRules", 3) && SlyKeywordTuning.IsPureImmediateSelfRefund(card.Cost, prospectiveOperations))
                             continue;
                     }
                     candidates.Add(new(new(CardUpgradeKind.IncreaseNumber, index, delta,
@@ -502,7 +509,7 @@ public static class CardUpgradeGenerator
                 if (operationRemovedKeywords.Contains(CardTag.Exhaust)
                     && keywordPolicy.AllowsRemoval(CardTag.Exhaust)
                     && card.Tags.Contains(CardTag.Exhaust)
-                    && !card.Operations.Any(CardEffectRules.IsRestrictedEffect))
+                    && !policies.ForcesExhaust(card.Operations))
                     candidates.Add(new(new(CardUpgradeKind.RemoveExhaust, index)));
                 if (operationRemovedKeywords.Contains(CardTag.Ethereal)
                     && keywordPolicy.AllowsRemoval(CardTag.Ethereal)
@@ -552,7 +559,7 @@ public static class CardUpgradeGenerator
         if (keywordPolicy.UseArchetypeUpgradeDefaults
             && keywordPolicy.AllowsRemoval(CardTag.Exhaust)
             && card.Tags.Contains(CardTag.Exhaust)
-            && !card.Operations.Any(CardEffectRules.IsRestrictedEffect))
+            && !policies.ForcesExhaust(card.Operations))
             candidates.Add(new(new(CardUpgradeKind.RemoveExhaust)));
 
         foreach (var tag in keywordPolicy.GlobalUpgradeAdditions ?? (IEnumerable<CardTag>)Array.Empty<CardTag>())
@@ -566,7 +573,7 @@ public static class CardUpgradeGenerator
         foreach (var tag in keywordPolicy.GlobalUpgradeRemovals ?? (IEnumerable<CardTag>)Array.Empty<CardTag>())
         {
             if (!keywordPolicy.AllowsRemoval(tag) || !card.Tags.Contains(tag)) continue;
-            if (tag == CardTag.Exhaust && !card.Operations.Any(CardEffectRules.IsRestrictedEffect))
+            if (tag == CardTag.Exhaust && !policies.ForcesExhaust(card.Operations))
                 candidates.Add(new(new(CardUpgradeKind.RemoveExhaust)));
             else if (tag == CardTag.Ethereal)
                 candidates.Add(new(new(CardUpgradeKind.RemoveEthereal)));
@@ -589,13 +596,13 @@ public static class CardUpgradeGenerator
         var costCandidate = card.Cost > 0
             && !card.Tags.Contains(CardTag.Sly)
             && (card.Cost > 1 || !card.Operations.Any(CardEffectRules.IsSelfCostReduction))
-            && !SlyKeywordTuning.IsPureImmediateSelfRefund(card.Cost - 1, card.Operations)
+            && (!On("SlyRules", 3) || !SlyKeywordTuning.IsPureImmediateSelfRefund(card.Cost - 1, card.Operations))
             && CardEffectRules.HasValidNumericSelfCostReductionAmounts(card.Cost - 1, card.Operations)
             && CardEffectRules.HasValidReturnThisToHandCost(card.Cost - 1, card.StarCost,
                 card.HasStarCostX, card.Operations)
             ? new Candidate(new(CardUpgradeKind.ReduceCost, Delta: -1))
             : null;
-        var starCostCandidate = (unifiedChaos || card.Character == GeneratedCharacter.Regent) && card.StarCost > 0
+        var starCostCandidate = card.StarCost > 0
             && !card.Tags.Contains(CardTag.Sly)
             && CardEffectRules.HasValidReturnThisToHandCost(card.Cost, card.StarCost - 1,
                 card.HasStarCostX, card.Operations)
@@ -612,7 +619,7 @@ public static class CardUpgradeGenerator
         var maximumUpgradeGain = NativeUpgradeStrengthModel.MaximumPlanGain(card, targetUpgradeValue);
         var selected = new List<Candidate>(count);
         // Prefer the coherent whole-card X upgrade without bypassing the whole-upgrade ceiling.
-        if (candidates.Contains(allXCandidate) && random.Next(100) < 80)
+        if (candidates.Contains(allXCandidate) && random.Next(100) < Param("FirstX"))
         {
             var fittedX = FitNumericCandidateToBudget(card, selected, allXCandidate, targetUpgradeValue);
             if (FitsUpgradeCeiling(card, selected, fittedX, maximumUpgradeGain))
@@ -739,7 +746,7 @@ public static class CardUpgradeGenerator
         // payment. This fixed +1 is a bonus rider: it consumes neither an ordinary upgrade slot nor target upgrade
         // value, and no other character receives it merely because Ultimate Chaos unlocked Silent operations.
         var silentDiscardUpgradeRoll = random.Next(10_000);
-        if (!unifiedChaos && card.Character == GeneratedCharacter.Silent && silentDiscardUpgradeRoll < 1_000)
+        if (!unifiedChaos && card.Character == GeneratedCharacter.Silent && silentDiscardUpgradeRoll < Param("DiscardUpgrade"))
         {
             var discardIndexes = card.Operations.Select((operation, index) => (operation, index))
                 .Where(item => item.operation.Template == "N:Discard")
@@ -780,7 +787,7 @@ public static class CardUpgradeGenerator
 
     internal static bool ShouldAddLowNumericSecondary(CardUpgradeKind soleKind, int percentileRoll) =>
         soleKind is not (CardUpgradeKind.ReduceCost or CardUpgradeKind.ReduceStarCost)
-        && percentileRoll is >= 0 and < 50;
+        && percentileRoll >= 0 && percentileRoll < Param("Secondary");
 
     private static bool IsNumericUpgrade(CardUpgradeKind kind) => kind is
         CardUpgradeKind.IncreaseNumber or CardUpgradeKind.ReduceSelfDamage
@@ -974,15 +981,15 @@ public static class CardUpgradeGenerator
         if (nativeMagnitude <= 0) return 0;
 
         var unlinkedUnitGain = EstimatedUnlinkedUnitGain(card, selected, candidate);
-        if (unlinkedUnitGain <= 0.5d || linkedUnitGain >= unlinkedUnitGain * 0.80d)
+        if (unlinkedUnitGain <= 0.5d || linkedUnitGain >= unlinkedUnitGain * Factor("UpgradeCadence"))
             return Math.Min(nativeMagnitude, currentValue);
 
         // Compensate low trigger cadence conservatively. The square root avoids turning an exceptionally rare
         // condition into a 100% numeric upgrade, while the 20%-of-field floor keeps large printed payoffs from
         // receiving visually negligible +1/+2 changes. Whole-plan ceilings still reject an excessive result.
-        var cadenceScale = Math.Min(3d, Math.Sqrt(unlinkedUnitGain / Math.Max(0.5d, linkedUnitGain)));
+        var cadenceScale = Math.Min(Factor("UpgradeCadence", 1), Math.Sqrt(unlinkedUnitGain / Math.Max(0.5d, linkedUnitGain)));
         var cadenceMagnitude = (int)Math.Ceiling(nativeMagnitude * cadenceScale);
-        var largeFieldFloor = (int)Math.Ceiling(currentValue * 0.20d);
+        var largeFieldFloor = (int)Math.Ceiling(currentValue * Factor("UpgradeCadence", 2));
         var maximum = Math.Clamp(Math.Max(nativeMagnitude, Math.Max(cadenceMagnitude, largeFieldFloor)),
             1, currentValue);
         maximum = PercentageValueTuning.ClampUpgradeMagnitude(operation, slotId!, currentValue, maximum);
@@ -1119,27 +1126,27 @@ public static class CardUpgradeGenerator
         // Native v111 one-to-zero upgrade rates: Ironclad 6.4%, Silent 7.3%, Defect 17.0%, Necrobinder 7.5%,
         // Regent 2.0%, Colorless 23.8%. Candidate rates are slightly lower to offset retry acceptance bias; measured
         // finalized-card rates, rather than this internal roll, are calibrated around the native pools.
-        1 => unifiedChaos ? 8 : character switch
+        1 => unifiedChaos ? Param("UpgradeOne") : character switch
         {
-            GeneratedCharacter.Ironclad => 5,
-            GeneratedCharacter.Silent => 6,
-            GeneratedCharacter.Defect => 15,
-            GeneratedCharacter.Necrobinder => 5,
-            GeneratedCharacter.Regent => 2,
-            GeneratedCharacter.Colorless => 20,
-            _ => 8
+            GeneratedCharacter.Ironclad => Param("UpgradeOne", 1),
+            GeneratedCharacter.Silent => Param("UpgradeOne", 2),
+            GeneratedCharacter.Defect => Param("UpgradeOne", 3),
+            GeneratedCharacter.Necrobinder => Param("UpgradeOne", 4),
+            GeneratedCharacter.Regent => Param("UpgradeOne", 5),
+            GeneratedCharacter.Colorless => Param("UpgradeOne", 6),
+            _ => Param("UpgradeOne", 7)
         },
-        2 => 30,
-        >= 3 => 45,
+        2 => Param("UpgradeCost"),
+        >= 3 => Param("UpgradeCost", 1),
         _ => 0
     };
 
     private static int StarCostReductionChance(int cost) => cost switch
     {
-        1 => 18,
-        2 => 28,
-        3 => 36,
-        >= 4 => 45,
+        1 => Param("UpgradeStar"),
+        2 => Param("UpgradeStar", 1),
+        3 => Param("UpgradeStar", 2),
+        >= 4 => Param("UpgradeStar", 3),
         _ => 0
     };
 
@@ -1153,11 +1160,11 @@ public static class CardUpgradeGenerator
 
     private static int KeywordUpgradeChance(GeneratedRarity rarity) => rarity switch
     {
-        GeneratedRarity.Basic => 1,
-        GeneratedRarity.Common => 2,
-        GeneratedRarity.Uncommon => 6,
-        GeneratedRarity.Rare => 11,
-        GeneratedRarity.Ancient => 15,
+        GeneratedRarity.Basic => Param("UpgradeTags"),
+        GeneratedRarity.Common => Param("UpgradeTags", 1),
+        GeneratedRarity.Uncommon => Param("UpgradeTags", 2),
+        GeneratedRarity.Rare => Param("UpgradeTags", 3),
+        GeneratedRarity.Ancient => Param("UpgradeTags", 4),
         _ => 2
     };
 
@@ -1188,12 +1195,12 @@ public static class CardUpgradeGenerator
         var relativeValue = EffectBalanceModel.RelativeCardRewardValue(card.Operations, card.Rarity, effectiveCost);
         var factorPercent = relativeValue switch
         {
-            <= 0.55d => 90,
-            <= 0.75d => 70,
-            <= 0.95d => 45,
-            <= 1.15d => 22,
-            <= 1.40d => 10,
-            _ => 4
+            <= 0.55d => Param("UpgradeExhaust"),
+            <= 0.75d => Param("UpgradeExhaust", 1),
+            <= 0.95d => Param("UpgradeExhaust", 2),
+            <= 1.15d => Param("UpgradeExhaust", 3),
+            <= 1.40d => Param("UpgradeExhaust", 4),
+            _ => Param("UpgradeExhaust", 5)
         };
         return Math.Max(1, KeywordUpgradeChance(card.Rarity) * factorPercent);
     }
@@ -1425,7 +1432,7 @@ public static class CardNameGenerator
             .Select(ResolveParts)
             .DistinctBy(part => part.Id)
             .Where(IsSplittableTwoCharacterName)
-            .ToDictionary(part => part.Id, _ => random.Next(100) < 92, StringComparer.Ordinal);
+            .ToDictionary(part => part.Id, _ => random.Next(100) < Param("NameMix"), StringComparer.Ordinal);
 
         GeneratedCardName? fallback = null;
         var randomAttempts = Math.Max(512, sources.Sources.Length * 24);
@@ -1507,8 +1514,8 @@ public static class CardNameGenerator
                 // Preserve the established relevance priorities, but choose probabilistically among related source
                 // names instead of deterministically consuming the same highest-ranked fragments on every card.
                 // Exact operation/description matches remain overwhelmingly more likely than type-only fallbacks.
-                var weight = 1L + rank.Description / 50L + rank.PrimaryEffect * 80L
-                    + rank.SameTypeAndCost * 30L + rank.SameType * 10L;
+                var weight = 1L + rank.Description / Param("NameScore") + rank.PrimaryEffect * Param("NameScore", 1)
+                    + rank.SameTypeAndCost * Param("NameScore", 2) + rank.SameType * Param("NameScore", 3);
                 return new WeightedNameSource(ResolveParts(recipe), weight);
             })
             .ToArray();

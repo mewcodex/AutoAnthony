@@ -26,7 +26,7 @@ internal static class ChaosBasicCardAncientRelics
     // Strike/Defend identities that these relics edit. If the player keeps the original starting deck, let the
     // base game execute and describe the relic unchanged.
     internal static bool IsActive => ChaosRunDefinitions.IsRunActive
-        && ChaosRunDefinitions.ActiveReplaceStartingCards;
+        && ChaosRunDefinitions.ActiveStarterRelics;
 
     internal static LocString Description(RelicModel relic, string entry)
     {

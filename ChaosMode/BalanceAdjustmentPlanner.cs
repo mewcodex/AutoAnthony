@@ -5,18 +5,22 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Cards;
 using GeneratorCardTag = ChaosCardGenerator.CardTag;
 
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace AutoAnthony;
 
 internal static class BalanceAdjustmentPlanner
 {
-    private const int MaximumPlans = 5;
-    private const int MinimumPlans = 3;
-    private const double ExpandedLowerFactor = 0.90d;
-    private const double ExpandedUpperFactor = 1.10d;
+    private static int MaximumPlans => Param("ChangeCount", 1);
+    private static int MinimumPlans => Param("ChangeCount");
+    private static double ExpandedLowerFactor => Factor("ChangeRange");
+    private static double ExpandedUpperFactor => Factor("ChangeRange", 1);
 
     internal static IReadOnlyList<BalanceAdjustmentPlan> CreatePlans(BalanceAdjustmentModifier modifier,
         IReadOnlyList<Player> players, int seed)
     {
+        var run = GenerationRuleSettings.ForRun(ChaosRunDefinitions.CurrentOptions);
+        using var global = new GenerationPolicies.Scope(new GenerationPolicies(run.Policies!, run.Components!, null));
         var random = new Random(seed);
         var desired = random.Next(MinimumPlans, MaximumPlans + 1);
         // Preserve multiplicity: if three players jointly own four copies of a card, that identity receives four
@@ -62,6 +66,7 @@ internal static class BalanceAdjustmentPlanner
         out BalanceAdjustmentPlan plan)
     {
         plan = null!;
+        using var scope = new GenerationPolicies.Scope(Rules(source).Policies);
         var order = WeightedChangeOrder(source, random);
         foreach (var kind in order)
         {
@@ -96,23 +101,28 @@ internal static class BalanceAdjustmentPlanner
     private static ChangeKind[] WeightedChangeOrder(ChaosCardModel source, Random random)
     {
         var firstRoll = random.Next(1000);
-        var first = firstRoll < 10 ? ChangeKind.Cost
-            : firstRoll < 70 ? source.IsTransformable ? ChangeKind.Rework : ChangeKind.Numeric
-            : firstRoll < 130 ? ChangeKind.Addition
-            : firstRoll < 190 ? ChangeKind.Removal
-            : firstRoll < 285 ? ChangeKind.Exhaust
-            : firstRoll < 375 ? ChangeKind.PromoteUpgrade
-            : firstRoll < 445 ? ChangeKind.DemoteBase
+        var first = firstRoll < Param("ChangeWeights") ? ChangeKind.Cost
+            : firstRoll < Param("ChangeWeights", 1) ? source.IsTransformable ? ChangeKind.Rework : ChangeKind.Numeric
+            : firstRoll < Param("ChangeWeights", 2) ? ChangeKind.Addition
+            : firstRoll < Param("ChangeWeights", 3) ? ChangeKind.Removal
+            : firstRoll < Param("ChangeWeights", 4) ? ChangeKind.Exhaust
+            : firstRoll < Param("ChangeWeights", 5) ? ChangeKind.PromoteUpgrade
+            : firstRoll < Param("ChangeWeights", 6) ? ChangeKind.DemoteBase
             : ChangeKind.Numeric;
         // Cost and structural changes are genuinely rare outcomes, not generic fallbacks for a card whose scalar
         // fields were awkward to edit. Rework, addition and removal each occupy the same nominal 6% band.
         var remaining = new[]
         {
             ChangeKind.Numeric, ChangeKind.Exhaust, ChangeKind.PromoteUpgrade, ChangeKind.DemoteBase
-        }.Where(kind => kind != first).ToList();
+        }.Where((kind, index) => kind != first && On("ChangeFallback", index)).ToList();
         Shuffle(remaining, random);
         return [first, .. remaining];
     }
+
+    private static GenerationExclusions Rules(ChaosCardModel source) =>
+        string.IsNullOrEmpty(source.RuntimeProfileId)
+            ? GenerationRuleSettings.ForRun(ChaosRunDefinitions.CurrentOptions).RulesFor(source.Generated.Character)
+            : GenerationExclusions.Default;
 
     private static bool TryCreateDefinition(ChaosCardModel source, Random random, ChangeKind kind,
         out GeneratedCard adjusted, out string localizationKey)
@@ -131,10 +141,10 @@ internal static class BalanceAdjustmentPlanner
         if (!success || !WithinExpandedEnvelope(adjusted)) return false;
         try
         {
-            var validation = CardTinkeringApi.Validate(adjusted, adjusted.Operations);
+            var validation = CardTinkeringApi.ValidateForRules(adjusted, adjusted.Operations, Rules(source));
             if (!validation.IsValid) return false;
             if (string.IsNullOrEmpty(source.RuntimeProfileId))
-                CardTemplateValidator.Validate(adjusted, allowRandomizedNumericValues: true);
+                CardTemplateValidator.ValidateForGeneration(adjusted, Rules(source), allowRandomizedNumericValues: true);
         }
         catch
         {
@@ -203,11 +213,11 @@ internal static class BalanceAdjustmentPlanner
 
     private static int NumericStep(int value) => value switch
     {
-        >= 80 => 10,
-        >= 35 => 5,
-        >= 18 => 3,
-        >= 8 => 2,
-        _ => 1
+        >= 80 => Param("ChangeMagnitude"),
+        >= 35 => Param("ChangeMagnitude", 1),
+        >= 18 => Param("ChangeMagnitude", 2),
+        >= 8 => Param("ChangeMagnitude", 3),
+        _ => Param("ChangeMagnitude", 4)
     };
 
     private static bool TryPromoteUpgrade(ChaosCardModel source, Random random, out GeneratedCard adjusted)
@@ -232,7 +242,7 @@ internal static class BalanceAdjustmentPlanner
                 Upgrade = null
             };
             promoted = Rebuild(promoted, operations);
-            var replacementUpgrade = CardUpgradeGenerator.Generate(promoted, random, card.UnifiedChaos);
+            var replacementUpgrade = CardUpgradeGenerator.GenerateForRules(GenerationPolicies.Current, promoted, random, card.UnifiedChaos, null, null);
             adjusted = promoted with { Upgrade = replacementUpgrade };
             return true;
         }
@@ -322,7 +332,7 @@ internal static class BalanceAdjustmentPlanner
         plan = null!;
         if (!source.IsTransformable) return false;
         var candidates = new List<(GeneratedCard Card, long Weight)>();
-        for (var attempt = 0; attempt < 12; attempt++)
+        for (var attempt = 0; attempt < Param("ChangeTries"); attempt++)
         {
             try
             {
@@ -377,7 +387,7 @@ internal static class BalanceAdjustmentPlanner
                            != candidate.Operations.Any(FoolComponentRules.IsShootModifier))) return null;
 
         var retained = candidate with { Name = name };
-        var withMelodies = FoolMelodyNames.ApplyNameTags(retained);
+        var withMelodies = builtIn ? FoolMelodyNames.ApplyPoolNameTags(retained) : FoolMelodyNames.ApplyNameTags(retained);
         return retained.Tags.SequenceEqual(withMelodies.Tags) || WithinExpandedEnvelope(withMelodies) ? withMelodies : null;
     }
 
@@ -386,7 +396,7 @@ internal static class BalanceAdjustmentPlanner
         var score = 0;
         var sourceIds = source.Generated.Name?.SourceCardIds ?? [];
         var generatedIds = generated.Name?.SourceCardIds ?? [];
-        score += sourceIds.Intersect(generatedIds, StringComparer.Ordinal).Count() * 8;
+        score += sourceIds.Intersect(generatedIds, StringComparer.Ordinal).Count() * Param("ChangeStyle");
         if (source.Generated.Type == generated.Type) score += 2;
         if (source.Generated.Cost == generated.Cost && source.Generated.StarCost == generated.StarCost) score++;
         try
@@ -405,7 +415,7 @@ internal static class BalanceAdjustmentPlanner
                         StringComparison.OrdinalIgnoreCase)) score += 12;
                 else if (string.Equals(portrait.PortraitPath, relatedIdentity.PortraitPath,
                              StringComparison.OrdinalIgnoreCase)) score += 8;
-                score += sourceIds.Intersect(relatedIdentity.Name.SourceCardIds, StringComparer.Ordinal).Count() * 4;
+                score += sourceIds.Intersect(relatedIdentity.Name.SourceCardIds, StringComparer.Ordinal).Count() * Param("ChangeStyle", 1);
             }
         }
         catch
@@ -461,12 +471,12 @@ internal static class BalanceAdjustmentPlanner
         out BalanceAdjustmentPlan plan)
     {
         plan = null!;
-        for (var attempt = 0; attempt < 12; attempt++)
+        for (var attempt = 0; attempt < Param("ChangeTries", 1); attempt++)
         {
             try
             {
-                var rarity = attempt < 6 ? artSource.Generated.Rarity
-                    : (GeneratedRarity)random.Next((int)GeneratedRarity.Common, (int)GeneratedRarity.Ancient + 1);
+                var rarity = attempt < Param("ChangeTries", 2) ? artSource.Generated.Rarity
+                    : (GeneratedRarity)((int)GeneratedRarity.Common + WeightedIndex(random, "ChangeRarity"));
                 var generated = NewGenerator(artSource, random.Next()).Generate(rarity);
                 if (CardTinkeringApi.IsVariableX(generated)
                     || generated.Operations.Any(operation =>
@@ -494,22 +504,22 @@ internal static class BalanceAdjustmentPlanner
     {
         var bounds = Bounds(card);
         if (bounds is null || bounds.Value.Minimum <= 0 || !double.IsFinite(bounds.Value.Maximum)) return null;
-        var high = random.Next(2) == 0;
+        var high = random.Next(100) < Param("ChangeHigh");
         var target = high
-            ? bounds.Value.Maximum * (1.05d + random.NextDouble() * 0.95d)
-            : bounds.Value.Minimum * (0.50d + random.NextDouble() * 0.45d);
+            ? bounds.Value.Maximum * (Factor("ChangeScale") + random.NextDouble() * Factor("ChangeScale", 1))
+            : bounds.Value.Minimum * (Factor("ChangeScale", 2) + random.NextDouble() * Factor("ChangeScale", 3));
         var current = card;
-        for (var attempt = 0; attempt < 8; attempt++)
+        for (var attempt = 0; attempt < Param("ChangeTries", 3); attempt++)
         {
             var analysis = CardTinkeringApi.Analyze(current,
                 new CardTinkeringEvaluationOptions(BalancedValues(), null));
             if (high
                     ? analysis.Budget.NetValue > bounds.Value.Maximum
-                      && analysis.Budget.NetValue <= bounds.Value.Maximum * 2d
-                    : analysis.Budget.NetValue >= bounds.Value.Minimum * 0.5d
+                      && analysis.Budget.NetValue <= bounds.Value.Maximum * Factor("ChangeBand")
+                    : analysis.Budget.NetValue >= bounds.Value.Minimum * Factor("ChangeBand", 1)
                       && analysis.Budget.NetValue < bounds.Value.Minimum)
                 return current;
-            var scale = Math.Clamp(target / Math.Max(1d, analysis.Budget.NetValue), 0.35d, 3d);
+            var scale = Math.Clamp(target / Math.Max(1d, analysis.Budget.NetValue), Factor("ChangeStep"), Factor("ChangeStep", 1));
             if (!TryScalePositiveValues(current, analysis, scale, out current)) return null;
         }
         return null;
@@ -540,13 +550,15 @@ internal static class BalanceAdjustmentPlanner
     }
 
     private static GeneratedCard Rebuild(GeneratedCard card, IReadOnlyList<GeneratorOperation> operations) =>
-        CardTinkeringApi.Rebuild(card, operations,
+        CardTinkeringApi.RebuildForRules(card, operations,
+            GenerationPolicies.Current == GenerationPolicies.Default ? GenerationExclusions.Default
+                : GenerationRuleSettings.ForRun(ChaosRunDefinitions.CurrentOptions).RulesFor(card.Character),
             card.Upgrade?.Effects.Where(effect => effect.OperationIndex is not null).ToArray());
 
     private static bool WithinExpandedEnvelope(GeneratedCard card)
     {
         if (CardTinkeringApi.IsVariableX(card))
-            return new[] { 1, 3 }.All(x => WithinExpandedEnvelopeAtX(card, x));
+            return VariableXCardBalance.GenerationCheckpoints.All(x => WithinExpandedEnvelopeAtX(card, x));
         var analysis = CardTinkeringApi.Analyze(card,
             new CardTinkeringEvaluationOptions(BalancedValues(), null));
         var bounds = Bounds(card);
@@ -585,9 +597,14 @@ internal static class BalanceAdjustmentPlanner
         return (bounds.Minimum, analysis.Budget.OrdinaryUpperBound);
     }
 
-    private static RandomCardGenerator NewGenerator(GeneratedCharacter character, int seed) =>
-        new(character, seed, unlockComponentRoles: ChaosRunDefinitions.ActiveUltimateChaos,
-            balancedValues: BalancedValues(), randomizeNumericValues: false);
+    private static RandomCardGenerator NewGenerator(GeneratedCharacter character, int seed)
+    {
+        var options = ChaosRunDefinitions.CurrentOptions;
+        var preset = GenerationRuleSettings.ForRun(options);
+        var rules = preset.RulesFor(character);
+        return new(new ComponentProfileRequest(character, options.UltimateChaos), rules, seed,
+            false, false, BalancedValues(), false, preset.Profile(character));
+    }
 
     private static RandomCardGenerator NewGenerator(ChaosCardModel source, int seed)
     {

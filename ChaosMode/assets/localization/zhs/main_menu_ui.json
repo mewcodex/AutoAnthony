@@ -21,7 +21,7 @@
   "AUTO_ANTHONY_REPLACE_STARTING_CARDS_ON": "已开启初始卡替换。新一局将使用随机生成的基础卡与初始卡组。",
   "AUTO_ANTHONY_REPLACE_STARTING_CARDS_OFF": "已关闭初始卡替换。新一局将保留原版基础卡与初始卡组。",
   "AUTO_ANTHONY_ULTIMATE_CHAOS": "终极混乱",
-  "AUTO_ANTHONY_ULTIMATE_CHAOS_DESCRIPTION": "解除角色组件限制，并提高生成牌的整体强度与效果数量。在下一局生效。",
+  "AUTO_ANTHONY_ULTIMATE_CHAOS_DESCRIPTION": "解除角色组件限制，提高生成牌的强度与效果数量，并在开局时补齐六名原版角色的初始遗物。在下一局生效。",
   "AUTO_ANTHONY_ULTIMATE_CHAOS_ON": "已开启终极混乱。新一局中所有角色将使用同一套更强的共享生成配置。",
   "AUTO_ANTHONY_ULTIMATE_CHAOS_OFF": "已关闭终极混乱。新一局将使用各角色的常规组件池。",
   "AUTO_ANTHONY_NUMERIC_BALANCE_OPTIMIZATION": "数值平衡优化",

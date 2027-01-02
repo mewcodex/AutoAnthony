@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -58,14 +60,7 @@ internal static class PercentageValueTuning
     internal static int SampleGeneratedValue(ComponentAtom atom, int original, Random random)
     {
         if (!IsPercentage(atom)) return original;
-        var offsetSteps = random.Next(100) switch
-        {
-            < 10 => -2,
-            < 30 => -1,
-            < 70 => 0,
-            < 90 => 1,
-            _ => 2
-        };
+        var offsetSteps = Band(random.Next(100), "PercentSteps") - 2;
         var sampled = Math.Max(UpgradeQuantum, RoundToQuantum(original) + offsetSteps * UpgradeQuantum);
         return NumericGenerationTuning.ClampUniversalFixedValue(atom.Template,
             OperationRuntimeSpecCompiler.GetOrCompile(atom), PercentageSlotId(atom), sampled);
@@ -89,11 +84,11 @@ internal static class PercentageValueTuning
             (_, _, "vulnerable_enemy_damage_reduction") => value * 0.20d,
             _ => value * 0.25d
         };
-        var multiplier = random.Next(1000) switch
+        var multiplier = Band(random.Next(1000), "UpgradePercent") switch
         {
-            < 200 => 0.85d,
-            < 700 => 1.05d,
-            < 950 => 1.15d,
+            0 => 0.85d,
+            1 => 1.05d,
+            2 => 1.15d,
             _ => 1.30d
         };
         var sampled = RoundToQuantum(center * multiplier);

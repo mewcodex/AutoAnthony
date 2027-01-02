@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -14,22 +16,22 @@ internal static class NativeUpgradeStrengthModel
     // upgrade; do not fold that modest rider back into these native-rate probabilities.
     internal static int MultipleEffectChance(GeneratedRarity rarity) => rarity switch
     {
-        GeneratedRarity.Basic => 30,
-        GeneratedRarity.Common => 48,
-        GeneratedRarity.Uncommon => 25,
-        GeneratedRarity.Rare => 12,
-        GeneratedRarity.Ancient => 51,
+        GeneratedRarity.Basic => Param("DoubleUpgrade"),
+        GeneratedRarity.Common => Param("DoubleUpgrade", 1),
+        GeneratedRarity.Uncommon => Param("DoubleUpgrade", 2),
+        GeneratedRarity.Rare => Param("DoubleUpgrade", 3),
+        GeneratedRarity.Ancient => Param("DoubleUpgrade", 4),
         _ => 25
     };
 
     internal static double SampleTargetValue(GeneratedRarity rarity, Random random)
     {
         var center = CenterValue(rarity);
-        var multiplier = random.Next(1000) switch
+        var multiplier = Band(random.Next(1000), "GainBand") switch
         {
-            < 180 => 0.75d,
-            < 680 => 1.00d,
-            < 930 => 1.20d,
+            0 => 0.75d,
+            1 => 1.00d,
+            2 => 1.20d,
             _ => 1.45d
         };
         return center * multiplier;
@@ -37,11 +39,11 @@ internal static class NativeUpgradeStrengthModel
 
     internal static double CenterValue(GeneratedRarity rarity) => rarity switch
         {
-            GeneratedRarity.Basic => 380d,
-            GeneratedRarity.Common => 450d,
-            GeneratedRarity.Uncommon => 550d,
-            GeneratedRarity.Rare => 650d,
-            GeneratedRarity.Ancient => 850d,
+            GeneratedRarity.Basic => Param("UpgradeCenters"),
+            GeneratedRarity.Common => Param("UpgradeCenters", 1),
+            GeneratedRarity.Uncommon => Param("UpgradeCenters", 2),
+            GeneratedRarity.Rare => Param("UpgradeCenters", 3),
+            GeneratedRarity.Ancient => Param("UpgradeCenters", 4),
             _ => 450d
         };
 
@@ -56,8 +58,8 @@ internal static class NativeUpgradeStrengthModel
         var baseValue = EffectBalanceModel.EstimatedPositiveCardValue(card.Operations, card.Cost);
         // The low 0.75 target roll changes preference, not whether a card has any legal visible +1 upgrade.
         // Never push the hard ceiling below the rarity's native center.
-        var targetCeiling = Math.Max(CenterValue(card.Rarity), sampledTarget * 1.50d);
-        var relativeCeiling = Math.Max(CenterValue(card.Rarity), baseValue * 0.70d);
+        var targetCeiling = Math.Max(CenterValue(card.Rarity), sampledTarget * Factor("UpgradePower"));
+        var relativeCeiling = Math.Max(CenterValue(card.Rarity), baseValue * Factor("UpgradePower", 1));
         return Math.Max(1d, Math.Min(targetCeiling, relativeCeiling));
     }
 
@@ -66,27 +68,27 @@ internal static class NativeUpgradeStrengthModel
     {
         gain = Math.Max(1d, gain);
         desiredGain = Math.Max(1d, desiredGain);
-        var distance = Math.Abs(gain - desiredGain) / Math.Max(180d, desiredGain);
-        return Math.Max(1, (int)Math.Round(10_000d / Math.Pow(1d + distance * 2.25d, 2d)));
+        var distance = Math.Abs(gain - desiredGain) / Math.Max(Param("UpgradePref"), desiredGain);
+        return Math.Max(1, (int)Math.Round(10_000d / Math.Pow(1d + distance * Factor("UpgradePref", 1), 2d)));
     }
 
     internal static double NonOperationGain(CardUpgradeEffect effect, GeneratedCard card) => effect.Kind switch
     {
-        CardUpgradeKind.ReduceSelfDamage => Math.Abs(effect.Delta ?? -1) * 250d,
-        CardUpgradeKind.ReduceNegativeNumber => Math.Abs(effect.Delta ?? -1) * 260d,
-        CardUpgradeKind.ReduceThreshold => 450d,
-        CardUpgradeKind.UpgradeDerivative => 400d,
-        CardUpgradeKind.UpgradeGeneratedCards => 500d,
-        CardUpgradeKind.ChooseExhaust => 500d,
-        CardUpgradeKind.RepeatOperation => 500d,
-        CardUpgradeKind.ExecuteOperationOnPlay => 500d,
-        CardUpgradeKind.UpgradeReferencedCards => 500d,
-        CardUpgradeKind.SelectAllCards => 500d,
-        CardUpgradeKind.GrantInnate => 200d,
-        CardUpgradeKind.GrantRetain => 400d,
-        CardUpgradeKind.RemoveEthereal => 300d,
-        CardUpgradeKind.RemoveExhaust => Math.Max(500d,
-            EffectBalanceModel.EstimatedPositiveCardValue(card.Operations, card.Cost) * 0.55d),
+        CardUpgradeKind.ReduceSelfDamage => Math.Abs(effect.Delta ?? -1) * Param("UpgradeNeg"),
+        CardUpgradeKind.ReduceNegativeNumber => Math.Abs(effect.Delta ?? -1) * Param("UpgradeNeg", 1),
+        CardUpgradeKind.ReduceThreshold => Param("UpgradeNeg", 2),
+        CardUpgradeKind.UpgradeDerivative => Param("UpgradeNeg", 3),
+        CardUpgradeKind.UpgradeGeneratedCards => Param("UpgradeBenefits"),
+        CardUpgradeKind.ChooseExhaust => Param("UpgradeBenefits", 1),
+        CardUpgradeKind.RepeatOperation => Param("UpgradeBenefits", 2),
+        CardUpgradeKind.ExecuteOperationOnPlay => Param("UpgradeBenefits", 3),
+        CardUpgradeKind.UpgradeReferencedCards => Param("UpgradeBenefits", 4),
+        CardUpgradeKind.SelectAllCards => Param("UpgradeBenefits", 5),
+        CardUpgradeKind.GrantInnate => Param("UpgradeLifecycle"),
+        CardUpgradeKind.GrantRetain => Param("UpgradeLifecycle", 1),
+        CardUpgradeKind.RemoveEthereal => Param("UpgradeLifecycle", 2),
+        CardUpgradeKind.RemoveExhaust => Math.Max(Param("UpgradeLifecycle", 3),
+            EffectBalanceModel.EstimatedPositiveCardValue(card.Operations, card.Cost) * Factor("UpgradeLifecycle", 4)),
         CardUpgradeKind.ReduceCost => ResourceReductionGain(card, 1d),
         CardUpgradeKind.ReduceStarCost => ResourceReductionGain(card, 0.5d),
         _ => 200d
@@ -101,12 +103,12 @@ internal static class NativeUpgradeStrengthModel
         {
             GeneratedRarity.Basic => -100,
             GeneratedRarity.Common => 0,
-            GeneratedRarity.Uncommon => 120,
-            GeneratedRarity.Rare => 280,
-            GeneratedRarity.Ancient => 450,
+            GeneratedRarity.Uncommon => Param("UpgradeScale"),
+            GeneratedRarity.Rare => Param("UpgradeScale", 1),
+            GeneratedRarity.Ancient => Param("UpgradeScale", 2),
             _ => 0
         };
-        return Math.Max(250d, rarityScale
+        return Math.Max(Param("UpgradeScale", 3), rarityScale
             * (ResourceEconomyModel.BudgetStrength(oldCost) - ResourceEconomyModel.BudgetStrength(newCost)));
     }
 

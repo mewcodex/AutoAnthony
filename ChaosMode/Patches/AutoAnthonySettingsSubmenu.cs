@@ -104,6 +104,11 @@ internal sealed class AutoAnthonySettingsSubmenu : NSubmenu
         ChaosSettingsToggle.EnabledInstance = AddOption(options, optionTemplate,
             ChaosSettingsToggle.EnabledLineName, "AUTO_ANTHONY_ENABLED");
 
+        options.AddChild(GenerationRulesEditor.CreateEntry(() =>
+        {
+            if (GetParent() is NSubmenuStack stack) stack.PushSubmenuType<GenerationRulesEditor>();
+        }));
+
         var numeric = AddCategory(options, ChaosSettingsToggle.NumericCategoryLineName,
             "AUTO_ANTHONY_CATEGORY_NUMERIC");
         ChaosSettingsToggle.NumericBalanceOptimizationInstance = AddOption(numeric.Content, optionTemplate,
@@ -152,11 +157,37 @@ internal sealed class AutoAnthonySettingsSubmenu : NSubmenu
         RefreshOptionAvailability();
     }
 
+    private readonly Dictionary<PlayOption, OptionButton> _choices = new();
+
+    internal void RefreshShortcuts()
+    {
+        SyncAllTickboxes();
+        RefreshOptionAvailability();
+    }
+
     private NFastModeTickbox AddOption(Node options, Control template, string lineName, string labelKey)
     {
         var toggle = ChaosSettingsScreenPatch.AddRow(options, template, lineName, labelKey,
             options.GetChildCount());
         toggle.IsTicked = ChaosSettingsToggle.GetValue(ChaosSettingsToggle.GetKind(toggle));
+        if (Enum.TryParse<PlayOption>(ChaosSettingsToggle.GetKind(toggle).ToString(), out var key)
+            && toggle.GetParent() is Control line)
+        {
+            // Keep the native tickbox, label, hover and controller action. A tick is an explicit override.
+            var row = new HBoxContainer();
+            options.AddChild(row);
+            line.Reparent(row, false);
+            line.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            var choice = new OptionButton { Name = "Quick" + key,
+                CustomMinimumSize = new Vector2(245, 48), SizeFlagsVertical = SizeFlags.ShrinkCenter };
+            row.AddChild(choice);
+            _choices.Add(key, choice);
+            choice.ItemSelected += i =>
+            {
+                ChaosModSettings.SetShortcut(key, i == 0 ? null : i == 1);
+                RefreshShortcuts();
+            };
+        }
         _initialFocus ??= toggle;
         return toggle;
     }
@@ -197,6 +228,20 @@ internal sealed class AutoAnthonySettingsSubmenu : NSubmenu
                 inRun = true;
                 break;
             }
+        if (FindChild("Effective", true, false) is Label label) GenerationRulesEditor.RefreshSummary(label, inRun);
+        var zh = LocManager.Instance.Language is "zhs" or "zht";
+        foreach (var (key, choice) in _choices)
+        {
+            var on = ChaosModSettings.EffectiveOptions.Get(key);
+            var state = zh ? (on ? "开" : "关") : (on ? "On" : "Off");
+            choice.Clear();
+            foreach (var item in zh ? new[] { "跟随预设", "强制开", "强制关" } : new[] { "Follow", "Force on", "Force off" })
+                choice.AddItem(item);
+            var index = ChaosModSettings.Shortcuts.TryGetValue(key, out var value) ? value ? 1 : 2 : 0;
+            choice.SetItemText(index, choice.GetItemText(index) + " · " + state);
+            choice.Select(index);
+            choice.Disabled = inRun && key != PlayOption.AnytimeCardEditing;
+        }
 
         foreach (var toggle in new[]
                  {
@@ -374,19 +419,16 @@ internal sealed class AutoAnthonySettingsSection : VBoxContainer
 
 internal static class AutoAnthonySettingsSubmenuRegistry
 {
-    private sealed class PageHolder(AutoAnthonySettingsSubmenu page)
-    {
-        internal AutoAnthonySettingsSubmenu Page { get; } = page;
-    }
-
-    private static readonly ConditionalWeakTable<NSubmenuStack, PageHolder> Pages = new();
+    private static readonly ConditionalWeakTable<NSubmenuStack, Dictionary<Type, NSubmenu>> Pages = new();
 
     internal static bool GetOrCreate(NSubmenuStack stack, Type type, ref NSubmenu result)
     {
-        if (type != typeof(AutoAnthonySettingsSubmenu)) return true;
-        if (!Pages.TryGetValue(stack, out var holder))
+        if (type != typeof(AutoAnthonySettingsSubmenu) && type != typeof(GenerationRulesEditor)) return true;
+        var pages = Pages.GetOrCreateValue(stack);
+        if (!pages.TryGetValue(type, out var page))
         {
-            var page = new AutoAnthonySettingsSubmenu { Visible = false };
+            page = type == typeof(GenerationRulesEditor) ? new GenerationRulesEditor() : new AutoAnthonySettingsSubmenu();
+            page.Visible = false;
             // Programmatically-created controls do not receive the scene-authored full-rect layout that built-in
             // submenus have. Seed the parent size before _Ready so containers can calculate their first layout pass.
             page.SetAnchorsPreset(Control.LayoutPreset.FullRect);
@@ -394,10 +436,9 @@ internal static class AutoAnthonySettingsSubmenuRegistry
             page.Size = stack.Size;
             stack.AddChildSafely(page);
             page.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-            holder = new PageHolder(page);
-            Pages.Add(stack, holder);
+            pages.Add(type, page);
         }
-        result = holder.Page;
+        result = page;
         return false;
     }
 }

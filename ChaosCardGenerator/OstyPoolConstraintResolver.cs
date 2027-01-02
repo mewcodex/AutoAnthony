@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -23,7 +25,7 @@ public static class OstyPoolConstraintResolver
     {
         var ostyCards = cards.Count(HasOstyEffect);
         var summonCards = cards.Count(HasSummonEffect);
-        if (ostyCards > summonCards)
+        if (GenerationPolicies.Current.SupportGap(PolicyKind.OstySupport, ostyCards, summonCards) > 0)
             throw new InvalidOperationException(
                 $"Pool contains {ostyCards} Osty-effect cards but only {summonCards} Summon-effect cards.");
     }
@@ -37,19 +39,20 @@ public static class OstyPoolConstraintResolver
     public static bool TryResolve(GeneratedCard[] cards, IReadOnlyList<GeneratedRarity> rarities,
         RandomCardGenerator generator, Random random, int replacementAttemptLimit, out string failure)
     {
+        using var scope = new GenerationPolicies.Scope(generator.Policies);
         if (cards.Length != rarities.Count)
         {
             failure = "Card and rarity counts differ while resolving the Osty support constraint.";
             return false;
         }
 
-        while (cards.Count(HasOstyEffect) > cards.Count(HasSummonEffect))
+        while (generator.Policies.SupportGap(PolicyKind.OstySupport, cards.Count(HasOstyEffect), cards.Count(HasSummonEffect)) > 0)
         {
             var candidates = Enumerable.Range(0, cards.Length)
-                .Where(index => rarities[index] != GeneratedRarity.Basic)
+                .Where(index => rarities[index] != GeneratedRarity.Basic && (On("SlotProtection", 1) || rarities[index] != GeneratedRarity.Ancient))
                 .Where(index => HasOstyEffect(cards[index]) && !HasSummonEffect(cards[index]))
                 // Fixed-cost cards are cheapest to replace. X cards remain eligible as a bounded fallback.
-                .OrderBy(index => XClass(cards[index]))
+                .OrderBy(index => On("RepairOptions") ? XClass(cards[index]) : 0)
                 .ThenBy(_ => random.Next())
                 .ToArray();
             if (candidates.Length == 0)

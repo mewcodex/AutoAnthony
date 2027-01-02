@@ -9,7 +9,8 @@ internal static class ChaosModSettings
 {
     private sealed class SettingsData
     {
-        public int Schema { get; set; } = 17;
+        public int Schema { get; set; } = 18;
+        public Dictionary<string, bool>? PresetOverrides { get; set; }
         public bool Enabled { get; set; } = true;
         public bool AddGeneratedCards { get; set; } = true;
         public bool ReplaceStartingCards { get; set; } = true;
@@ -55,6 +56,42 @@ internal static class ChaosModSettings
     [ThreadStatic] private static bool? _numericRandomOverride;
 
     /// <summary>The persisted preference, unless an internal audit/save migration explicitly pins a mode.</summary>
+    private static volatile Dictionary<PlayOption, bool> _shortcuts = [];
+    private sealed record OptionsCache(GenerationRuleSettings Settings,
+        IReadOnlyDictionary<PlayOption, bool> Shortcuts, GameplayOptions Options);
+    private static volatile OptionsCache? _cached;
+
+    internal static IReadOnlyDictionary<PlayOption, bool> Shortcuts
+    {
+        get { EnsureLoaded(); return _shortcuts; }
+    }
+
+    internal static GameplayOptions EffectiveOptions
+    {
+        get
+        {
+            var shortcuts = Shortcuts;
+            var settings = GenerationRuleSettings.Live;
+            var cache = _cached;
+            if (cache is null || !ReferenceEquals(cache.Settings, settings) || !ReferenceEquals(cache.Shortcuts, shortcuts))
+                _cached = cache = new(settings, shortcuts, settings.Current("Run").Resolve(shortcuts).Gameplay!);
+            return cache.Options;
+        }
+    }
+
+    internal static bool SetShortcut(PlayOption key, bool? value)
+    {
+        EnsureLoaded();
+        var previous = _shortcuts;
+        var next = new Dictionary<PlayOption, bool>(previous);
+        if (value is { } on) next[key] = on;
+        else next.Remove(key);
+        _shortcuts = next;
+        if (Save()) return true;
+        _shortcuts = previous;
+        return false;
+    }
+
     internal static bool EffectiveUltimateChaos => _generationOverride ?? UltimateChaos;
     internal static bool EffectiveNumericBalanceOptimization =>
         _numericBalanceOverride ?? NumericBalanceOptimization;
@@ -80,77 +117,32 @@ internal static class ChaosModSettings
 
     internal static bool UltimateChaos
     {
-        get
-        {
-            EnsureLoaded();
-            return _ultimateChaos;
-        }
-        set
-        {
-            EnsureLoaded();
-            if (_ultimateChaos == value) return;
-            _ultimateChaos = value;
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Ultimate Chaos {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
-        }
+        get => EffectiveOptions.UltimateChaos;
+        set => SetShortcut(PlayOption.UltimateChaos, value);
     }
 
     internal static bool NumericBalanceOptimization
     {
-        get
-        {
-            EnsureLoaded();
-            return _numericBalanceOptimization;
-        }
-        set
-        {
-            EnsureLoaded();
-            if (_numericBalanceOptimization == value) return;
-            _numericBalanceOptimization = value;
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Numeric Balance Optimization {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
-        }
+        get => EffectiveOptions.NumericBalanceOptimization;
+        set => SetShortcut(PlayOption.NumericBalanceOptimization, value);
     }
 
     internal static bool NumericRandomMode
     {
-        get { EnsureLoaded(); return _numericRandomMode; }
-        set
-        {
-            EnsureLoaded();
-            if (_numericRandomMode == value) return;
-            _numericRandomMode = value;
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Numeric Random Mode {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
-        }
+        get => EffectiveOptions.NumericRandomMode;
+        set => SetShortcut(PlayOption.NumericRandomMode, value);
     }
 
     internal static bool BiweeklyBalanceAdjustments
     {
-        get { EnsureLoaded(); return _biweeklyBalanceAdjustments; }
-        set
-        {
-            EnsureLoaded();
-            if (_biweeklyBalanceAdjustments == value) return;
-            _biweeklyBalanceAdjustments = value;
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Biweekly balance adjustments {(value ? "enabled" : "disabled")}; "
-                     + "the change applies to newly generated runs.");
-        }
+        get => EffectiveOptions.BiweeklyBalanceAdjustments;
+        set => SetShortcut(PlayOption.BiweeklyBalanceAdjustments, value);
     }
 
     internal static bool PreserveOriginalCards
     {
-        get { EnsureLoaded(); return _preserveOriginalCards; }
-        set
-        {
-            EnsureLoaded();
-            var normalized = value || !_addGeneratedCards;
-            if (_preserveOriginalCards == normalized) return;
-            _preserveOriginalCards = normalized;
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Original cards {(normalized ? "enabled" : "disabled")}; the change applies to newly generated runs.");
-        }
+        get => EffectiveOptions.PreserveOriginalCards;
+        set => SetShortcut(PlayOption.PreserveOriginalCards, value);
     }
 
     internal static bool DecomposeOriginalCards
@@ -168,22 +160,8 @@ internal static class ChaosModSettings
 
     internal static bool AddGeneratedCards
     {
-        get { EnsureLoaded(); return _addGeneratedCards; }
-        set
-        {
-            EnsureLoaded();
-            if (_addGeneratedCards == value) return;
-            _addGeneratedCards = value;
-            if (!value)
-            {
-                // A run must contain at least one of the generated and original pools. Without generated cards,
-                // the complete vanilla pool/starting deck/relic behavior is authoritative.
-                _preserveOriginalCards = true;
-                _replaceStartingCards = false;
-            }
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Generated cards {(value ? "enabled" : "disabled")}; the change applies to newly generated runs.");
-        }
+        get => EffectiveOptions.AddGeneratedCards;
+        set => SetShortcut(PlayOption.AddGeneratedCards, value);
     }
 
     internal static bool RandomCardArt
@@ -202,34 +180,14 @@ internal static class ChaosModSettings
 
     internal static bool AnytimeCardEditing
     {
-        get { EnsureLoaded(); return _anytimeCardEditing; }
-        set
-        {
-            EnsureLoaded();
-            if (_anytimeCardEditing == value) return;
-            _anytimeCardEditing = value;
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Anytime card editing {(value ? "enabled" : "disabled")}; "
-                     + "Card Tinkering applies the change immediately outside combat.");
-        }
+        get => EffectiveOptions.AnytimeCardEditing;
+        set => SetShortcut(PlayOption.AnytimeCardEditing, value);
     }
 
     internal static bool ReplaceStartingCards
     {
-        get
-        {
-            EnsureLoaded();
-            return _replaceStartingCards;
-        }
-        set
-        {
-            EnsureLoaded();
-            var normalized = value && _addGeneratedCards;
-            if (_replaceStartingCards == normalized) return;
-            _replaceStartingCards = normalized;
-            Save();
-            ChaosDiagnostics.Trace($"[AutoAnthony] Starting-card replacement {(normalized ? "enabled" : "disabled")}; the change applies to newly generated runs.");
-        }
+        get => EffectiveOptions.ReplaceStartingCards;
+        set => SetShortcut(PlayOption.ReplaceStartingCards, value);
     }
 
     internal static bool ShowCardInternalIds
@@ -400,15 +358,33 @@ internal static class ChaosModSettings
         _historyOptimizationSignatures = settings.HistoryOptimizationSignatures;
         NormalizeSurpriseModes(ref _surpriseMode, ref _surpriseModeLite, ref _surpriseModePro);
         NormalizePoolSettings(ref _addGeneratedCards, ref _preserveOriginalCards, ref _replaceStartingCards);
+        var overrides = new Dictionary<PlayOption, bool>();
+        if (settings.PresetOverrides is { } saved)
+        {
+            foreach (var (name, value) in saved)
+                if (Enum.TryParse<PlayOption>(name, out var key) && Enum.IsDefined(key)) overrides[key] = value;
+        }
+        else
+        {
+            // Old settings always serialized every flag. Only deviations from defaults express preferences.
+            var legacy = new GameplayOptions(_ultimateChaos, _numericBalanceOptimization, _numericRandomMode,
+                _biweeklyBalanceAdjustments, _addGeneratedCards, _preserveOriginalCards, _replaceStartingCards,
+                AnytimeCardEditing: _anytimeCardEditing);
+            var defaults = new GameplayOptions();
+            foreach (var key in Enum.GetValues<PlayOption>())
+                if (legacy.Get(key) != defaults.Get(key)) overrides[key] = legacy.Get(key);
+        }
+        _shortcuts = overrides;
     }
 
-    private static void Save()
+    private static bool Save()
     {
         try
         {
             var json = JsonSerializer.Serialize(
                 new SettingsData
                 {
+                    PresetOverrides = _shortcuts.ToDictionary(p => p.Key.ToString(), p => p.Value),
                     Enabled = _enabled,
                     AddGeneratedCards = _addGeneratedCards,
                     ReplaceStartingCards = _replaceStartingCards,
@@ -429,10 +405,12 @@ internal static class ChaosModSettings
                 },
                 new JsonSerializerOptions { WriteIndented = true });
             ModStorage.For(ModId).WriteText(SettingsFile, json);
+            return true;
         }
         catch (Exception exception)
         {
             Log.Error($"[AutoAnthony] Failed to save settings: {exception}");
+            return false;
         }
     }
 
@@ -468,6 +446,10 @@ internal static class ChaosModSettings
 
         return new SettingsData
         {
+            PresetOverrides = root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty(nameof(SettingsData.PresetOverrides), out var overrides)
+                && overrides.ValueKind == JsonValueKind.Object
+                    ? overrides.Deserialize<Dictionary<string, bool>>() : null,
             Enabled = Read(defaults.Enabled, nameof(SettingsData.Enabled), "mod_enabled", "enableModEffects"),
             AddGeneratedCards = Read(defaults.AddGeneratedCards, nameof(SettingsData.AddGeneratedCards),
                 "add_generated_cards", "addAutoAnthonyCards"),

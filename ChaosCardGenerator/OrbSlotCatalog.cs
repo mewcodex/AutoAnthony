@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 public sealed record OrbSlotDefinition(
@@ -14,7 +16,7 @@ public sealed record OrbSlotDefinition(
 /// </summary>
 public static class OrbSlotCatalog
 {
-    private const int DamageOutputWeightPercent = 112;
+    private static int DamageOutputWeightPercent => Param("OrbWeights");
 
     private sealed record SlotSource(string? SourceId = null, string? OutputId = null,
         bool DamageSourceOnly = false);
@@ -78,7 +80,7 @@ public static class OrbSlotCatalog
     /// inferred from the native card pool, so replacing an Orb type cannot silently create free card value.
     /// </summary>
     public static int ChannelValue(OrbSlotDefinition definition) =>
-        (int)Math.Round(500d * definition.BudgetWeight / Definitions["lightning"].BudgetWeight);
+        (int)Math.Round((double)Param("OrbBase") * definition.BudgetWeight / Definitions["lightning"].BudgetWeight);
 
     public static int ChannelValue(string? outputId, string template) =>
         ResolveOutput(outputId, template) is { } output ? ChannelValue(output) : 500;
@@ -106,7 +108,7 @@ public static class OrbSlotCatalog
         OrbSlotDefinition? output;
         if (outputCandidates.Length == 0)
             output = null;
-        else if (template == "I:ProxyAtomic_Voltaic" && source is not null && random.Next(100) < 75)
+        else if (template == "I:ProxyAtomic_Voltaic" && source is not null && random.Next(100) < Param("OrbWeights", 1))
             output = source;
         else if (template == "I:ProxyAtomic_Voltaic" && source is not null)
         {
@@ -163,10 +165,10 @@ public static class OrbSlotCatalog
         effectiveCost = Math.Max(0, effectiveCost);
         return output.Id switch
         {
-            "plasma" => effectiveCost >= 5 ? 3 : effectiveCost >= 3 ? 2 : 1,
-            "dark" or "glass" => effectiveCost >= 2 ? 2 : 1,
-            "random" => effectiveCost >= 2 ? 3 : 2,
-            _ => effectiveCost >= 2 ? 3 : 2
+            "plasma" => effectiveCost >= 5 ? Param("PlasmaLimit") : effectiveCost >= 3 ? Param("PlasmaLimit", 1) : Param("PlasmaLimit", 2),
+            "dark" or "glass" => effectiveCost >= 2 ? Param("OrbLimit") : Param("OrbLimit", 1),
+            "random" => effectiveCost >= 2 ? Param("OrbLimit", 2) : Param("OrbLimit", 3),
+            _ => effectiveCost >= 2 ? Param("OrbLimit", 4) : Param("OrbLimit", 5)
         };
     }
 

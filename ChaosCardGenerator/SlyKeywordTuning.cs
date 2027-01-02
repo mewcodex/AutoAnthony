@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>
@@ -11,7 +13,7 @@ internal static class SlyKeywordTuning
     // Planner mention/grant Sly but do not carry the keyword themselves and must not inflate this prior. Cost
     // eligibility, whole-card rejection and both pool support repairs thin the initial roll; the retained lift
     // keeps the finished rate near or slightly above the native pool without raising Sly-granting operations.
-    internal const int SilentTagWeightPercent = 120;
+    internal static int SilentTagWeightPercent => Param("SilentSly");
 
     internal static int AdjustTagNumerator(int numerator, GeneratedCharacter character, bool unifiedChaos) =>
         character == GeneratedCharacter.Silent && !unifiedChaos
@@ -21,14 +23,14 @@ internal static class SlyKeywordTuning
     internal static bool CanAttach(int compensatedEnergyCost,
         SpecialXGenerationMode specialXMode, bool hasExtremeLifecycleDownside) =>
         specialXMode != SpecialXGenerationMode.Forced
-        && !hasExtremeLifecycleDownside
+        && (!On("SlyRules", 2) || !hasExtremeLifecycleDownside)
         // Explicit downsides are allowed to buy a lower template cost before Sly is considered. The remaining
         // whole-card passes re-price the complete payload against this compensated 0/1-cost coordinate, so a
         // formerly higher-cost shell cannot retain higher-cost numbers merely by acquiring Sly afterwards.
-        && compensatedEnergyCost is 0 or 1;
+        && compensatedEnergyCost is 0 or 1 && On("SlyRules", compensatedEnergyCost);
 
     internal static int ApplyPrintedCostIncrease(int budgetedEnergyCost, bool hasSly, Random random) =>
-        hasSly ? budgetedEnergyCost + random.Next(1, 3) : budgetedEnergyCost;
+        hasSly ? budgetedEnergyCost + random.Next(Param("SlyCost"), Param("SlyCost", 1)) : budgetedEnergyCost;
 
     internal static bool IsStrictPrintedCostIncrease(int templateEnergyCost, int printedEnergyCost) =>
         templateEnergyCost is 0 or 1

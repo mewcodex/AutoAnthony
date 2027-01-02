@@ -17,7 +17,7 @@
   "AUTO_ANTHONY_ADD_GENERATED_CARDS_ON": "已添加東尼算法卡牌。在下一局生效。",
   "AUTO_ANTHONY_ADD_GENERATED_CARDS_OFF": "已關閉隨機生成牌。下一局將使用完整原版卡池，並恢復相關遺物與先古之民的原版流程。",
   "AUTO_ANTHONY_ULTIMATE_CHAOS": "終極混亂",
-  "AUTO_ANTHONY_ULTIMATE_CHAOS_DESCRIPTION": "解除角色組件限制，並提高生成牌的整體強度與效果數量。在下一局生效。",
+  "AUTO_ANTHONY_ULTIMATE_CHAOS_DESCRIPTION": "解除角色組件限制，提高生成牌的強度與效果數量，並在開局時補齊六名原版角色的初始遺物。在下一局生效。",
   "AUTO_ANTHONY_ULTIMATE_CHAOS_ON": "已開啟終極混亂。新一局中所有角色將使用同一套更強的共享生成配置。",
   "AUTO_ANTHONY_ULTIMATE_CHAOS_OFF": "已關閉終極混亂。新一局將使用各角色的常規組件池。",
   "AUTO_ANTHONY_CARD_INTERNAL_IDS": "顯示卡牌內部ID",

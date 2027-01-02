@@ -114,14 +114,24 @@ public static class ComponentPolicy
     /// Validates the two multiplicity scopes on a completed generated pool. This is intentionally independent of
     /// the random assembler so imported/external catalogs and saved snapshots can run the same invariant check.
     /// </summary>
-    public static bool TryAuditPool(IEnumerable<GeneratedCard> cards, out string failure)
+    public static bool TryAuditPool(IEnumerable<GeneratedCard> cards, out string failure) =>
+        TryAuditGeneratedPool(cards, GenerationPolicies.Default, out failure);
+
+    internal static bool TryAuditGeneratedPool(IEnumerable<GeneratedCard> cards, GenerationPolicies policies,
+        out string failure)
     {
-        var seenPoolUnique = new HashSet<string>(StringComparer.Ordinal);
+        var seenPoolUnique = new Dictionary<string, int>(StringComparer.Ordinal);
         var cardIndex = 0;
         foreach (var card in cards)
         {
             cardIndex++;
-            var seenSinglePerCard = new HashSet<string>(StringComparer.Ordinal);
+            if (!policies.ReserveSources(card.Operations, seenPoolUnique, true))
+            {
+                failure = $"Component source quota exceeded on card {cardIndex}.";
+                return false;
+            }
+            var seenSinglePerCard = new Dictionary<string, int>(StringComparer.Ordinal);
+            var counted = new HashSet<string>(StringComparer.Ordinal);
             foreach (var operation in card.Operations)
             {
                 var multiplicity = Multiplicity(operation);
@@ -129,12 +139,17 @@ public static class ComponentPolicy
                 var key = StableMultiplicityKey(operation.Template,
                     OperationRuntimeSpecCompiler.GetOrCompile(operation),
                     CardEffectRules.CardUniqueEffectKey(operation), operation.LocalizationId);
-                if (!seenSinglePerCard.Add(key))
+                var limit = CardEffectRules.CardUniqueEffectKey(operation) is not (null or "self:destination")
+                    ? policies.Get(PolicyKind.SingletonLimit)?[0] ?? int.MaxValue : 1;
+                seenSinglePerCard[key] = seenSinglePerCard.GetValueOrDefault(key) + 1;
+                if (seenSinglePerCard[key] > limit)
                 {
                     failure = $"Card {cardIndex} repeats single-card component '{key}'.";
                     return false;
                 }
-                if (multiplicity == ComponentMultiplicity.UniquePerPool && !seenPoolUnique.Add(key))
+                if (multiplicity != ComponentMultiplicity.UniquePerPool || !counted.Add(key)) continue;
+                seenPoolUnique[key] = seenPoolUnique.GetValueOrDefault(key) + 1;
+                if (seenPoolUnique[key] > policies.PoolMaximum)
                 {
                     failure = $"Pool repeats unique component '{key}' on card {cardIndex}.";
                     return false;

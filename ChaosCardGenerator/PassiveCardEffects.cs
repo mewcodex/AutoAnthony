@@ -1,3 +1,5 @@
+using static ChaosCardGenerator.GenerationParameters;
+
 namespace ChaosCardGenerator;
 
 /// <summary>Effects of a card that can operate without playing that card to arm them.</summary>
@@ -5,8 +7,8 @@ internal sealed class PassiveCardEffects
 {
     // Passive effects use a fixed same-rarity reference shell. A 2-Energy shell leaves room for native
     // exhaust rewards such as Drum of Battle within the 40% passive allowance.
-    internal const double MinimumActiveShare = 0.60d;
-    private const double ReferenceCost = 2d;
+    internal static double MinimumActiveShare => Factor("ActiveShare");
+    private static double ReferenceCost => Param("ActiveShare", 1);
 
     private readonly bool[] _passive;
     internal bool IsLegal { get; }
